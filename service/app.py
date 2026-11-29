@@ -20,8 +20,8 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from datahub import DB_PATH
-from service.ops.context import ServiceBag
-from service.registry import all_modules, nav_items, ports, template_dirs
+from service.assembly import build_services
+from service.registry import all_modules, nav_items, template_dirs
 
 SERVICE_DIR = Path(__file__).resolve().parent
 PUBLIC_PATHS = {"/health"}
@@ -79,7 +79,7 @@ async def http_error(request: Request, exc: HTTPException):
 # ---------------- 模板：searchpath 含服务层与各模块
 templates = Jinja2Templates(directory=[str(SERVICE_DIR / "templates")])
 app.state.templates = templates
-app.state.services = ServiceBag(ports())      # 模块页面从这里拿别的模块的端口
+app.state.services = build_services()        # 模块端口 + 面板服务（见 service/assembly.py）
 
 
 def _refresh_template_paths() -> None:
@@ -93,7 +93,8 @@ def _manager():
     from service.ops.manager import Manager
     from service.ops.states import STATES
 
-    return Manager(STATES, ServiceBag(ports()), DB_PATH)
+    # 复用 app 已建好的那份 bag：/ops、确认/重试、后台运行、启动恢复看到同一份服务
+    return Manager(STATES, app.state.services, DB_PATH)
 
 
 @app.get("/ops", response_class=HTMLResponse)

@@ -55,3 +55,12 @@ class Context:
     def data(self):
         """数据层端口的快捷方式（几乎所有状态都要用）。"""
         return self.services["datahub"]
+
+    @property
+    def panels(self):
+        """面板读取服务的快捷方式（与 `data` 对称）。
+
+        状态机**不直接 import `shared.adapter`**：面板与新鲜度都从这里取，
+        测试替换 `services["panels"]` 就能控制它们。
+        """
+        return self.services["panels"]

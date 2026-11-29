@@ -12,31 +12,27 @@ from service.ops.messages import Message, MessageLevel, StateResult
 ASSETS = ("ashare", "gold")
 
 
-def _freshness(cards, asset: str, *, date=None):
-    """该资产面板的表新鲜度（数据层算，装配点转手）。
+def _load_panel(ctx, cards, asset: str):
+    """取该资产的面板：**只经注入的面板服务**，不 import `shared.adapter`。
 
-    `date` 给了就按那个日期判（卡片日），没给就用今天。
-    """
-    from shared.adapter import freshness as panel_freshness
-
-    kind = cards.panel_kind(asset)
-    if kind is None:        # 假端口（测试）不取真数据
-        return []
-    return panel_freshness(kind, today=None if date is None else str(date))
-
-
-def _load_panel(cards, asset: str):
-    """取该资产的面板（耦合层唯一入口）。
-
-    service 是**装配层**，取数只发生在这里和模块的 cli/web 路由——
-    核心代码（pipeline / port）只收 DataFrame（AGENTS §4'③）。
+    资产 → 面板类型的映射仍由状态层（`cards.panel_kind`）决定；
+    这里只负责"按注入的服务取数据"。
     """
     kind = cards.panel_kind(asset)
     if kind is None:        # 假端口（测试）不取真数据
         return None
-    from shared.adapter import get_data
+    return ctx.panels.get_data(kind)
 
-    return get_data(kind)
+
+def _freshness(ctx, cards, asset: str, *, date=None):
+    """该资产面板的表新鲜度（数据层算，装配点转手）。
+
+    `date` 给了就按那个日期判（卡片日），没给就用今天。
+    """
+    kind = cards.panel_kind(asset)
+    if kind is None:        # 假端口（测试）不取真数据
+        return []
+    return ctx.panels.freshness(kind, today=None if date is None else str(date))
 
 
 class GenerateMacroState(BaseState):
@@ -64,9 +60,9 @@ class GenerateMacroState(BaseState):
         for asset in ASSETS:
             try:
                 st = ctx.services["state"]
-                panel = _load_panel(cards, asset)
+                panel = _load_panel(ctx, cards, asset)
                 # 新鲜度按**本资产面板**算：metadata 是全局的，不收窄会把黄金表报进 A 股卡
-                rows = _freshness(cards, asset, date=None)
+                rows = _freshness(ctx, cards, asset, date=None)
                 month = cards.macro_month(rows)
                 if cards.exists(asset, month, kind="macro"):
                     skipped.append(f"{asset} {month}")
@@ -126,7 +122,7 @@ class GenerateCardsState(BaseState):
         for asset in ASSETS:
             try:
                 st = ctx.services["state"]
-                panel = _load_panel(cards, asset)
+                panel = _load_panel(ctx, cards, asset)
                 date = cards.last_data_date(asset, panel)
             except Exception as e:  # noqa: BLE001
                 failed.append((asset, f"取不到最后交易日：{type(e).__name__}: {e}"))
@@ -141,7 +137,7 @@ class GenerateCardsState(BaseState):
                 # → 由装配点放进 state["profile"]，核心只读。
                 view["profile"] = st.profile(asset, panel)
                 # 新鲜度按**卡片日**算（不是今天）：重跑历史 --asof 不会凭空多出告警
-                rows = _freshness(cards, asset, date=date)
+                rows = _freshness(ctx, cards, asset, date=date)
                 cards.generate(asset, panel, date=date, state=view,
                                freshness=rows)
                 made.append(f"{asset} {date}")

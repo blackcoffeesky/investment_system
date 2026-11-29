@@ -38,9 +38,10 @@ class Manager:
         self.states = {s.name: s for s in states}
         self.order = [s.name for s in states]
         if services is None:
-            from service.registry import ports
+            # 统一装配：模块端口 + 面板服务（与 Web 走同一个函数）
+            from service.assembly import build_services
 
-            services = ServiceBag(ports())
+            services = build_services()
         self.services = services
         self.store = OpsStore(db_path)
         self.log = logging.getLogger("service.ops")
@@ -419,8 +420,8 @@ def run_cli() -> int:
 
     from datahub import DB_PATH
 
+    from service.assembly import build_services
     from service.ops.states import STATES
-    from service.registry import ports
 
     ap = argparse.ArgumentParser(prog="python -m service.ops.manager")
     ap.add_argument("--run", action="store_true")
@@ -432,7 +433,7 @@ def run_cli() -> int:
     a = ap.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    mgr = Manager(STATES, ServiceBag(ports()), DB_PATH)
+    mgr = Manager(STATES, build_services(), DB_PATH)
 
     if a.status:
         print(json.dumps(mgr.status(), ensure_ascii=False, indent=2))
