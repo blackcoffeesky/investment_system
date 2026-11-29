@@ -76,7 +76,7 @@ SIGNAL_LAG = 0
 def _derived(df: pd.DataFrame, base: pd.DataFrame) -> dict[str, pd.Series]:
     """派生列接缝：把**耦合层算好的**那几列装配进面板。
 
-    2026-11-16 起这些列由 datahub 的 `DERIVED` 注册表算出、adapter 落成面板列，
+    这些列由数据层 `DERIVED` 注册表算出、adapter 落成面板列，
     causual **不再计算**（`shared.utils.features` 那套算法已迁走）。这里只剩装配，
     所以是"从 `base` 取列"，不是"算"。
 

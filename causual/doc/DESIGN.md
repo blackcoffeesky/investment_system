@@ -1,6 +1,6 @@
 # causual 设计文档
 
-> **更新日期：2026-11-14**　｜　使用说明见 [`readme.md`](readme.md)　｜　变更台账见 [`CHANGES.md`](CHANGES.md)
+> **更新日期：2026-11-29**　｜　使用说明见 [`readme.md`](readme.md)　｜　变更台账见 [`CHANGES.md`](CHANGES.md)
 > 项目整体架构（模块地图、依赖方向、数据流全景）见 [`../../README.md`](../../README.md)。
 
 ---

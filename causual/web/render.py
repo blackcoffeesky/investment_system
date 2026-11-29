@@ -20,8 +20,7 @@ from causual.causual_core.macro_layer import HORIZONS, KIND_DESC, KIND_NAME
 def _ci(lo: float, hi: float) -> str:
     """95%CI 的文本；缺 CI 时写「—」。
 
-    以前直接 `f"[{lo:+.3f}, {hi:+.3f}]"`，CI 缺失（nan）就印成 `[+nan, +nan]`
-    ——卡片上出现 nan 字样，读的人会以为模型坏了。
+    **缺 CI 必须写「—」**：直接格式化会印成 `[+nan, +nan]`，读的人会以为模型坏了。
     """
     if not (np.isfinite(lo) and np.isfinite(hi)):
         return "—"

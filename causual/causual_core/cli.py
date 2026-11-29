@@ -3,7 +3,7 @@
     python -m causual.causual_core.cli regime --asset gold [--k 5]
     python -m causual.causual_core.cli edges  --asset gold
     python -m causual.causual_core.cli audit  --asset gold
-    python -m causual.causual_core.cli daily  --asset gold [--asof 2026-11-03]
+    python -m causual.causual_core.cli daily  --asset gold [--asof <YYYY-MM-DD>]
 
 **这里是唯一允许 import 数据层的地方**：库代码只吃传进来的数据，
 装配（从库里读表）属于入口的职责。

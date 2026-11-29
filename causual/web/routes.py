@@ -120,7 +120,6 @@ def _asset_state(asset: str, meta, st) -> dict:
     `causual/data/regime/{asset}/current.json` + `labels.csv` —— 状态层把产物搬到
     `state_layer/saved_models/{asset}/spec.json` + `groups.csv` 之后，那两个文件
     永远不存在，于是「状态模型 / K / 签名 / 标签」一栏**永远空白且不报错**（静默失败）。
-    2026-11-23 修。
 
     v2 的 `spec` 里**没有拟合日期**（只有 `fit_id`），所以「状态模型拟合」那行
     v2 下显示 `—`，「模型 ID」另起一行显示 `fit_id`；不拿文件 mtime 冒充拟合时间。

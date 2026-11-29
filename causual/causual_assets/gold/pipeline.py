@@ -66,11 +66,9 @@ SIGNAL_LAG = 1
 def _derived(df: pd.DataFrame, base: pd.DataFrame) -> dict[str, pd.Series]:
     """派生列接缝：把**耦合层算好的**两条流量列装配进面板。
 
-    存量（`cb_holdings` / `gold_etf_holdings`）→ 流量的差分现在由 datahub 的
-    `DERIVED` 注册表算（`shared.utils.features.cb_gold_buy` / `etf_flow` 已迁走），
-    落位日是**发布可见日**（央行购金 +45 天、ETF 持仓 +40 天），不是数据所属日
-    ——旧实现在 causual 里按观测日差分，等于提前 40~45 天用到数据（前视）。
-    见 CHANGES v5.45（含季度聚合变化的对照表）。
+    存量（`cb_holdings` / `gold_etf_holdings`）→ 流量的差分由数据层 `DERIVED` 注册表算，
+     **落位日是发布可见日**（央行购金 +45 天、ETF 持仓 +40 天），不是数据所属日。
+    ⚠️ **不可改成按观测日差分**：那等于提前 40~45 天用到数据（前视），是这条边的头号错误来源。
 
     ⚠️ 接缝**必须保留**：测试的反向验证打桩它（返回空 dict → 派生列消失 → 断言变红）。
 

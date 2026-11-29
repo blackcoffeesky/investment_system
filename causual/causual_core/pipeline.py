@@ -1,7 +1,7 @@
 """出卡片：面板 → 信号 → 叙事 → 落盘。不拟合任何模型。
 
     python -m causual.causual_core.cli daily --asset ashare
-    python -m causual.causual_core.cli daily --asset gold --asof 2026-11-03
+    python -m causual.causual_core.cli daily --asset gold --asof <YYYY-MM-DD>
 
 数据从**外面传进来**（`panel: DataFrame`），这里不碰数据层：
 - service / CLI 在装配点 `get_data(Panel.CAUSUAL_*)` 取好再传
@@ -168,13 +168,11 @@ def _notes(rows: list[dict] | None, *, freq: tuple[str, ...],
            limit: int, overdue_only: bool = True) -> str:
     """把新鲜度行拼成卡片里那一句「数据滞后」。
 
-    **格式与旧实现逐字一致**（`{表} 停在 {actual}，期望至少 {expect}`，按落后天数
-    降序、取前 `limit` 条、`；` 连接，超出的追加 `；等 N 张表`）——卡片上的措辞
-    不要改，用户看惯了。
+    **格式固定**（`{表} 停在 {actual}，期望至少 {expect}`，按落后天数降序、取前
+    `limit` 条、`；` 连接，超出的追加 `；等 N 张表`）——卡片上的措辞不要改，用户看惯了。
 
-    `overdue_only=True`（默认）：只报**宽限已过**的，也就是旧实现的判定
-    （旧代码先要求"今天 >= 期望期 + lag_days"才纳入）。`False` 连"宽限内、源还没
-    发布"的一起报，每句后面加一句区分。两个口径差多少，见 CHANGES v5.51。
+    `overdue_only=True`（默认）：只报**宽限已过**的（判据是"今天 >= 期望期 + lag_days"）。
+    `False` 连"宽限内、源还没发布"的一起报，每句后面加一句区分。
     """
     items = [r for r in (rows or [])
              if r["freq"] in freq and r["stale"] and (r["overdue"] or not overdue_only)]
@@ -200,10 +198,9 @@ def _month_of(freshness: list[dict] | None) -> str:
     用"数据能支撑的最新月"而不是自然月：11-01 时 CPI 还停在 9 月，
     这时候出「11 月宏观卡」是自欺欺人。
 
-    口径只有一份：`shared.adapter.freshness(panel)` 返回的 `freq` / `actual`。
-    以前这里配一份手写的 `MONTH_TABLES`，漂过两次（表改名后 8 个名字只命中 2 个，
-    于是 A 股的归档月其实由黄金的表决定）。现在 freshness 是按**本资产的面板**算的，
-    天然收窄，不需要再按 `REQUIRED_TABLES` 过滤——这就是为什么本函数不再收 `required`。
+    口径只有一份：`shared.adapter.freshness(panel)` 返回的 `freq` / `actual`，
+    而且是按**本资产的面板**算的，天然收窄。**不要再引入第二份表清单**（手写清单会漂，
+    曾出现"A 股的归档月由黄金的表决定"）。本函数因此不收 `required`。
 
     必须与 `CausalPort.exists()` 用同一个口径：`macro_month → exists(asset, month)
     → 生成` 是一条幂等链，两边算出不同月份会让同一张卡被反复重生成。
