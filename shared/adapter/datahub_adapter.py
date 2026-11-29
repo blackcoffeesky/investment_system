@@ -454,10 +454,11 @@ def get_data(panel: Panel, *, start: str | None = None,
       `shared.utils.panel_align`，这里不重写）
     - `etf_sse50/etf_csi300/etf_csi1000` 是**分组份额**，按原生观测日给（不 ffill）
     - `start` / `end` 是**闭区间**，按行切片
-    - 取不到就抛（`KeyError` 带列名/表名）——消费方不该拿到一张悄悄缺列的面板
-
-    ⚠️ 股息率（`dividend_yield`）暂时还在装配点塞给 `panel()`（`series`），
-    第二批才做成通用聚合。ETF 派生列需要的分组份额已经在返回里了。
+    - **基础列缺失 → 抛错**（`KeyError` 带列名/表名）；**派生列缺失 → 打警告 + 整列 NaN**，
+      不中断（派生量的存在依赖上游表是否已生成，缺它不该让整张面板不可用）。
+      需要区分这两种情况时看列是否全 NaN + stderr 的 `[adapter]` 警告。
+    - 股息率等派生量**由 `fin/derive.DERIVED` 注册表提供**，适配层只按名取，不存在
+      "装配点临时塞 series"的路径。
     """
     key = (panel, start, end)
     if not fresh and key in _CACHE:

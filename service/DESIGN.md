@@ -122,15 +122,44 @@ class XxxState(BaseState):
 
 ## 6. 数据怎么流到 causual
 
-service **不把端口塞给模块**，而是读好数据再传：
+**service 不把端口塞给模块**：装配点在 service 里取好 `DataFrame`，连同"状态"与"新鲜度"一起传给模块的方法。
+模块核心不知道数据从哪来——CLI 传库里的数据，service 传端口读出的数据，测试传假 DataFrame。
+
+### 6.1 当前实现（`ops/states/causal.py::GenerateCardsState.run`）
 
 ```python
-series = {t: data.read(t) for t in cards.required_tables(asset)}   # 多列表再按列拆
-cards.generate(asset, series, data.metadata(), date=date)
+cards = ctx.services["causual"]      # CausalPort
+st    = ctx.services["state"]        # StatePort
+data  = ctx.data                     # DataPort（只用于 metadata()）
+
+panel = _load_panel(cards, asset)    # ← 唯一取数点：shared.adapter.get_data(cards.panel_kind(asset))
+date  = cards.last_data_date(asset, panel)      # 卡片日 = 面板最后一个真实交易日
+
+view  = st.state_view(asset, panel)             # 状态标签 + line + label_name
+view["profile"] = st.profile(asset, panel)      # 画像要按面板现算 → 由装配点放入
+rows  = _freshness(cards, asset, date=date)     # 新鲜度按**卡片日**算，不是今天
+
+cards.generate(asset, panel, date=date, state=view, freshness=rows)
 ```
 
-causual 因此不知道数据从哪来——CLI 传库里的数据，service 传端口读出的数据，
-测试传假的 Series。这也是为什么 `causual_assets/common.py` 里没有任何数据层 import。
+要点：
+
+| 点 | 规则 |
+|---|---|
+| 取数位置 | **只在** `_load_panel()` 里调 `shared.adapter.get_data`；模块核心（pipeline/port）只收 DataFrame |
+| 状态 | 由 `StatePort.state_view()` 给；**没有单独的"外推"步骤**，当前标签与外推都在里面 |
+| 画像 | `StatePort.profile(asset, panel)`——v2 spec 不带画像，由装配点补进 `state["profile"]` |
+| 新鲜度 | 按**卡片日**判（`date=`），不是按今天——重跑历史 `--asof` 不会凭空多出告警 |
+| 幂等 | `cards.exists(asset, date)` 为真就跳过；单资产失败 WARNING，全失败 ERROR |
+
+### 6.2 计划中（**未实施**）：面板改由 Context 注入
+
+现状是 ops 状态里直接 `from shared.adapter import get_data`——service 里允许（装配层），但
+**状态机把"怎么取数"写死在业务状态里**，换数据源或加缓存要改每个状态。
+
+计划：由 `Context` 提供 `ctx.panel(asset)`（内部仍走 adapter），状态只拿面板、不 import adapter。
+届时 `_load_panel()` 退化成一行调用。**这是改造项，不是现状**；在那之前，
+新加的状态请照 `_load_panel()` 的写法走，不要自己再 import 一次 adapter。
 
 ---
 
