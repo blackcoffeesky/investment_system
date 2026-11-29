@@ -625,7 +625,7 @@ def _gold_flow(table: str, start: str | None, end: str | None,
     旧实现把差分落在观测日（季末）——那等于用了一份 40 多天后才公布的数据（前视）。
     """
     # warmup_obs=3 而不是 2：差分要"上上个"观测做基准——只取 2 个的话，
-    # 第一个进入窗口的观测没有基准，窗口内会缺一笔（实测 2025-01-09 差一格）
+    # 第一个进入窗口的观测没有基准，窗口内会缺一笔 → 所以 warmup 要多取一个观测。
     s = _raw_series(table, path, start, end, warmup_obs=warmup_obs)
     if len(s) < 2:
         return pd.DataFrame(columns=["flow"],

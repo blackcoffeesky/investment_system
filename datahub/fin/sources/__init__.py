@@ -75,7 +75,7 @@ SOURCES: list[Source] = [
 
     # 价格与成交
     Source("csi_all", index_tx, {"symbol": "sh000985"}, note="腾讯指数 OHLCV"),
-    # 2026-11-14 下线过的两条注册，**表和源都已删**（见 DESIGN §12）：
+    # 以下两条注册的**表和源都已删**，不要再加回来：
     # - `csi_all_amount|csi_all_turnover`：csi_all 已合并 amount/turnover 两列
     # - `breadth_adv|breadth_dec|breadth_limitup`：改由 `derive.breadth()` 现算
     Source("csi300", index_sina, {"symbol": "sh000300"}, note="新浪指数收盘"),
@@ -114,7 +114,7 @@ SOURCES += [
     Source("company", ashare_company, shape="static", note="ashareapi /v1/stocks"),
     # 当前股本快照：季度刷一次（历史变动靠事件推）
     # 日 K：**先补历史（historical-batch）再取最新（snapshot）**。
-    # 只靠 snapshot 的话错过一天就永远补不回来（2026-11-21 服务器缺 11-19 就是这么来的）；
+    # 只靠 snapshot 的话错过一天就永远补不回来；
     # 缺口检测按"最近 20 个交易日里库里缺哪几天"，**不是**只看 MAX(date)（洞看不出来）。
     Source("stock_daily", fuyao.stock_daily_sync, shape="long",
            note="fuyao snapshot + historical-batch 补缺"),
@@ -127,9 +127,9 @@ SOURCES += [
     Source("finances", fuyao.finances_delta, shape="eav", enabled=False,
            note="fuyao financials/indicators；财报季手动开"),
 ]
-# 2026-11-14 删掉的源（表也一起删了，见 DESIGN §12）：
+# 已删掉的源（表也一起删了）：
 # - `dividend_annual`（→ `derive.dividend_yield()`）
 # - `dividend`（→ 数据并入 `adj_factor`；要全市场分红就写新源直接进 adj_factor）
-# 2026-11-17 删掉的源：
+# 已删掉的源：
 # - `ashare_financials`（`financials` 表）→ 改由同花顺 `finances`（EAV）承载
 # - `ashare_daily_delta`（ashareapi `/v1/market-kline`，500 credits/次）→ 换 fuyao dump

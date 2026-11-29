@@ -43,7 +43,7 @@ FREQ_HINT = {
     "stock_daily": ("D", "CN", 0),
     "retail_sales_mom": ("M", "NONE", 15),
     "world_tension": ("D", "US", 0),
-    # lag 20（2026-11-18 用户定）：WGC 月报 10 月数据 11-16 就能拿到；
+    # lag 20：WGC 月报 10 月数据 11-16 就能拿到；
     # 40 天时"对齐日"和"新鲜度宽限"双双过晚，且月频 lag≥周期会让 overdue 永不可达。
     "gold_etf_holdings": ("M", "NONE", 20),
     "cb_holdings": ("Q", "NONE", 45),
@@ -53,7 +53,7 @@ FREQ_HINT = {
     "fed_rate": ("D", "US", 2),
     "real_yield_10y": ("D", "US", 2),
     "vix": ("D", "US", 2),
-    # 2026-11-10 新增：成交额/换手率都是 A 股日频，必须挂 SSE 日历，
+    # 成交额/换手率都是 A 股日频，必须挂 SSE 日历，
     # 否则会把周末当成缺口（历史缺口 1840 天就是这么来的）
     "csi_all": ("D", "CN", 0),
     # 公司三表：低频 + 事件型
@@ -92,7 +92,7 @@ def _write(con: sqlite3.Connection, table: str, obj, end: str) -> int:
     rows = [(str(i.date()), *[None if pd.isna(v) else float(v) for v in r])
             for i, r in df.iterrows()]
     # ⚠️ **不能**用 `INSERT OR REPLACE`：REPLACE = 删旧行 + 插新行，**本次没返回的列会变成
-    # NULL**。2026-11-16 就是这么把 `csi_all.amount` / `turnover` 从 3503 清成 0 的
+    # NULL**（`csi_all.amount` / `turnover` 就是这样从 3503 清成 0 的）
     # （`index_tx` 只回 5 列）。改成 `ON CONFLICT(date) DO UPDATE SET`：只更新本次返回的列。
     before = _column_counts(con, table, cols)
     con.executemany(
@@ -341,9 +341,8 @@ def run(start: str = "2000-01-01", end: str | None = None,
     picked = [s for s in SOURCES if s.enabled]
     if only:
         # **`--only` 里写错/写了手工表名，必须当场报错**。
-        # 以前是静默过滤成空集合 → 返回无列空表 → 调用方 `df["status"]` 炸出
-        # `KeyError: 'status'`，读起来像"源挂了"，实际是"这张表不归 update 管"
-        # （2026-11-17 `gold_etf_holdings` 就是这么绕了一圈）。
+        # 静默过滤成空集合会让调用方 `df["status"]` 炸出 `KeyError`，
+        # 读起来像"源挂了"，实际是"这张表不归 update 管"——所以必须当场报错。
         known = {t for s in SOURCES for t in s.table.split("|")}
         known |= {s.table for s in SOURCES}
         unknown = [t for t in only if t not in known]
@@ -362,7 +361,7 @@ def run(start: str = "2000-01-01", end: str | None = None,
         # `enabled=False` 的语义是"不参加每日全量"（`shares_history` 季度跑、
         # `adj_factor` 按需回填），不是"禁止运行"。之前这里从 `picked`（已按
         # enabled 过滤）里再筛 → `update --only shares_history` **静默什么都不做**，
-        # 命令没报错、库里也没新行（2026-11-28 发现）。
+        # 命令没报错、库里也没新行——静默失败。
         picked = [s for s in SOURCES if any(t in only for t in s.table.split("|"))]
         for s in picked:
             if s.frozen:
@@ -390,7 +389,7 @@ def run(start: str = "2000-01-01", end: str | None = None,
 
         try:
             # transient 失败（网络抖动）**先重试 2 次**（1s/3s）再判失败：
-            # FRED 这类抖动重试一般就过了，先把噪声降下来再谈降级（2026-11-25）。
+            # FRED 这类抖动重试一般就过了：先把噪声降下来再谈降级。
             from datahub.fin.retry import call_with_retry
 
             _params = {**s.params, **(param_override or {})}
@@ -502,7 +501,7 @@ def backfill(table: str, *, chunk_calls: int = 10, **kw) -> dict:
         written[0] += write_long(con, table, df)
         chunks[0] += 1
         # **每次落库都刷 sync_log + metadata**：中断后要能看出"跑到哪了"，
-        # /data 页的行数也不能停在旧值（2026-11-15：显示 84、实际 900）。
+        # /data 页的行数也不能停在旧值（曾显示 84、实际 900）。
         try:
             _mark_synced(con, table)
             refresh_metadata(con)
@@ -528,7 +527,7 @@ def backfill(table: str, *, chunk_calls: int = 10, **kw) -> dict:
     finally:
         # 收尾必须无条件做：数据可能已经变了（部分落库后被打断/额度用完），
         # 而 `metadata.n_rows` 和 `sync_log.last_at` 留在旧值就是"看起来有、其实是旧的"
-        # （2026-11-15：/data 页显示 84 行，实际库里 900 行）。
+        # （否则 /data 页会显示 84 行、实际库里 900 行）。
         try:
             _ensure_meta(con)
             refresh_metadata(con)
@@ -629,7 +628,7 @@ def write_static(con: sqlite3.Connection, table: str, df: pd.DataFrame) -> int:
 # ======================================================================
 # 命令行。**必须放在文件最后**：`python -m datahub.fin.update` 会在这里
 # 立刻执行 `backfill()`，而 `backfill` 的 `flush` 要用上面定义的 `write_long`
-# ——主块放在定义之前会 NameError（2026-11-15 踩过：`--backfill` 100 次调用
+# ——主块放在定义之前会 NameError（`--backfill` 100 次调用
 # 全白跑，因为 `write_long` 还"不存在"）。
 # ======================================================================
 if __name__ == "__main__":

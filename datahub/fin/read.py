@@ -147,7 +147,7 @@ LONG_SCHEMAS: dict[str, dict[str, str]] = {
         "volume": "REAL",       # 成交量（股）
         "turnover": "REAL",     # 成交额（元）
     },
-    # 除权除息事件：每股分红/送股/配股（2026-11-14 起把 dividend 表并了进来，
+    # 除权除息事件：每股分红/送股/配股（dividend 表已并入这里，
     # 多了 report_end/plan 两列；数值一律以本表的 Fuyao 合计为准）
     "adj_factor": {
         "dividend": "REAL",     # 每股现金分红（税前，合计）
@@ -163,8 +163,7 @@ LONG_SCHEMAS: dict[str, dict[str, str]] = {
     "shares_history": {
         # 一行 = 一笔股本变动事件（巨潮）。`event_code` = 变动原因编码（如 015011），
         # `event_type` = 中文原因（如 转增）。**没有 `kind` 列**：
-        # 曾经为兼容"当期快照"加过 `kind=base/event`，那让两套口径混在一张表里，
-        # 2026-11-28 清掉了（快照只是"最后一笔事件"，不需要第二种行）。
+        # 每行都是事件；所谓"当期快照"就是**最后一笔事件**，不需要单独的行类型。
         "event_code": "TEXT",
         "event_type": "TEXT",
         "delta_total": "REAL",

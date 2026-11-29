@@ -218,7 +218,7 @@ python -m datahub.fin.update --only stock_daily     # 收盘后跑
 会自动重试 2 次（1s/3s）；仍失败则明细里标 `kind`，`report.all_transient` 汇总给上层——
 service 据此把"全是临时网络问题"的失败降级成 warn。见 DESIGN §27。
 
-**当前规模**（实测）：`SOURCES` **33 个 API 源**（28 个 enabled）+ `intake` **2 个手工源**；
+**当前规模**（实测）：`SOURCES` **33 个 API 源**（27 个 enabled）+ `intake` **2 个手工源**；
 `tables()` = **40** 张表；`DERIVED` = **9** 条派生量。
 
 数据源写在 `sources.py` 的 `SOURCES` 注册表里：

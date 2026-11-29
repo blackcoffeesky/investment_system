@@ -61,7 +61,7 @@ def us_cpi_surprise(start: str, end: str, **_) -> pd.Series:
     return _clip(sur, start, end)
 
 
-# 2026-11-17：Cloudflare 拦 `python-requests` 默认 UA —— 不带 UA 一律 403
+# Cloudflare 拦 `python-requests` 默认 UA —— 不带 UA 一律 403
 # （或返回挑战页后挂住 → ReadTimeout）。**一个常量，别在各处复制**。
 _BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")

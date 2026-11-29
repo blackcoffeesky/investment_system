@@ -188,9 +188,7 @@ def ashare_company(start: str = "", end: str = "", table: str = "", **_) -> pd.D
         "delist_date": None,
         "industry": df.get("industry"),
     })
-    # 股本两列（`total_shares` / `float_shares`）**已从 company 表删掉**（2026-11-29）：
-    # 它们是"当前股本"的冗余快照，而 `shares_history` 现在有全市场变动事件，
-    # 时点股本用 `_asof_shares()` 现算更准。这里不再置 None、也不再从 akshare 补。
+    # `company` **不含股本列**：时点股本由 `_asof_shares()` 从 `shares_history` 现算。
     return out
 
 
@@ -270,7 +268,7 @@ def ashare_daily_delta(*, table: str = "stock_daily", force_date: str = "",
         "high": [_num(r.get("high")) for r in rows],
         "low": [_num(r.get("low")) for r in rows],
         "close": [_num(r.get("close")) for r in rows],
-        # ⚠️ 单位：`/v1/market-kline` 的 volume **已经是股**（2026-11-16 实测：
+        # ⚠️ 单位：`/v1/market-kline` 的 volume **已经是股**（
         # 600519 回 4,177,980 股 vs 库里 Fuyao 4,177,984 股，差 4 股是两源取整）；
         # `amount` 是交易额（元）→ 直接进 `turnover`（库里这一列就是成交额）。
         # wiki 说的"volume 一律是手"适用于 `/v1/kline`，**不适用这个端点**。

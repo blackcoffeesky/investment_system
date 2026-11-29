@@ -517,18 +517,19 @@ INSERT INTO t (date, c1, c2) … ON CONFLICT(date) DO UPDATE SET c1=excluded.c1,
 
 ### 13.1.1 「有意停更」和「手动节奏」是两件事
 
-2026-11-28 踩过：`shares_history` 的唯一源标了 `enabled=False`（季度/手动跑），
-而当时 `_frozen_tables()` 用的是"没有 enabled 的源"→ 整张表被当成冻结表跳过 →
-**180 天过时规则永远不会触发**（等于"没人管它会不会停"）。
+`enabled=False` 表示「**手动节奏**」（不参加每日全量，如 `shares_history` 季度跑、
+`adj_factor` 按需回填），**不等于** `frozen=True`（**有意停更**，上游没了）。
+两类表都要被 `check` 检查；只有 `frozen` 才跳过。
 
-现在 `Source` 有两个独立字段：
+`Source` 的两个字段：
 
 | 字段 | 含义 | `check` / `freshness` |
 |---|---|---|
-| `enabled=False` | **手动节奏**：不参加每日 update（`shares_history` 季度跑、`adj_factor` 按需回填） | **照旧检查** |
+| `enabled=False` | **手动节奏**：不参加每日 update | **照旧检查** |
 | `frozen=True` | **有意停更**：上游没了（`exports_yoy` / `industrial_yoy` / `geopolitic_risk`） | 跳过，并在 stderr 打一次清单 |
 
 判据：`_frozen_tables()` = **所有源都 `frozen=True`** 的表。
+把它们混成一个布尔，会让手动节奏的表**悄悄不被检查**（守卫形同虚设）。
 
 ### 13.2 `find_gaps`（`fin.check`）
 
@@ -675,9 +676,8 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
 事件表没有"每季该有几行"的概念。设成 `Q` 时 `check` 会报**「同季多行 141 期」**——
 那是正常的（一股本一季可以有好几笔）。
 
-`SPARSE` 只剩一个判断：**"最久多久没新增算过时"**。这个数**必须显式**写下来，
-否则就等于"没人管它会不会停"——`shibor3m` 就是两个极端都踩过（lag 设 0 天天误报、
-不判又永远沉默）。
+`SPARSE` 只剩一个判断：**"最久多久没新增算过时"**。
+阈值必须显式登记（`SPARSE_MAX_AGE` / `lag_days`）——**不写阈值，等于没人管它会不会悄悄停**。
 
 | 表 | 阈值 | 依据 |
 |---|---|---|

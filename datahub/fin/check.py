@@ -31,8 +31,8 @@ from datahub import DB_PATH
 import pandas as pd
 
 from datahub.core.schema import DATA_DDL, EAV_TABLES
-# 交易日历**只有一份**，在 `shared/utils/trading_calendar.py`（2026-11-22 搬走）。
-# 这里只 import，不再定义（上次同名覆盖把 17 张日频表的缺口检查整体搞挂过）。
+# 交易日历**只有一份**，在 `shared/utils/trading_calendar.py`；这里只 import，不再定义。
+# 这里只 import，不再定义——同名重定义会静默覆盖，让缺口检查整体失效。
 # 低频表按**周期**比对，不按天（天比会把"月初 + 月末"两行误判成缺口）
 _PERIOD = {"M": "M", "Q": "Q", "Y": "Y"}
 _DUP_LABEL = {"M": "同月", "Q": "同季", "Y": "同年"}
@@ -138,9 +138,8 @@ def run(path: Path | None = None, recent_days: int = 90,
 
     _today = _as_now(today).normalize()
     cutoff = str((_today - pd.Timedelta(days=recent_days)).date())
-    # **有意冻结的表**（`SOURCES` 里 `enabled=False`）不参与 check：
-    # 它们不是"忘了跑"，报出来只会和 `freshness` 的结论互相打脸
-    # （2026-11-22 回归：切分 check 时把这段过滤丢了，冻结表又回到问题清单）。
+    # **有意冻结的表**（`Source.frozen=True`）不参与 check：它们不是"忘了跑"，
+    # 报出来只会和 `freshness` 的结论互相打脸。过滤**必须在**，别删。
     frozen = _frozen_tables()
     skipped_frozen: list[str] = []
     rows = []
@@ -402,7 +401,7 @@ def freshness(tables=None, *, today: str | pd.Timestamp | None = None,
         # 宽限：**严格大于**才算"该到了"。
         # `expect + lag` 那天是**发布截止日**——数据可能当天收盘后才进库，
         # 把截止日当天算 overdue，会在"数据其实已经到了、只是还没抓"时误报；
-        # 多宽限一天更稳（2026-11-18 用户定的）。
+        # 多宽限一天更稳（发布日晚入算正常）。
         overdue = bool(stale and now > expect + pd.Timedelta(days=lag))
         behind = max(0, (expect - actual).days)
         if not stale:
@@ -518,7 +517,7 @@ def find_gaps(table: str, *, lookback: int | None = None,
     mkt = market if market != "NONE" else "CN"
 
     # `today` 可指定：**否则这个函数的结果随真实日期变**，测试只能靠"今天恰好是什么"，
-    # 一天红一次（2026-11-23：`expected_latest` 从 11-20 变成 11-23 导致测试红）。
+    # 否则结论随真实日期漂、测试一天红一次。
     now = _as_now(today)
     end = last_closed_trading_day(now, mkt)
 

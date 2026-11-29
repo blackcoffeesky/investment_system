@@ -296,8 +296,8 @@ def stock_daily_sync(**_ignored) -> pd.DataFrame:
     latest = str(latest)[:10] if latest else ""
 
     # ---- 缺哪些交易日：**尾巴缺口 + 中间的洞**都要找 ----
-    # 只看 MAX(date) 会漏掉"中间缺一天"：2026-11-21 服务器上 `stock_daily` 有
-    # 11-18 和 11-20、独缺 11-19，MAX 完全看不出来。判定逻辑在 `fin.check.find_gaps`。
+    # 只看 MAX(date) 会漏掉"中间缺一天"（有 11-18、11-20 却缺 11-19 时 MAX 完全正常）。
+    # 判定逻辑在 `fin.check.find_gaps`。
     from datahub.fin.check import find_gaps
 
     missing = [d for d in find_gaps("stock_daily", lookback=20) if d <= target]
@@ -491,7 +491,7 @@ def adjustment_factors(thscode: str, raw_code: str) -> pd.DataFrame:
     empty = pd.DataFrame(columns=["code", "date", "dividend", "bonus",
                                   "allot_ratio", "allot_price"])
     # `code=3002` = **这只票从来没有分红/送股**（实测 920011.BJ），是正常结果不是错误。
-    # 早先把它当异常抛，全市场回填时几百只"失败"其实就是这个（2026-11-17）。
+    # 它**不是错误**（这票没有分红），别当异常抛——否则全市场回填会有几百只"失败"。
     if body.get("code") == 3002 or "No adjustment events" in str(body.get("message")):
         return empty
     if body.get("code") != 0:
@@ -507,7 +507,7 @@ def adjustment_factors(thscode: str, raw_code: str) -> pd.DataFrame:
         "bonus": pd.to_numeric(df.get("per_share_bonus"), errors="coerce").fillna(0.0),
     })
     # ⚠️ **不要**输出 `allot_ratio` / `allot_price`：本接口只给分红与送股，
-    # 不含配股。2026-11-17 第一次回填时我把这两列写死 0.0，**覆盖掉了 985 行真实配股**
+    # 不含配股。把这两列写死 0.0 会**覆盖真实配股数据**（985 行的量级）
     # （如 sz000001 1993-05-24 配股 0.1 股 @16 元 → 变成 0）。写路径只更新
     # "返回了的列"，所以不返回 = 原值不动。**这里一次都不能多写**。
     return out.dropna(subset=["date"]).sort_values("date").reset_index(drop=True)
