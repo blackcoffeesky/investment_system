@@ -23,9 +23,8 @@ LOCAL_NODES: dict[str, Node] = {
     "EQUITY_SUPPLY": Node("EQUITY_SUPPLY", "M", "natural", "slow", 6, "月度净融资额"),
     "AMOUNT_SHOCK": Node("AMOUNT_SHOCK", "D", "asset", "fast", 0, "放量冲击"),
 }
-# 已删：`SOCIAL_FINANCING`（v5.44）。它没做过任何边的 source，只当
-# `EQUITY_SUPPLY` 的 confounder，而那一列是恒 NaN 的桩——见 EDGES 里那条注释。
-# 社融数据接入时，节点 + `SF_YOY_CHG` 一整套再加回来。
+# `SOCIAL_FINANCING`（社融存量同比）**没有接入**：数据层没有这条序列。
+# 接入时把节点 + `SF_YOY_CHG` 派生列 + 需要它的 `confounders` 一起加，别只加一半。
 
 ASSET = "ashare"
 TITLE = "中证全指因果状态卡"
@@ -33,11 +32,11 @@ TARGET = "CSI_ALL"
 
 
 
-# 状态标签：因果层只用到这几个字符串做**分组**（哪些边在什么行情下有效）。
+# 状态标签：因果层只用这几个字符串做**分组**（哪些边在什么行情下有效）。
 # 完整词表在状态层；这里不 import 它，靠 test_label_vocab_matches_state 守着一致。
 #
-# 2026-11-22：A 股的状态模型是 K=3（`short_price` 组），**没有 `distribution`**——
-# 那是黄金 K=4 才有的标签。这里跟着收成三个；`ALL` 因此也不会再含不存在的行情。
+# A 股 `short_price` 是 K=3，**没有 `distribution`**（那是黄金 K=4 才有的标签）。
+# 往 `ORDER` 里加标签前先确认状态层的资产词表真有它，否则 `regime_valid` 会永远不命中。
 RANGE = "range"
 TREND_UP = "trend_up"
 TREND_DOWN = "trend_down"
@@ -72,13 +71,11 @@ SOURCE_COL: dict[str, str] = {
     "EQUITY_SUPPLY": "equity_fin_monthly",
     "AMOUNT_SHOCK": "VOLUME_Z",
 }
-# 已删的两条（v5.44，宁缺毋滥）：
-#   `N.CPI_SURPRISE` —— A 股面板里根本没有这一列，也没有任何边用它。
-#                      留着就是"配置指着一个不存在的名字"，最坏情况是有人
-#                      照着它写新边，然后在估计里静默 continue。
-#   `SOCIAL_FINANCING` —— 桩列，见 EDGES 里 EQUITY_SUPPLY 那段注释。
-# `PMI` 这两条**保留**：PMI 列有数据、供需层还在用，只是当前没有 PMI 边
-# （v5.2 删边时留的话：将来可能作混杂/效应修饰）。
+# 这两条**故意不在表里**，再写回来前先看原因：
+#   `N.CPI_SURPRISE` —— A 股面板里没有这一列；写进来等于让配置指着一个不存在的名字，
+#                      估计时会被静默 continue（最坏的一种失败）。
+#   `SOCIAL_FINANCING` —— 桩列，见上方节点注释。
+# `PMI` 保留：列有数据、供需层在用，只是当前没有 PMI 边（可作混杂/效应修饰）。
 
 EDGES: list[Edge] = [
     Edge(source=N.REAL_YIELD, target=TARGET,
@@ -110,22 +107,17 @@ EDGES: list[Edge] = [
          reading_mode="diff", reading_desc="VIX 日变化",
          confounders=("usd_index",),
          falsifier="国内政策对冲时，外盘恐慌不传导"),
-    # SHIBOR3M 已删除（2026-11-28，用户：银行间流动性不在关注信号集里；
-    # 数据层的 `shibor3m` 表也一并删了）。它的 confounder 只有 real_yield_10y，
-    # 没有别的边依赖它，所以删掉不影响其他边的估计，只影响 α 的加总。
-    # PMI 已移除（v5.2）：符号与理论相反、n=159 且不显著。
-    # 未来只作为混杂/效应修饰，不再单独成边。见 PROBLEM P25。
+    # `SHIBOR3M` 与 `PMI` 都**不成边**：前者用户不关注（数据层的 `shibor3m` 表已删），
+    # 后者符号与理论相反且样本小。两者都可以回来当混杂/效应修饰，但不要单独成边。
     Edge(source="MARGIN_BALANCE", target=TARGET,
          mechanism="两融净流入（杠杆资金）", direction=+1, magnitude=0.45,
          latency="1-2 日", regime_valid=BULL, estimator="causal_forest",
          reading_mode="net_flow", reading_desc="当日融资净买入（亿元）",
          confounders=("vix",), layer="associative",
          falsifier="去杠杆阶段，两融下降反而加速下跌"),
-    # INSIDER_NET 边已于 2026-11-23 弃用（用户：内部人增持只在宏观层用）。
-    # 分段稳健性（四等分）在当前样本密度下结构性失效，且两等分实测两段符号相反——
-    # 这条边本来也不进 α，留着只会让人以为它是"已验证的机制"。见 CHANGES v5.58。
-    # SIZE_FLOW 已移除（v5.4）：份额差测的是"资金分歧/避险偏好"，不是涨跌方向，
-    # 改作 HMM 特征 ETF_DISPERSION，不再当因果边。
+    # `INSIDER_NET` **已弃用**（只在宏观层用；`insider_net` 列仍供 `NET_SUPPLY`）。
+    # 别再加回来当边：分段稳健性在月度样本下跑不起来，本该只作结构展示。
+    # `SIZE_FLOW` 同理不成边：份额差测的是资金分歧/避险偏好，不是方向（已作 HMM 特征）。
     Edge(source="NATIONAL_ETF", target=TARGET,
          mechanism="国家队增持（300ETF+50ETF 份额单日超 60 日 95 分位）", direction=+1, magnitude=0.45,
          latency="当日-5 日", regime_valid=ALL, estimator="event_study",
@@ -133,12 +125,10 @@ EDGES: list[Edge] = [
          event_from_flag=True, event_window=(-1, 5),
          confounders=("vix",), layer="associative",
          falsifier="份额增加来自套利盘而非国家队，后续无支撑"),
-    # 混杂 `SOCIAL_FINANCING`（社融存量同比）**已删除**（v5.44）。
-    # 数据层没有社融总量序列，那一列是恒 NaN 的桩；而两个估计器都会**静默跳过**
-    # 全 NaN/零方差的控制变量（`estimators.fit_dml_edge` 的 `notna().any()`、
-    # `fit_distributed_lag` 的 `sd 有限`），于是配置上写着"控制了社融"、
-    # 实际根本没控——这比不写更糟，因为没人会去查。
-    # 社融数据接入后再加回来（连同 `SF_YOY_CHG` 与 `SOCIAL_FINANCING` 节点）。
+    # 不要把恒 NaN / 零方差的列写进 `confounders`：两个估计器都会**静默跳过**
+    # 这种控制变量（`fit_dml_edge` 的 `notna().any()`、`fit_distributed_lag` 的 `sd 有限`），
+    # 于是配置上写着"控制了 X"、实际根本没控。宁可少写一个，也不要写个桩。
+    # （社融序列接入后，连带 `SF_YOY_CHG` 与 `SOCIAL_FINANCING` 节点一起加。）
     Edge(source="EQUITY_SUPPLY", target=TARGET,
          mechanism="股票供给（月度净融资额）", direction=-1, magnitude=0.50,
          latency="1-6 月", regime_valid=ALL, estimator="distributed_lag",
@@ -169,7 +159,5 @@ EXTRA_TABLES = ("etf_shares",)
 # 数据接上之后**必须删掉对应条目**——测试反向检查这件事（声明了却已经有值 → 红），
 # 否则这张表会烂成"永久豁免清单"，跟没有测试一样。
 #
-# 2026-11-15：`EQUITY_SUPPLY` 接上了真数据（面板改成映射 `equity_fin_monthly`），
-# 两条声明**当场过期**，测试反向检查立刻抓到 → 已清空。
-# 这个 dict 现在是空的，但**留着机制**：下一个没接的列必须在这里登记。
+# 这个 dict 现在是空的，但**留着机制**：下一个"声明了但没接数据"的列必须在这里登记。
 NOT_CONNECTED: dict[str, str] = {}

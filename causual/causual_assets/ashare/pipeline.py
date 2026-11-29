@@ -46,7 +46,7 @@ PANEL_COLS: tuple[str, ...] = (
 )
 
 # 由**耦合层算好**的派生列（datahub 的 `DERIVED` 注册表 → adapter 落成面板列）。
-# 2026-11-16 起 causual 不再自己算这五列。
+# 本模块只装配、不计算；缺列由 `_derived` 抛 `KeyError`（不静默补 NaN）。
 DERIVED_COLS: tuple[str, ...] = (
     "etf_dispersion", "size_flow", "national_etf", "national_etf_event",
     "dividend_yield",

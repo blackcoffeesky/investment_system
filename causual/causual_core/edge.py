@@ -41,7 +41,8 @@ class Edge:
     # "none"=不分层（treatment 若在长期状态下游，分层属过度控制）
     group_by: str | None = None
     detrend: bool = False
-    # 把 lag0（同期）与 lag1..max 分开报告：同期项混着反向因果，只应作诊断；进 α 的只用滞后部分。见 CHANGES v5.1。
+    # 把 lag0（同期）与 lag1..max 分开报告：同期项混着反向因果，只应作诊断；
+    # 进 α 的只用滞后部分。
     split_contemp: bool = False
     use_in_alpha: bool = True
     event_threshold: float = 2.0

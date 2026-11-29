@@ -56,14 +56,14 @@ causual/
 │   ├── common.py                # 面板组装公用件（列名映射 + 公布滞后）
 │   ├── ashare/{pipeline,config}.py
 │   └── gold/{pipeline,config}.py
-├── causual_cards.py             # **对外接口**：list_cards / get_card / to_html
-├── web.py                       # **对外接口**：FastAPI 路由（供 service 挂载）
+├── port.py                      # **对外接口**：list_cards / get_card / to_html（`CardsPort`）
+├── web/{routes,render}.py       # **对外接口**：FastAPI 路由（供 service 挂载）+ 卡片渲染
 ├── templates/                   # 卡片页面模板（extends service 的 base.html）
-├── data/{regime,snapshots}/     # 模型产物
+├── data/{snapshots,output}/     # 边快照与卡片产物
 └── output/{asset}/cards/YYYY/MM/
 ```
 
-**状态标签**由 `diagnose` 层提供（现在仍由 `regime_engine` 产出，但 causual 只把它当普通数据列用，不 import 诊断层）。
+**状态标签由状态层提供**（`state_layer/`）。causual 只把它当普通数据列 / `state["labels"]` 用，不 import 状态层的内部实现，只经 `StatePort`。
 
 `causual_core` 里没有 `requests` / `akshare` / `db.read`——取数在 `datahub`，
 面板组装在 `causual_assets`，两者通过注入的 `DataService` 连接。
@@ -82,8 +82,8 @@ causual 不直接对外提供服务，而是暴露三样东西让 service 挂载
 | `required_tables(asset)` / `panel_kind(asset)` | `port.py` | 装配用：要哪些表 / 要哪个耦合层面板（**都是纯声明，不取数**） |
 | `generate(asset, panel, ...)` / `generate_macro(asset, month, panel, ...)` | `port.py` | 出卡（`panel` 由装配点取好） |
 | `macro_month(freshness)` | `port.py` | 月频卡该覆盖的月份（月/季频行 `actual` 最大值所在月） |
-| `list_cards(asset, start, end)` / `get_card(asset, date, kind)` / `to_html(md)` | `causual_cards.py` | 卡片检索与渲染 |
-| `register_module()` | `web.py` | 返回 `service.registry.Module`（路由 + 模板目录 + 导航） |
+| `list_cards(asset, start, end)` / `get_card(asset, date, kind)` / `to_html(md)` | `port.py` | 卡片检索与渲染 |
+| `register_module()` | `web/routes.py` | 返回 `service.registry.Module`（路由 + 模板目录 + 导航） |
 
 service 侧的 `CausalPort` 只调 `pipeline.run`，不碰 causual 内部。
 **装配点在三个地方**（`cli.py` / `web/routes.py` / service）：它们各自 `get_data(...)`
@@ -107,14 +107,14 @@ set PYTHONPATH=D:\desktop\workspace\quant
 **日常（秒级，读已有快照 + 外推最新标签）**：
 
 ```bash
-python -m causual.causual_core.daily --asset ashare
-python -m causual.causual_core.daily --asset gold
+python -m causual.causual_core.cli daily --asset ashare
+python -m causual.causual_core.cli daily --asset gold
 ```
 
 **维护（数据更新 / 结构变化时）**：
 
 ```bash
-python -m causual.causual_core.cli regime --asset ashare   # 重拟状态模型（含极端规则）
+python -m causual.causual_core.cli regime --asset ashare   # 重拟状态模型（转发到 state_layer.cli）
 python -m causual.causual_core.cli edges  --asset ashare   # 用新标签重估所有边 → 快照
 python -m causual.causual_core.cli audit  --asset ashare   # 方向一致性审计
 ```
@@ -122,9 +122,11 @@ python -m causual.causual_core.cli audit  --asset ashare   # 方向一致性审�
 **数据抓取**（各资产独立）：
 
 ```bash
-python -m causual.causual_assets.ashare.fetch
-python -m causual.causual_assets.gold.fetch
+python -m datahub.fin.intake <source> <raw 文件路径> [--load]   # 手工源入库
 ```
+
+自动抓取与日更归数据层（`datahub/`），命令见 `datahub/README.md`；
+causual 只消费 `get_data` 的输出。
 
 `daily` 的拒绝条件（fail-closed）：没有状态模型 / 没有边快照 /
 快照签名与当前标签体系不一致 / 快照超过 250 天未重估。
@@ -132,26 +134,29 @@ python -m causual.causual_assets.gold.fetch
 产出：
 
 ```
-output/{asset}/cards/card_YYYY-MM-DD.md      # 每日状态卡（主产出）
-output/{asset}/cards/detail_YYYY-MM-DD.md    # 模型详情（β、CI、纯度、滞后路径）
-data/regime/{asset}/current.json             # 状态模型快照（复现用）
-data/snapshots/{asset}/edges_*.json          # 边估计快照
-saved_models/{asset}/hmm.pkl                 # 全样本模型
+output/{asset}/cards/YYYY/MM/card_YYYY-MM-DD.md      # 每日状态卡（主产出）
+output/{asset}/cards/YYYY/MM/detail_YYYY-MM-DD.md    # 模型详情（β、CI、纯度、滞后路径）
+output/{asset}/cards/YYYY/MM/macro_YYYY-MM.md        # 月频卡（同上，另有 macro_detail_*）
+data/snapshots/{asset}/edges_*.json + latest.json    # 边估计快照 + 指针（含 label_signature）
 ```
 
-> `saved_models/{asset}/hmm_last.pkl`（最后窗口模型）是**遗留产物**：
-> 2026-11 起外推走 `state_layer` 的模型链，没人再写它，`/fit` 页也不再看它。
-> 删掉不影响出卡。
+> 状态模型产物**不在这个模块**：由状态层写到 `state_layer/saved_models/{asset}/`
+> （`spec.json` / `groups.csv` / 模型文件）。causual 通过 `StatePort` 读，不碰它的文件。
+
+> 旧的 `saved_models/{asset}/hmm_last.pkl`（最后窗口模型）已随状态层重构废弃：
+> 外推走 `state_layer` 的模型链，没有任何代码再写它或读它。
 
 **手工维护的数据**（无法自动抓取，需人工更新）：
 
 | 文件 | 用途 | 频率 |
 |---|---|---|
-| `data/manual/cb_gold_monthly.csv` | 央行购金（WGC 87 国固定篮子） | 月度 |
-| `data/manual/equity_supply_monthly.csv` | A 股净融资额（增发/减持/IPO） | 月度 |
-| `data/manual/ETF_Flows_*.xlsx` | ETF 份额历史（东财导出） | 按需 |
-| `data/manual/市场概况_*.xlsx` | 股东/高管增持（东财导出） | 月度 |
-| `data/manual/gold_Q1_annually/gold_Q1_YYYY.xlsx` | 黄金季度供需（WGC） | 季度 |
+| 无（全部走数据层） | 手工源由 `datahub/fin/intake/` 统一入库 | — |
+
+> 早年的 `causual/data/manual/*.csv`（`cb_gold_monthly`、`equity_supply_monthly`、
+> `ETF_Flows_*.xlsx`、`市场概况_*.xlsx`、`gold_Q1_*.xlsx`）已经迁进数据层，**本模块不再读任何文件**。
+>
+> ⚠️ 一处例外：结构层的人工判断仍读 `data/manual/structural_state.csv`（`macro_layer.STRUCTURAL_CSV`）。
+> 该文件**当前未录入**，所以卡片的结构层显示「尚未录入」——这是有意的降级，不是 bug。
 
 ---
 
@@ -286,32 +291,21 @@ causual/causual_assets/   资产插件
 日常三条命令：
 
 ```bash
-python -m causual.causual_core.daily --asset gold
-python -m causual.causual_core.daily --asset ashare
+python -m causual.causual_core.cli daily --asset gold
+python -m causual.causual_core.cli daily --asset ashare
 
 # 维护
-python -m causual.causual_core.cli regime --asset gold     # 重拟状态模型
+python -m causual.causual_core.cli regime --asset gold     # 重拟状态模型（转发）
 python -m causual.causual_core.cli edges  --asset gold     # 重估边 → 快照
 python tests/run_tests.py                                  # 验收测试
 ```
 
 ### 4.0 旧版结构（v4，已废弃）
 
-```
-causual/
-├── paths.py        因果 DAG（16 条边、标签、权重、失效条件、发布延迟）
-├── fetch.py        真实数据抓取与面板拼接（缓存、重试、覆盖率报告）
-├── data.py         校验 / 发布延迟 / 合成数据（带真值）
-├── regime/         v4 的状态模块（已被 regime_engine 取代）
-├── estimators.py   LinearDML（默认）/ CausalForest（可选）/ 分布滞后 / 事件研究
-├── signal.py       逐日信号 = 剂量 × 敏感性；两口径稳健性
-├── narrative.py    每日因果卡片
-├── evaluate.py     Rank IC / 分层 / 参数回收 / 符号审计
-├── snapshot.py     边模型快照（只存系数，不存模型对象）
-├── cli.py          命令行入口（regime / edges / audit / daily）
-├── pipeline.py     出卡编排（不拟合任何模型）
-└── causual.py      研究/回测编排 + CLI
-```
+v4 时代的目录结构（`paths.py` / `fetch.py` / `signal.py` / `narrative.py` …）在 2026-10-21 的
+三模块重构后全部废弃，**原文与新旧路径对照已迁到**
+[`history/archive/compatibility/2026-10-19-v4-directory-structure.md`](../../history/archive/compatibility/2026-10-19-v4-directory-structure.md)。
+现行结构见上面的 §2。
 
 ### 4.1 三层节点
 
@@ -478,8 +472,8 @@ causual/
 
 ```bash
 # 出卡（秒级，读快照 + 外推最新标签）
-python -m causual.causual_core.daily --asset ashare
-python -m causual.causual_core.daily --asset gold
+python -m causual.causual_core.cli daily --asset ashare
+python -m causual.causual_core.cli daily --asset gold
 
 # 数据（在 datahub 里）
 python -m datahub.fin.update

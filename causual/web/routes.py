@@ -76,7 +76,7 @@ def regenerate(request: Request, asset: str, date: str):
 
     **必须把 `state` 一起装配**（`state_view(asset, panel)`）：`build_panel` 要
     `state["spec"]`（状态模型参数）和 `state["labels"]`，少了它直接
-    `RuntimeError: 缺少状态模型的 spec`——2026-11-18 用户点按钮就是这个 500。
+    `RuntimeError: 缺少状态模型的 spec`（线上表现是这个按钮 500）。
 
     ⚠️ 用的是**最新**的 `state_view`，不是"回到 date 那一刻"的状态：
     - `asof=date` 已经决定卡片渲染哪一天（`when = asof`），标签本身是全历史序列，

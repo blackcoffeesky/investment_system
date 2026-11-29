@@ -110,7 +110,9 @@ DERIVED_COLS = (...)   # 其中"耦合层算好、我只搬进来"的那几列
 ### 3.4 状态层的 `spec` 有两种结构（运行时两种都可能）
 
 状态层重构成"多分组"后，`state["spec"]` 有两种形状，`store.spec_any` 会回退读旧的
-`current.json`，所以 causual **必须两种都能吃**：
+`current.json`，所以 causual **必须两种都能吃**（兼容记录与退出条件：
+[`history/archive/compatibility/2026-11-22-state-spec-v2-and-legacy.md`]
+(../../history/archive/compatibility/2026-11-22-state-spec-v2-and-legacy.md)）：
 
 | | legacy（`current.json`） | v2（`spec.json`，`schema="estimator-v2"`） |
 |---|---|---|
@@ -202,20 +204,21 @@ fit_dml_edge(sub, …)          # 标签窗口（有标签的日子）
 
 | 文件 | 职责 |
 |---|---|
+| `port.py` | **对外端口**（`CausalPort` / `get_port()`）：`list_cards` / `get_card` / `to_html` / `generate` / `regenerate` / `state_view` / `panel_kind` / `macro_month` / `last_data_date`。**别的模块只准用这里** |
+| `web/routes.py` | `/cards`、`/fit` 页的路由（**等价于 CLI 的装配点**，不写业务逻辑） |
+| `web/render.py` | 渲染总览卡与详情卡（Markdown）；`causual_core/narrative.py` 与 `build_console()` 已在 2026-11-23 删除 |
 | `edge.py` | `Edge` 数据类：机制、方向、量级、层（tier）、是否进 α、估计器 |
 | `nodes.py` | 节点定义与分类（外生/中间/内生） |
 | `estimators.py` | DML / 分布滞后 / 事件研究 / OLS(HAC) 四类估计器 |
 | `signal_layer.py` | 读边快照 → 算当期 z → 剂量×敏感性 → 汇总 α |
-| `macro_layer.py` | 供需层：`pair_view`（位置 × 边际）、结构层读取 |
-| ~~`freshness.py`~~ | **已删（2026-11-18）**：判定口径搬回数据层（见 §8.1）；本模块只剩 `pipeline._notes`（拼句子）与 `_month_of`（归档月） |
-| `web/render.py` | 渲染总览卡与详情卡（Markdown）——`causual_core/narrative.py` 与 `build_console()` 已删（2026-11-23） |
-| `snapshot.py` | 边快照的读写（`causual/data/snapshots/`） |
-| `spec.py` | **吃两种状态层 spec 结构**：`label_signature_of(spec)` / `primary_group(spec)` / `profile_of(spec)`（见 §3.4） |
-| `regime_fit.py` | 拟合 HMM 状态模型并落盘 |
-| `regime_infer.py` | 用已拟合模型外推最新标签 |
-| `pipeline.py` | **出卡编排**：面板 → 状态 → 信号 → 卡片（数据由调用方传入） |
-| `cli.py` | 子命令：`regime` / `edges` / `audit` |
-| `evaluate.py` | 评估口径：Rank IC、分层收益、参数回收 |
+| `macro_layer.py` | 供需层：`pair_view`（位置 × 边际）、结构层读取（`data/manual/structural_state.csv`，当前未录入） |
+| ~~`freshness.py`~~ | **已删**：判定口径在数据层（见 §8.1）；本模块只剩 `pipeline._notes`（拼句子）与 `_month_of`（归档月） |
+| `snapshot.py` | 边快照的读写（`causual/data/snapshots/`）；**跳过已不在 DAG 的旧模型并出声** |
+| `spec.py` | 吃两种状态层 spec 结构：`label_signature_of` / `primary_group` / `profile_of`（见 §3.4） |
+| `pipeline.py` | **出卡编排**：面板 → 状态 → 信号 → 卡片（数据由调用方传入）；签名不符 → `CardRejected` |
+| `cli.py` | 子命令：`regime`（转发到 `state_layer.cli`）/ `edges` / `audit` / `daily`——**唯一允许 import 数据层的地方** |
+| `evaluate.py` | 方向审计 `sign_audit`（Rank IC / 分层 / 参数回收三个函数已于 2026-11-23 删除，没有调用者） |
+| ~~`regime_fit.py` / `regime_infer.py`~~ | 已迁状态层：拟合与外推都在 `state_layer/`，本模块只消费传进来的标签 |
 | （原 `utils/` 已迁走） | 日期对齐在 `shared/utils/time_align.py`（`to_daily` / `build` / `daily_index`）；滚动 z 在 `shared/utils/data_processing.py`（`periodic_z` / `edge_z`）。**不要引 `shared.utils.calendar`**——2026-11-22 已删除，三个函数在 production 里没有使用者 |
 
 ### 4.2 `causual_assets/`（资产插件）
@@ -248,13 +251,13 @@ fit_dml_edge(sub, …)          # 标签窗口（有标签的日子）
 
 ```
 causual/data/
-├── regime/{asset}/current.json    状态模型参数
-├── regime/{asset}/labels.csv      历史标签
-└── snapshots/{asset}/edges_*.json 边快照（β、CI、纯度、贡献）
-causual/output/{asset}/cards/*.md  卡片
+├── snapshots/{asset}/edges_*.json   边快照（β、CI、n_obs、fitted_until）+ latest.json 指针
+└── output/{asset}/cards/YYYY/MM/    卡片（card_ / detail_ / macro_ / macro_detail_）
 ```
 
 **模型产物跟代码走，原始数据不在仓库里。**
+状态模型产物**不在这里**：由状态层写到 `state_layer/saved_models/{asset}/`，本模块经
+`StatePort` 读（`causual/data/regime/` 是 2026-11 之前的旧位置，已不再生成）。
 
 ---
 
@@ -382,15 +385,9 @@ python -m datahub.fin.check
 
 守卫：`tests/datahub/test_freshness_watchlist.py`（清单存在性 + freq 可判 + 行为验证 + 告警）。
 
-### 8.2 行为变化记录（数字变动时先查这里）
+### 8.2 行为变化记录
 
-| 版本 | 变化 | 影响 |
-|---|---|---|
-| v5.45 | 黄金 `CB_GOLD_BUY` / `ETF_FLOW` 的落位日改成**发布可见日**（央行购金 +45 天、ETF 持仓 +40 天）；旧实现用数据所属日 = **前视** | 季度聚合显著变化：`CB_GOLD_BUY` 32/42 个季度变（例 `2026-03-31` 2.32 → 120.26）、`ETF_FLOW` 76/76 变（例 `2026-09-30` 211.17 → −69.05）。**黄金卡片供需段与季度分位会跟着变，不是回归**。完整对照表见 `CHANGES.md` v5.45 |
-| v5.46 | 面板列名改成语义名（`CLOSE`→`close`），三对同值列合并 | 面板列数变少（ashare 38→35/59→56，gold 20→19/29→28），**数值逐位不变**；详情卡「数据新鲜度」行名变 `fed_rate` 这种小写名 |
-| v5.48 | 六列派生量沉进耦合层（ETF 四列 + 股息率 + 黄金两条流量），causual **不再计算、只装配**；股息率缺列改 `KeyError`（不再"告警 + 整列 NaN"） | 列名变 `etf_dispersion` / `size_flow` / `national_etf` / `national_etf_event` / `dividend_yield` / `cb_gold_buy` / `etf_flow`；**列数与数值都不变**（逐位比对过）。`series: dict` 通道彻底删除，`load_raw` / `build_panel` / `run` / `port.generate` 全部收 `DataFrame` |
-| v5.52 | 因果层的 `GEOPOLITIC_RISK` 节点**换测量**：列从 `geopolitic_risk`(GPRC) 改成 `world_tension`(WTM)。节点名**不变**（改名字会牵动已落盘的边快照索引） | `GEO_CHG` 只剩 2026-03-24 起的 159 个观测（之前全 NaN，**没做缩放、没拿旧序列补空档**）；`GEO→GOLD_CNY` 样本从 ~2400 天掉到 ~160，CI 变宽、z 变动 → 该边实测**未激活**（z=-0.93）。两张卡里 `world_tension` 不再触发 ⚠ 滞后告警（数据到 11-17） |
-| v5.51 | `freshness.py` 删除，判定搬回数据层；`run` / `port.*` 收 `freshness` 行，告警判据从"自算的 stale"换成数据层的 `overdue` | **日频卡多一条 ⚠ 行**：ashare 报 `geopolitic_risk`、gold 报 `geopolitic_risk` + `gold_open_interest`（旧手写清单漏了这三张，不是回归）。月频卡与归档月不变（`2026-10`）。文案格式逐字未改 |
+数值与旧卡对不上时，先查 [`history/archive/compatibility/2026-11-14-causual-behaviour-shifts.md`](../../history/archive/compatibility/2026-11-14-causual-behaviour-shifts.md)（列名合并、派生列下沉、WTM 换源、freshness 搬家的实测影响都在那里）。
 
 ---
 
@@ -411,15 +408,11 @@ causual 不直接对外提供服务。service 通过三样东西使用它：
 | `list_cards / get_card / to_html` | `causual/port.py` | 卡片检索与 Markdown→HTML | `causual/web/routes.py` |
 | `register_module()` | `web/routes.py` | 返回 `Module`（router + templates + nav + port） | `service.registry.load()` |
 
-### 9.1 已删除的接口（2026-11-16，**别复活**）
+### 9.1 已删除的接口（**别复活**）
 
-| 名字 | 曾经是什么 | 为什么删 |
-|---|---|---|
-| `series_map(...)` 传下来的 `{表名: Series}` 通道 | 装配点拼 dict、核心代码自己配对 | 下游要再拼一次 = 装配做两遍 → 两边漂移（出过"CLI 有股息率、service 没有"） |
-| `cli._load_series` | 拉 27 张表 + 拼派生 dict → `(series, meta)` | 被 `cli._load_panel`（`get_data(PANEL_KIND)`）取代 |
-| `cli.derived_series` / `CausalPort.derived_series` | 把股息率装进 `series` | 股息率已是面板列 `dividend_yield` |
-| `pipeline._dividend_yield` / `DIVIDEND_YIELD_KEY` | 把"年度 → 次年 1/1"对齐 + ffill 那一步 | 对齐归**适配层**（adapter 按 `period="Y"` 做）；缺列改 `KeyError`，不再"告警 + 整列 NaN" |
-| `DataPort.dividend_yield()` / `DataPort.breadth()` | 数据层的专用方法 | 派生量进 `DERIVED` 注册表后与普通表同构，专用方法等于把"这是算出来的"暴露给外部 |
+名单与删除理由见 [`history/archive/compatibility/2026-11-16-retired-causual-interfaces.md`](../../history/archive/compatibility/2026-11-16-retired-causual-interfaces.md)。
+现行原则一句话：**装配结果用 `DataFrame` 传，不再有 `{表名: Series}` 通道**；
+派生量是面板列，不是装配点现拼的 dict。
 
 `CardService.generate()` 幂等：目标日期已有卡片就直接返回路径。
 
