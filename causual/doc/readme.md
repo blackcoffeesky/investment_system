@@ -262,7 +262,7 @@ python -m datahub.fin.check                        # 完整性（按交易日历
 
 ## 5. DAG 结构
 
-> v5.0 起是三模块架构。**新代码只在下面这三个包里**；
+> 三模块架构（causual_core / causual_assets / web）。**新代码只在这三个包里**；
 > 第 4.x 节描述的是黄金资产插件内部的边表。
 
 ```

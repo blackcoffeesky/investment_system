@@ -199,8 +199,9 @@ def _month_of(freshness: list[dict] | None) -> str:
     这时候出「11 月宏观卡」是自欺欺人。
 
     口径只有一份：`shared.adapter.freshness(panel)` 返回的 `freq` / `actual`，
-    而且是按**本资产的面板**算的，天然收窄。**不要再引入第二份表清单**（手写清单会漂，
-    曾出现"A 股的归档月由黄金的表决定"）。本函数因此不收 `required`。
+    而且**必须按本资产的面板**算。**不要再引入第二份表清单**——手写清单一旦漂，
+    归档月会被**另一个资产**的表拖走（A 股的月频卡按黄金的数据月归档）。
+    本函数因此不收 `required`。
 
     必须与 `CausalPort.exists()` 用同一个口径：`macro_month → exists(asset, month)
     → 生成` 是一条幂等链，两边算出不同月份会让同一张卡被反复重生成。
