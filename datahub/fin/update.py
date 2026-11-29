@@ -351,7 +351,15 @@ def run(start: str = "2000-01-01", end: str | None = None,
                 else:
                     lines.append(f"  {t!r} 不是已知表。当前 SOURCES：{sorted(known)}")
             raise ValueError("update --only 里有无法更新的表：\n" + "\n".join(lines))
-        picked = [s for s in picked if any(t in only for t in s.table.split("|"))]
+        # **显式点名 = 现在就跑，不受 `enabled` 限制**。
+        # `enabled=False` 的语义是"不参加每日全量"（`shares_history` 季度跑、
+        # `adj_factor` 按需回填），不是"禁止运行"。之前这里从 `picked`（已按
+        # enabled 过滤）里再筛 → `update --only shares_history` **静默什么都不做**，
+        # 命令没报错、库里也没新行（2026-11-28 发现）。
+        picked = [s for s in SOURCES if any(t in only for t in s.table.split("|"))]
+        for s in picked:
+            if s.frozen:
+                print(f"  [warn] {s.table} 标记为「有意停更」（frozen=True），仍按你的点名执行")
 
     from datahub.core.conn import connect as _connect
     con = None if dry_run else _connect()
