@@ -8,7 +8,7 @@
 
 顺序约定：**先按原始分位 winsorize，再标准化**。反了会把几乎所有点压到边界（v5.8 的 bug）。
 
-单位原语（2026-11-16 加，**名字里带单位**）
+单位原语（**名字里带单位**）
 ----------------------------------------
 `SHIBOR_CHG_BP` / `MARGIN_CHG` / `VOLUME_Z` 这三个公式原本在
 `causual/.../pipeline.py::prepare()` 和 `state_layer/.../features.py::_derive()`

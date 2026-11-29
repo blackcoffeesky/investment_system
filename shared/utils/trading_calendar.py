@@ -1,6 +1,6 @@
 """交易日历：全库唯一的"哪几天开市 / 某个频率应该有哪些日期"来源。
 
-2026-11-22 从 `datahub/fin/check.py` 搬到这里（用户要求）：
+全库唯一一份交易日历：
 交易日历不是数据层的私有知识，`shared/` 是它该待的地方——
 `datahub` 算缺口要用，将来别的模块要对齐日期也要用。
 
@@ -9,7 +9,7 @@
 **这个模块只回答"哪些日期应该是有的"**，不做 `reindex` / `ffill`。
 日期对齐是 `shared/utils/time_align.py` 的事。
 
-（历史上 `shared/utils/calendar.py` 曾经是"日期对齐"模块，2026-11-22 因为
+（注意区分：日期**对齐**在
 生产代码零引用被删除；这里换了语义和文件名，不叫 `calendar.py` 就是为了不混淆，
 也让 `tests/cross/test_import_all.py` 里"旧模块不许回流"的断言继续有效。）
 
@@ -39,7 +39,7 @@ _PERIOD_RULE = {"W": "W", "M": "ME", "Q": "QE", "Y": "YE"}
 def trading_days(start: str, end: str, market: str = "CN") -> pd.DatetimeIndex:
     """某市场的交易日（不含周末与节假日）。
 
-    ⚠️ **全库只有这一个 `trading_days`**：2026-11-22 之前 `check.py` 里存在第二个
+    ⚠️ **全库只有这一个 `trading_days`**：别在别处再定义第二个
     同名函数（返回 `list[str]`），把本函数**覆盖**掉了，于是 `expected_dates`
     按老签名调用变成 `trading_days("CN", ...)` → `DateParseError`
     → `check.run()` 里 17 张日频表全报"日历失败"，逐日缺口检查整体失效。
@@ -65,7 +65,7 @@ def expected_periods(freq: str, market: str, start: str, end: str) -> pd.Datetim
     - `W` / `M` / `Q` / `Y`：每个周期的**最后一个交易日**
     - `market="NONE"`：不挂交易日历，只用自然周期末
 
-    原名 `expected_dates`（在 `check.py` 里），2026-11-22 改名并搬来此处。
+    
     """
     freq = str(freq).upper()
     no_cal = str(market).upper() == "NONE"
@@ -110,7 +110,7 @@ def last_closed_trading_day(now: pd.Timestamp | None = None,
     closed = now.hour * 60 + now.minute >= 15 * 60 + 30
     last = str(days[-1].date())
     # 只有"今天开市、但还没收盘"才退回上一个交易日。
-    # ⚠️ 2026-11-22 修：原实现把"不是交易日"也一起退回了 `days[-2]`，
+    # ⚠️ 只会回退到上一个**已收盘**交易日：原实现把"不是交易日"也一起退回了 `days[-2]`，
     # 于是周日调用返回周五的**前一天**（11-19），而不是周五（11-20）。
     if last == today and not closed:
         return str(days[-2].date()) if len(days) >= 2 else today

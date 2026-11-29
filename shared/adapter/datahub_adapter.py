@@ -15,7 +15,7 @@
 
 为什么要有这一层
 ----------------
-2026-11-14 的事故：datahub 把 ETF 代码从裸码改成 `sh510300`，消费方各自按
+标识符统一带市场前缀（`sh510300`）；消费方不许按裸码做字符串匹配——两侧归一规则不一致会让
 "代码字符串"做匹配，一个都没匹配上 → 特征列整列 NaN、派生量整体消失，
 **全程没有任何报错**。根因是消费方必须知道数据层的内部细节（表名、宽表怎么拆、
 代码什么格式）。
@@ -94,7 +94,7 @@ _ASHARE_BASE: dict[str, Any] = {
     "low": ("csi_all", "low"),
     "close": ("csi_all", "close"),
     "volume": ("csi_all", "volume"),
-    # 2026-11-15 补：展示层（observations.panel）要成交额/换手，csi_all 本来就有
+    # 展示层（observations.panel）要成交额/换手，csi_all 本来就有
     "amount": ("csi_all", "amount"),
     "turnover": ("csi_all", "turnover"),
     "csi300": "csi300",
@@ -102,7 +102,7 @@ _ASHARE_BASE: dict[str, Any] = {
     "margin_balance": "margin_balance",
 }
 
-#: 状态层面板（2026-11-22 瘦身）：只留特征 + 展示层真正读的列。
+#: 状态层面板：只留特征 + 展示层真正读的列。
 #:
 #: 砍掉的四类（都 grep 过 `state_layer/`，0 使用）：
 #:   `volume`（0 处）、`shibor3m` / `margin_balance`（旧特征退役后只剩 config 里的名字）、
@@ -121,7 +121,7 @@ _ASHARE_MACRO: dict[str, Any] = {
     "usd_index": "usd_index",
     "fed_rate": "fed_rate",
     "real_yield_10y": "real_yield_10y",
-    # 地缘风险：2026-11-18 起用 `world_tension`（WTM，0–100）**替换**
+    # 地缘风险用 `world_tension`（WTM，0–100），已**替换**
     # `geopolitic_risk`（GPRC，50–450）。**这是换测量、不是换数据源**：量级差 4 倍、
     # 重叠 139 天相关 0.41，**没做任何缩放**。WTM 只从 2026-03-23 起有数据 →
     # 面板里那一段 **NaN 是预期**，不要拿 GPRC 去补（会造出两段不同尺子的拼接序列）。
@@ -159,7 +159,7 @@ _GOLD_MACRO: dict[str, Any] = {
     "usd_index": "usd_index",
     "fed_rate": "fed_rate",
     "real_yield_10y": "real_yield_10y",
-    # 地缘风险：2026-11-18 起用 `world_tension`（WTM，0–100）**替换**
+    # 地缘风险用 `world_tension`（WTM，0–100），已**替换**
     # `geopolitic_risk`（GPRC，50–450）。**这是换测量、不是换数据源**：量级差 4 倍、
     # 重叠 139 天相关 0.41，**没做任何缩放**。WTM 只从 2026-03-23 起有数据 →
     # 面板里那一段 **NaN 是预期**，不要拿 GPRC 去补（会造出两段不同尺子的拼接序列）。
@@ -182,7 +182,7 @@ _SPECS: dict[str, Mapping[str, Any]] = {
 
 # 宽基 ETF 分组份额：**分组知识与求和都在数据层**
 # （`datahub.fin.derive.DERIVED["etf_group_shares"]`）。这里只留列名，
-# 不再有 ETF 代码 / `bare_code` / 组内求和逻辑——2026-11-14 的事故（两侧归一规则
+# 不再有 ETF 代码 / `bare_code` / 组内求和逻辑——两侧归一规则不一致会让
 # 不一致、四个派生列整体消失）根因就是这种知识散在消费方。
 _ETF_GROUP_KEYS: tuple[str, ...] = ("sse50", "csi300", "csi1000")
 _ETF_COLS: tuple[str, ...] = tuple(f"etf_{g}" for g in _ETF_GROUP_KEYS)
@@ -345,7 +345,7 @@ def column_of(spec: Any) -> str:
 def _build_ashare(spec_name: str, *, with_etf: bool):
     """按 `spec_name` 造 A 股面板；`with_etf=False` 时不挂 `etf_*` 四列（也不读 `etf_shares`）。
 
-    2026-11-22 参数化：原来是 `_build_ashare_base` 写死 `_ASHARE_BASE`，
+    按 `spec_name` 参数化：原来写死 `_ASHARE_BASE`，
     想给状态层一个更窄的 spec 就只能复制一份 builder——那是第二份实现，必然漂移。
     """
 
