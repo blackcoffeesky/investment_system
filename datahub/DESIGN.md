@@ -328,6 +328,8 @@ s.func(start=start, end=end, table=<表名>, **s.params)
 def xyz(start: str, end: str, *, table: str = "", **_) -> pd.Series | pd.DataFrame:
 ```
 
+`run()` 实际传的是 `s.func(start=..., end=..., table=<表名>, **s.params)`——**`table` 和 `**_` 都必须收**，少一个就会在真实命令里 `TypeError`（单测测不到）。
+
 ### 10.2 Fuyao（同花顺，不限累计调用、只限流）
 
 客户端在 `datahub/fin/sources/fuyao.py`（**所有 fuyao 调用只走它**）：
@@ -453,13 +455,22 @@ INSERT INTO t (date, c1, c2) … ON CONFLICT(date) DO UPDATE SET c1=excluded.c1,
 | 归年 | 按**除权日**归年，不是报告期 | 与报告期口径的表不可直接比（年报分红多数次年除权，两套口径错开一年） |
 | 市值加权分母 | **全市场**（不分红股分子记 0、分母照算） | 否则退化成"分红股平均" |
 | 中位数 | **只统计分红股** | 掺入 0 会把中位数拉到 0 |
-| 股本 | 用**当前**股本近似 | 历史股本不可得；`stock_daily` 不含退市股 → 幸存者偏差 |
+| 股本 | **该年最后一个交易日时点的股本**（as-of `shares_history`）；没有更早记录时用该股**第一条**记录兜底 | `stock_daily` 不含退市股 → 幸存者偏差 |
 
 年 Y 的值对齐到 **Y+1-01-01**（年 Y 的除息日全落在 Y 内，数据到 Y+1 才完整），再 ffill 到日频。
 这是"数据期→可见日"的换算，与 `lag_days` 同类，**归适配层**。
 它**只挂 causual.ashare**（算一次 3.7 秒，状态层不用）。
 
 **全市场分红数据只能从 Fuyao / 交易所公告来，不能用 ashareapi**（`/v1/dividend` 已停用）。
+
+**兜底行为（务必知道）**：某股在该年末**之前没有任何 `shares_history` 记录**时，用它的**第一条**
+记录近似——相当于假设"上市后到第一条记录之间股本没变"。
+2026-11-29 实测：2016-2026 的 **47,764 个 (股票, 年) 对里兜底用了 0 次**
+（事件覆盖到 1990-12，早于所有年末日），所以它是**安全网**，不是当前误差来源。
+真正会用到它的场景：新股（上市当年尚无变动记录）或源端某只历史的起始晚于其上市日。
+
+⚠️ **旧"当前股本快照"口径已被时点股本取代**（见 `history/archive/events/` 的同日记录），
+**不要按当时的数字做跨年比较**——旧口径早年系统性低估（2016 年偏低 25.7%）。
 
 ### 12.3 已知欠账：`etf_group_shares` 的 `0.0`
 
@@ -605,7 +616,9 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
 |---|---|
 | `industrial_yoy` / `exports_yoy` | akshare 只有财经日历接口，数据停在 2025-08（`enabled=False`） |
 | `geopolitic_risk` | FRED 无此序列，旧数据冻结；新数据用 `world_tension`（2026-03-23 起） |
+| `world_tension` 口径 | 是**换测量**不是换数据源：**不做缩放**拼接；2026-03-23 之前是 NaN（预期） |
 | `share` 类字段 | `statsmodels/table` 里的股本用**当前**近似，越往前越不准 |
+| `adj_factor` | 回填**只增不改**：源函数只返回它认识的列，别让新字段把旧行清空（曾把 985 行配股清成 0） |
 | `finances` | EAV 表（**不能 `read`**，4 列主键 + `value` TEXT）；`metadata.freq` 被写成 `D`（原始是季报），解冻后会天天报缺口 |
 | EAV 登记 | "这张表是不是 EAV" **只认 `core/schema.EAV_TABLES`**，`metadata.kind` 只是缓存；**不要靠列名/形态去猜**（猜法一改就漏） |
 | FRED 单点 | `vix`/`usdcny`/`usd_index`/`fed_rate`/`real_yield_10y` 全在 FRED 一家，一次抖动 5 表同时失败；按源归并**未实现** |
@@ -619,7 +632,8 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
 - 不要在 `etf_group_shares` 里 `fillna(0)`（见 §12.3）。
 - 不要把 ETF 代码/分组写进 adapter（分组知识只在 `fin/derive._ETF_GROUPS`）。
 - 不要用 `INSERT OR REPLACE` 写 multi 表（见 §11.1）。
-- 不要为"宏观覆盖更全"把 `shibor3m` 加回来（见 §17）。
+- 不要回填 `dividend` 表（已并入 `adj_factor`；两边冲突时以 `adj_factor` 为准、`plan` 留空）。
+- 不要为"宏观覆盖更全"把 `shibor3m` 加回来（源数 34→33 是刻意的）。
 - **不要拿 GPRC 去补 `world_tension`**：两套尺子拼起来比缺一段更糟。
 
 ---
@@ -729,53 +743,6 @@ python -m datahub.fin.update --only shares_history             # ✗ 静默跳�
 
 ### 18.5 连带影响：`dividend_yield` 的权重
 
-改动前：权重 = `年末价 × **当前**股本`（只有 2026-11-14 一份快照）→ 早年系统性偏低。
-改动后：`_asof_shares()` 取**该年最后一个交易日时点**的股本。
-
-| 年 | 旧（当前股本） | 新（时点股本） | 相对差 |
-|---|---|---|---|
-| 2016 | 1.2663% | 1.5913% | **+25.67%** |
-| 2017 | 1.3721% | 1.6127% | +17.54% |
-| 2018 | 2.1863% | 2.4267% | +11.00% |
-| 2019 | 1.7074% | 1.9021% | +11.40% |
-| 2020 | 1.4197% | 1.6020% | +12.84% |
-| 2021 | 1.4431% | 1.5999% | +10.87% |
-| 2022 | 2.2009% | 2.3786% | +8.07% |
-| 2023 | 2.3713% | 2.4647% | +3.94% |
-| 2024 | 2.3750% | 2.4473% | +3.04% |
-| 2025 | 2.1258% | 2.1693% | +2.05% |
-| 2026 | 2.0641% | 2.0644% | +0.01% |
-
-**2016-2026 十一年**：平均绝对差 **0.157 个百分点**、平均相对差 **9.68%**、最大 **+25.67%（2016）**。
-
-⚠️ **2026 年是 +0.01%，不是 0.00%**：清掉 `base` 行之前它显示 −0.00%，那是"当年快照 == 当年时点股本"的重叠假象，**不是结论**。
-
-**结论**：旧口径**系统性低估**，且越往前越严重（股本单调变大）；2026 年差 0.00%
-是因为"当前快照"正好等于该年时点值。`yield_median` 基本不动（每股口径，与权重无关）。
-**这条派生量在 2016-2020 的历史回测里受这个 bug 影响最大**——含义变化不是"微小修正"。
-
-## 17. 变更记录
-
-| 日期 | 变更 | 结论 / 约束 |
-|---|---|---|
-| 11-14 | `dividend` 并入 `adj_factor`，删 `breadth_*` / `dividend_annual` | 表 46 → 41；冲突时 `plan` 留空、**别回填 `dividend`** |
-| 11-14 | 额度实测（专业版） | 有独立 `heavy_quota`、无全局日额度；降级有 `ok:false` 与"少表"两种表现 |
-| 11-16 | 窗口与 `codes` 下推 SQL | `codes` 打非 long 表要**告警**，不许静默忽略 |
-| 11-16 | 派生量注册表 + warmup | 窗口不变量；warmup 三种单位 |
-| 11-16 | `etf_group_shares` 沉进数据层 | adapter 不许有 ETF 代码；`0.0` 欠账待重拟合时修 |
-| 11-16 | multi 写路径改 `ON CONFLICT DO UPDATE` + 列熔断 | **不许 `INSERT OR REPLACE`**（会清空未返回的列） |
-| 11-17 | 接 Fuyao（`stock_daily` 先改 dump） | `date_ms` 是 UTC 毫秒；`turnover` 是成交额；`thscode` 要后缀 |
-| 11-17 | 删 `financials`，登记 `finances`（EAV） | EAV 不能 `read`；主键 4 列、`value` 是 TEXT |
-| 11-17 | `adj_factor` 全市场回填 | **只增不改**；源函数不返回它不认识的列（曾把 985 行配股清成 0） |
-| 11-17 | `world_tension` 修 Cloudflare UA | 外部 GET 必带浏览器 UA；**非 200 必响** |
-| 11-18 | 因果层 `geopolitic_risk` → `world_tension` | **换测量、不缩放**；2026-03-23 前 NaN 是预期；边样本量降到 ~150 |
-| 11-18 | 新鲜度搬回数据层 | `stale` / `overdue` 两个布尔量；`lag ≥ 周期` 时 overdue 不可达 |
-| 11-18 | `gold_etf_holdings` lag 40 → 20 | `lag_days` 兼任"对齐日"与"宽限"，**不能设大** |
-| 11-21 | 日更"先补历史再取最新" | 守卫四条；周六曾把周五数据写成新的一天 → 必须判交易日 |
-| 11-23 | `find_gaps` 加 `today` | 测试必须钉 `today`，否则每天红一次 |
-| 11-24 | `find_gaps` 加 `non_trading` | 只查 `market=CN` 的 `D` 表；`W/M/Q/Y` 与美股/全球序列不查 |
-| 11-25 | 失败分类 `transient`/`structural` + 重试 | `RemoteDataError` 不继承 `requests`；拿不准归 structural |
-| 11-28 | `Source` 加 `frozen` 字段，`_frozen_tables()` 改按它判 | `enabled=False` 曾同时被当成冻结，导致 `shares_history` 的 180 天规则永不触发；**手动节奏的表必须继续被检查** |
-| 11-29 | 修 `share_change()` 签名（补 `table=` / `**_`）、股本源改**串行**、`update` 加 `--param` | 源的调用约定是 `(start, end, table=, **params)`，少一个就在真实命令里炸；`py_mini_racer` 线程不安全（8 线程 native crash）；`--only` 对 `enabled=False` 的源原来静默不跑 |
-| 11-29 | `update.run()` 在调源前 `ensure_tables()`；源把缺表当空库 | **真实场景是表不存在**（换机器/灾备）；建表不能靠人手动 `CREATE TABLE`。本类 bug 只在全新库暴露 |
-| 11-29 | 删 `company.total_shares` / `float_shares`（列已从库中删）及死代码 `akshare.shares_from_spot()` | 股本快照与 `shares_history` 时点股本重复；**源的证券范围 = `company`**，B 股 76 只不在内（重装会缺） |
+权重从"当前股本快照"改成**该年末时点的股本**（`_asof_shares()`），
+早年股息率因此被修正——**2016 年偏低 25.7%、2020 年 12.8%**，逐年收敛到 0。
+逐年的新旧对照表属**变更证据**，已迁到 `history/archive/events/`。
