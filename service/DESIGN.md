@@ -72,7 +72,8 @@ uvicorn service.app:app
 | `datahub` / `state` / `causual` | 模块端口（"别人能做什么"） | `registry.ports()`，各模块 `register()` 时声明 |
 | **`panels`** | 面板读取能力（"从哪取 DataFrame + 新鲜度"） | `service/assembly.py::PanelService`，绑定 `shared.adapter` |
 
-**统一装配函数**：`service/assembly.py::build_services()` = `ports()` + `panels`。
+**统一装配函数**：`service/assembly.py::build_services()` = `ports()` + `panels`，**无参**。
+替换依赖只有一条路——`ServiceBag.with_override(name, obj)`；装配函数本身不接受测试钩子。
 三个生产入口都走它，保证同一个进程里 Web 与运维看到**同一份**服务集合：
 
 ```

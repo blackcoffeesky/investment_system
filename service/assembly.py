@@ -43,21 +43,16 @@ class PanelService:
         return "<PanelService>"
 
 
-def build_services(*, panels: PanelService | None = None,
-                   extra: dict[str, Any] | None = None) -> ServiceBag:
-    """组装运行时服务：模块端口 + 面板服务（+ 可选覆盖）。
+def build_services() -> ServiceBag:
+    """**生产装配**：模块端口 + 面板服务（绑定 `shared.adapter` 的真实实现）。
 
-    `panels=None` 时绑定 `shared.adapter` 的真实实现；测试可传入替身，
-    或用 `extra` 覆盖任意键。显式传入的东西优先。
+    只做生产装配，**不接受任何覆盖参数**——测试替换依赖走
+    `ServiceBag.with_override(name, obj)`。两套覆盖方式并存时，
+    "最终用了哪个依赖"要读两处优先级才说得清；只留一处就没有歧义。
     """
-    if panels is None:
-        from shared.adapter import freshness as _freshness
-        from shared.adapter import get_data as _get_data
-
-        panels = PanelService(_get_data, _freshness)
+    from shared.adapter import freshness as _freshness
+    from shared.adapter import get_data as _get_data
 
     bag: dict[str, Any] = dict(ports())
-    bag[PANELS] = panels
-    if extra:
-        bag.update(extra)
+    bag[PANELS] = PanelService(_get_data, _freshness)
     return ServiceBag(bag)

@@ -48,16 +48,31 @@ def test_panel_service_forwards_arguments():
 
 
 def test_build_services_has_panels_and_module_ports():
-    bag = build_services(panels=FakePanels())
+    bag = build_services()
     assert PANELS in bag
     # 模块端口照旧由注册表提供（不因装配函数而消失）
     assert set(bag.names()) >= {"datahub", "state", "causual", PANELS}
 
 
-def test_build_services_prefers_injected_panels():
+def test_build_services_binds_real_panel_service():
+    """生产装配绑定的是真实 `PanelService`——**没有**测试专用参数可传。
+
+    替换依赖只有一条路：`with_override`。
+    """
+    bag = build_services()
+    assert isinstance(bag[PANELS], PanelService)
+    import inspect
+
+    assert not list(inspect.signature(build_services).parameters)
+
+
+def test_with_override_replaces_panels_and_restores():
+    bag = build_services()
+    real = bag[PANELS]
     fake = FakePanels()
-    bag = build_services(panels=fake)
-    assert bag[PANELS] is fake
+    with bag.with_override(PANELS, fake):
+        assert bag[PANELS] is fake
+    assert bag[PANELS] is real          # 退出必还原（异常路径同样还原）
 
 
 def test_context_panels_matches_data_shape():
