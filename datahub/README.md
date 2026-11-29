@@ -7,6 +7,15 @@
 
 ---
 
+## 0.0 两种"不在版本库"的东西
+
+| 位置 | 在 git 里 | 说明 |
+|---|---|---|
+| `data/`、`history/`、`task/` | ❌ gitignored | 数据备份、历史归档、任务日志。**换机器要单独拷** |
+| `history/legacy_code/*.py` | ❌ | 一次性脚本（首次回填/数据修订），**只能本地找到** |
+
+下文凡是写到 `history/legacy_code/...` 的命令，都属"仅本地可用"。
+
 ## 0. 目录结构
 
 ```
@@ -246,10 +255,11 @@ API 不支持区间就在函数内过滤。返回值只含数据本身——对�
 `event_code` 是原因编码（`015011`）、`event_type` 是中文（`转增`）。**没有 `kind` 列**。
 
 ```bash
-# 首次回填：一次性脚本在 trash/（不进 intake）；大文件在 data/ 且 gitignored
-# 一次性脚本放在本地 trash/（gitignored，不入库）；换机器要自己留一份
-python trash/intake_shares.py "data/股本数据/股本变动历史明细.csv" --dry-run   # 先看统计
-python trash/intake_shares.py "data/股本数据/股本变动历史明细.csv"             # 真写
+# 首次回填用**一次性脚本**：`history/legacy_code/intake_shares.py`
+#   ⚠️ `history/` 被 gitignore，**脚本不进版本库** —— 换机器要自己留一份
+#   大文件在 `data/股本数据/`（同样 gitignored）
+python history/legacy_code/intake_shares.py "data/股本数据/股本变动历史明细.csv" --dry-run
+python history/legacy_code/intake_shares.py "data/股本数据/股本变动历史明细.csv"
 
 # 日常增量（源 enabled=False，手动/季度跑）。**--force 必须带**：
 #   不带会被 90 天频率判断跳过，而且**不报错**（看起来像什么都没做）

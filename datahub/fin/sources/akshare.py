@@ -253,10 +253,9 @@ ALL_ETFS = sorted({c for cs in INDEX_ETFS.values() for c in cs})
 NOT_EVENT: frozenset[str] = frozenset({"定期报告"})
 #: 万股 → 股
 WAN = 1e4
-#: 股本事件抓取的并发度：**必须是 1**。akshare 的巨潮接口内部用 `py_mini_racer`（V8）
-#: 算请求签名，那个引擎**不是线程安全的**——8 线程实测直接 native crash
-#: （`mini_racer.dll` 栈溢出、进程挂掉，不是异常）。串行 5,580 只 ≈ 40 分钟，
-#: 季度任务可接受；要加速只能换进程池（每进程独立 JS 上下文），没在这里做。
+#: 股本事件抓取的并发度：**必须是 1**。akshare 的巨潮接口用 `py_mini_racer`（V8）算签名，
+#: 该引擎**不是线程安全的**（多线程会 native crash，不是可捕获异常）。
+#: 串行 5,580 只 ≈ 40 分钟；要加速只能换进程池（每进程独立 JS 上下文）。
 WORKERS = 1
 
 

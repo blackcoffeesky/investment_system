@@ -27,5 +27,5 @@ datahub/fin/intake/
 # ---------------------------------------------------------------------------
 # `intake/` 只放**长期需要手工维护的数据**：xlsx / csv 那种每期人工下载、有固定字段口径的
 # （`wgc` 季报、`wgc_etf` 月报）。
-# **一次性灌库脚本放 `trash/`**（本地目录，gitignored 不入库：`trash/intake_shares.py`、`trash/intake_stock_daily.py`）——
+# **一次性灌库脚本放 `history/legacy_code/`**（gitignored，不入库：`intake_shares.py`、`intake_stock_daily.py`）——
 # 它们跑一次就不再需要，留在 `intake/` 会稀释"这里是要长期维护的"这个语义。

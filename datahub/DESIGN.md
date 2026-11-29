@@ -676,7 +676,7 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
 
 | 场景 | 用什么 | 成本 |
 |---|---|---|
-| 首次回填（1990 起全历史） | `python trash/intake_shares.py …`（**一次性脚本在本地 `trash/`，gitignored 不入库**） | 约 20 秒 |
+| 首次回填（1990 起全历史） | `python history/legacy_code/intake_shares.py …`（**一次性脚本在本地 `history/legacy_code/`，gitignored 不入库**） | 约 20 秒 |
 | 日常增量 | `python -m datahub.fin.update --only shares_history --force`（**`--force` 必须带**：否则会被 90 天频率判断跳过，且不报错） | 5,658 只 × ~0.4s **串行 ≈ 40 分钟** |
 
 ⚠️ **不能多线程**：akshare 的巨潮接口内部用 `py_mini_racer`（V8）算请求签名，那个引擎
@@ -784,7 +784,7 @@ python -m datahub.fin.update --only shares_history             # ✗ 静默跳�
 | 11-28 | 删 `shibor3m`（表 + 源 + 面板列 + 元数据） | 源数 34 → 33、表 41 → 40；上游滞后 8 天且用户不关注银行间流动性 |
 | 11-28 | 接入巨潮股本变动事件（107,405 行）+ 删 `shibor3m` | `shares_history` 变事件表（`freq=SPARSE`）；权重改 as-of（2020 年股息率 +12.8%）；2020 年前的年份用最早一期股本兜底 |
 | 11-28 | SPARSE 事件表补「最久多久算过时」（`shares_history` 180 天）+ 跳过行显式打印 | 阈值必须写在 `check.SPARSE_MAX_AGE` 里、且 `metadata.note` 要同步；**不给 `201xxx` 补前缀**（B 股会混进全市场统计） |
-| 11-28 | 清掉 `shares_history` 的 `kind=base` 5,578 行 + `DROP COLUMN kind`；删 `ashare_shares` 源；`share_events.py` 并回 `akshare.py`；两个一次性脚本移入 `trash/` | **不要为省事把两套口径混进一张表**（`kind` 会成为永久拐杖）；2026 年股息率由此从 −0.00% 变成 +0.01%，后者才是真值 |
+| 11-28 | 清掉 `shares_history` 的 `kind=base` 5,578 行 + `DROP COLUMN kind`；删 `ashare_shares` 源；`share_events.py` 并回 `akshare.py`；两个一次性脚本移入 `history/legacy_code/`（gitignored） | **不要为省事把两套口径混进一张表**（`kind` 会成为永久拐杖）；2026 年股息率由此从 −0.00% 变成 +0.01%，后者才是真值 |
 | 11-28 | `Source` 加 `frozen` 字段，`_frozen_tables()` 改按它判 | `enabled=False` 曾同时被当成冻结，导致 `shares_history` 的 180 天规则永不触发；**手动节奏的表必须继续被检查** |
 | 11-29 | 修 `share_change()` 签名（补 `table=` / `**_`）、股本源改**串行**、`update` 加 `--param` | 源的调用约定是 `(start, end, table=, **params)`，少一个就在真实命令里炸；`py_mini_racer` 线程不安全（8 线程 native crash）；`--only` 对 `enabled=False` 的源原来静默不跑 |
 | 11-29 | `update.run()` 在调源前 `ensure_tables()`；源把缺表当空库 | **真实场景是表不存在**（换机器/灾备）；建表不能靠人手动 `CREATE TABLE`。本类 bug 只在全新库暴露 |

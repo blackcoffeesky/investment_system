@@ -196,9 +196,8 @@ def run(path: Path | None = None, recent_days: int = 90,
             # 其余频率本来就不用它（洞/尾部各有各的算法）。
             gaps = find_gaps(name, today=today, path=path)
         except Exception as e:  # noqa: BLE001
-            # **检查本身没跑成**，不是"数据有问题"：标成 check_failed，
-            # 调用方要能分清（2026-11-22：17 张日频表全报「日历失败」，页面上
-            # 却只像一条普通 issue，真实缺口一条也检不出来）。
+            # **检查本身没跑成**，不是"数据有问题" → 标 `check_failed`。
+            # 混进 issues 会让"17 张表全报日历失败"看起来像 17 条普通问题。
             print(f"[check] {name}：日历失败（检查没跑成）{type(e).__name__}: {e}",
                   file=sys.stderr)
             rows.append({"name": name, "freq": freq, "market": market,
@@ -286,11 +285,9 @@ _FROZEN_ANNOUNCED = False
 def _frozen_tables() -> set[str]:
     """**有意停更**的表：所有源都标了 `frozen=True`。
 
-    ⚠️ 判断依据是 `Source.frozen`，**不是**"有没有 enabled 的源"：
-    `enabled=False` 有两种含义——「有意停更」（上游没了）和「手动节奏」
-    （`shares_history` 季度跑、`adj_factor` 按需回填）。后者**必须继续被检查**，
-    否则源悄悄停了我们不会知道（2026-11-28：`shares_history` 一度因此被跳过，
-    180 天过时规则永远不触发）。
+    判据是 `Source.frozen`（**有意停更**），不是"有没有 enabled 的源"：
+    `enabled=False` 也可能只是**手动节奏**（`shares_history` 季度跑、`adj_factor` 按需回填），
+    那些表**必须继续被检查**——否则源悄悄停了没人知道。
     """
     from datahub.fin.sources import SOURCES
 
@@ -504,9 +501,8 @@ def find_gaps(table: str, *, lookback: int | None = None,
        `W/M/Q/Y` = 每个周期末，所以月表在月中不会被误报。
     3. **SPARSE / eav 没有"洞"的概念**，`missing` 恒为 `[]`，只报 `stale`。
 
-    ⚠️ **性能**：只按"候选日期"逐个 seek（有 `idx_<表>_date`），**不扫全表日期**。
-    `stock_daily` 有 1040 万行，`SELECT DISTINCT date` 要 ~10 秒，
-    整个 `check.run()` 因此从 40 秒变成 141 秒（2026-11-29 测出来）。
+    ⚠️ **性能**：只按"候选日期"逐个 seek（走 `idx_<表>_date`），**不许扫全表日期**。
+    `stock_daily` 1040 万行，`SELECT DISTINCT date` 会让 `check.run()` 从 40 秒变 141 秒。
     """
     from datahub.fin.read import kind_of
 
