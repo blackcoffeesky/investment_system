@@ -27,7 +27,7 @@ regime_engine/data/
 data/
 
 # ---- 归档与大件 ----
-trash/
+history/
 backup_*/
 _backup_*/
 datahub/*backup*.sqlite*
