@@ -20,8 +20,8 @@
 | 3 | 各边的**样本区间不一致**：DML 用"有标签的交易日"、事件研究用**事件**、分布滞后用**月度观测**；α 是这些分段 β 相加 | 三类估计器的样本单位本来就不同，硬切没有口径道理 | DESIGN §3.5（逐边 `n_obs`/`fitted_until` 表） |
 | 4 | **纯度（purity）逐边**按该边自己的 β 与 CI 算 | 删别的边、别的边换估计器都不改它；跨边比纯度只在"同一次估计、同一份标签"下有意义 | `signal_layer._purity_of` |
 | 5 | `AMOUNT_SHOCK` 的 `n_obs` **随数据修订波动**（实测 34 → 22 → 34） | 它按 `VOLUME_Z` 的事件数计，成交量历史被日更重写过；**不是**标签或边结构变化的信号 | DESIGN §3.5、readme §10 |
-| 6 | **2026-11-23 之前**（签名 `8890155f7213`）的纯度/α **不可与新结果直接比较** | t-HMM 曾用"最后一次 refit 的命名映射"重写整段历史 → 名字被整体置换，方向一致性虚高（实测纯度 0.99 → 0.13、α −0.13 → +0.00） | `history/archive/events/2026-11-22-28-*.md`、readme §9 注 |
-| 7 | `INSIDER_NET` / `SHIBOR3M` 两条 A 股边**已弃用，别复活** | `INSIDER_NET`：用户决定只在宏观层用（列仍在 `PANEL_COLS` 里供 `NET_SUPPLY`）；配套 `validate_insider` 因四等分后每段 16~18 月 < `max_lag+16=22` 而**结构性失效**，一并退役。`SHIBOR3M`：用户不关注 + 数据表已删 | DESIGN §3.5「已删的两条边」 |
+| 6 | **签名 `8890155f7213` 及更早**（2026-11-23 之前）的纯度/α **不可与新结果直接比较** | t-HMM 曾用"最后一次 refit 的命名映射"重写整段历史 → 名字被整体置换，方向一致性虚高（实测纯度 0.99 → 0.13、α −0.13 → +0.00） | `history/archive/events/2026-11-22-28-*.md`、readme §9 注 |
+| 7 | `INSIDER_NET` / `SHIBOR3M` 两条 A 股边**已弃用，别复活** | `INSIDER_NET`：用户决定只在宏观层用（列仍在 `PANEL_COLS` 里供 `NET_SUPPLY`）；配套 `validate_insider` 因四等分后每段 16~18 月 < `max_lag+16=22` 而**结构性失效**，一并退役。`SHIBOR3M`：用户不关注 + 数据表已删 | DESIGN §3.5「两条已退役的 A 股边」 |
 | 8 | 当前边数：**A 股 8 条 / 进 α 7**；**黄金 11 条 / 进 α 9** | 与 `EDGES` 实测一致；改边必须同步 DESIGN §3.5 的三处 | DESIGN §3.5「当前边数」 |
 | 9 | v2 `spec` **没有** `spec["data"]`；`profile` 不在 spec 里，由装配点放进 `state["profile"]` | 按 `schema` 分支读，不靠 `try/except KeyError` 猜 | DESIGN §3.4、`spec.py` |
 | 10 | 快照里可能残留**已删边**的模型：`snapshot.load` 跳过并向 stderr 出声 | 改 DAG 是正常操作，不该打断出卡；静默丢掉又会让人以为那条边还参与计算 | `snapshot.load`（当前残留：`INSIDER_NET`） |
