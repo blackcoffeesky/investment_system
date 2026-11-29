@@ -65,7 +65,7 @@ def expected_periods(freq: str, market: str, start: str, end: str) -> pd.Datetim
     - `W` / `M` / `Q` / `Y`：每个周期的**最后一个交易日**
     - `market="NONE"`：不挂交易日历，只用自然周期末
 
-    
+
     """
     freq = str(freq).upper()
     no_cal = str(market).upper() == "NONE"
