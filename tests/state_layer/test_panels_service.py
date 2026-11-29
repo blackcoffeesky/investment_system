@@ -33,14 +33,11 @@ class _Recorder:
 
 
 def _with_recorder(fn):
+    """用 `ServiceBag.with_override` 临时替换端口（退出必还原，异常路径也还原）。"""
     bag = app.state.services
-    real = bag["panels"]
-    rec = _Recorder(real)
-    bag._ports["panels"] = rec          # 测试内替换端口（ServiceBag 无公开 setter）
-    try:
+    rec = _Recorder(bag["panels"])
+    with bag.with_override("panels", rec):
         return fn(rec)
-    finally:
-        bag._ports["panels"] = real
 
 
 def test_route_asks_for_asset_panel():

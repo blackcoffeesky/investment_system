@@ -31,8 +31,6 @@ def fit_asset(asset: str, panel: pd.DataFrame | None = None,
     pkg = state_assets.load(asset)
     est = pkg.estimator()
     if panel is None:
-        from shared.adapter import get_data
-
         # 取**全历史**（不传 start），所以特征预热天然覆盖。
         # 需要按区间取数的装配点（`web/routes.py`）必须把 `start` 往前推
         # `state_assets.base.needed_bars(...)` 个交易日，否则头部整段 NaN（不报错）。
