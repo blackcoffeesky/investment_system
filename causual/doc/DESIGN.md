@@ -124,7 +124,7 @@ DERIVED_COLS = (...)   # 其中"耦合层算好、我只搬进来"的那几列
 读法：**按 `schema` 分支**，不靠 `try/except KeyError` 猜（那会把"结构写错"和"结构是旧版"
 混成同一件事）。这一层收在 `causual_core/spec.py`：4 处读签名、2 处读画像都调它。
 
-三条必须记住（2026-11-23 起）：
+三条必须记住：
 
 - **v2 没有 `spec["data"]`**。那一层只存在于 legacy；代码里读签名/画像一律走
   `causual_core/spec.py`，别处不许再写 `spec["data"]["…"]`（写了就是 `KeyError`）。
@@ -174,13 +174,13 @@ fit_dml_edge(sub, …)          # 标签窗口（有标签的日子）
 | ashare | **8** | **7**（RY / USDCNY / USD_INDEX / VIX / MARGIN / NATIONAL_ETF / AMOUNT_SHOCK）| `EQUITY_SUPPLY`（supply 层）|
 | gold | **11** | **9** | `ETF_FLOW`、`CB_GOLD_BUY`（样本不足/方向不可靠）|
 
-已删的两条 A 股边（别复活）：
+两条已退役的 A 股边（**别复活**）：
 
-- `INSIDER_NET`（2026-11-23，用户：内部人增持只在宏观层用）——`insider_net` 列仍在
+- `INSIDER_NET`（用户：内部人增持**只在宏观层用**）——`insider_net` 列仍在
   `PANEL_COLS` 里供 `NET_SUPPLY` 使用，但不再成边；`validate_insider`（四段稳健性）
   一并退役，因为四等分后每段只有 16~18 个月，够不到 `fit_distributed_lag` 的
   `max_lag+16=22` 下限，**结构性失效**。
-- `SHIBOR3M`（2026-11-28，用户：银行间流动性不在关注信号集）——数据层同时删了
+- `SHIBOR3M`（用户：银行间流动性不在关注信号集）——数据层同时删了
   `shibor3m` 表；`SHIBOR_CHG_BP` 派生列一起去掉。它没被任何边当 `confounder`，
   所以删它不影响其他边的估计，只影响 α 的加总（它自己那份贡献约 −2bp）。
 
@@ -207,20 +207,20 @@ fit_dml_edge(sub, …)          # 标签窗口（有标签的日子）
 |---|---|
 | `port.py` | **对外端口**（`CausalPort` / `get_port()`）：`list_cards` / `get_card` / `to_html` / `generate` / `regenerate` / `state_view` / `panel_kind` / `macro_month` / `last_data_date`。**别的模块只准用这里** |
 | `web/routes.py` | `/cards`、`/fit` 页的路由（**等价于 CLI 的装配点**，不写业务逻辑） |
-| `web/render.py` | 渲染总览卡与详情卡（Markdown）；旧的 `causual_core` 渲染模块与 `build_console()` 已删除，**渲染只在这里** |
+| `web/render.py` | 渲染总览卡与详情卡（Markdown）；**渲染只在这里**（`causual_core` 里没有渲染模块） |
 | `edge.py` | `Edge` 数据类：机制、方向、量级、层（tier）、是否进 α、估计器 |
 | `nodes.py` | 节点定义与分类（外生/中间/内生） |
 | `estimators.py` | DML / 分布滞后 / 事件研究 / OLS(HAC) 四类估计器 |
 | `signal_layer.py` | 读边快照 → 算当期 z → 剂量×敏感性 → 汇总 α |
 | `macro_layer.py` | 供需层：`pair_view`（位置 × 边际）、结构层读取（读 `data/manual/structural_state.csv`；**该路径当前不存在 → 卡片显示「尚未录入」**，是有意降级，不是取数失败） |
-| ~~`freshness.py`~~ | **已删**：判定口径在数据层（见 §8.1）；本模块只剩 `pipeline._notes`（拼句子）与 `_month_of`（归档月） |
+| ~~`freshness.py`~~ | **不在本模块**：判定口径在数据层（见 §8.1）；本模块只剩 `pipeline._notes`（拼句子）与 `_month_of`（归档月） |
 | `snapshot.py` | 边快照的读写（`causual/data/snapshots/`）；**跳过已不在 DAG 的旧模型并出声** |
 | `spec.py` | 吃两种状态层 spec 结构：`label_signature_of` / `primary_group` / `profile_of`（见 §3.4） |
 | `pipeline.py` | **出卡编排**：面板 → 状态 → 信号 → 卡片（数据由调用方传入）；签名不符 → `CardRejected` |
 | `cli.py` | 子命令：`regime`（转发到 `state_layer.cli`）/ `edges` / `audit` / `daily`——**唯一允许 import 数据层的地方** |
 | `evaluate.py` | 方向审计 `sign_audit`（Rank IC / 分层 / 参数回收三个函数已于 2026-11-23 删除，没有调用者） |
 | （无状态模型代码） | 拟合、外推、画像全在 `state_layer/`：本模块只经 `StatePort` 拿标签与画像，**没有**任何状态模型文件 |
-| （原 `utils/` 已迁走） | 日期对齐在 `shared/utils/time_align.py`（`to_daily` / `build` / `daily_index`）；滚动 z 在 `shared/utils/data_processing.py`（`periodic_z` / `edge_z`）。**不要引 `shared.utils.calendar`**——2026-11-22 已删除，三个函数在 production 里没有使用者 |
+| （`utils/` 不在本模块） | 日期对齐在 `shared/utils/time_align.py`（`to_daily` / `build` / `daily_index`）；滚动 z 在 `shared/utils/data_processing.py`（`periodic_z` / `edge_z`）。**不要引 `shared.utils.calendar`**——2026-11-22 已删除，三个函数在 production 里没有使用者 |
 
 ### 4.2 `causual_assets/`（资产插件）
 
@@ -342,7 +342,7 @@ python -m causual.causual_core.cli edges --asset ashare
 ```
 estimators 逐边重估 → causual/data/snapshots/{asset}/edges_YYYYMMDD.json
                     + latest.json（指针：file / fit_date / label_signature）
-  └─ 下次 daily 读新 β。帧快照里若有已删边的旧模型，load 会跳过并出声（见 §4.1 snapshot.py）
+  └─ 下次 daily 读新 β。快照里若有已退役边的旧模型，load 会跳过并出声（见 §4.1 snapshot.py）
 ```
 
 ### 6.4 数据更新（在 datahub 里）
@@ -388,7 +388,7 @@ causual 侧**没有任何取数命令**——`causual_assets/*.fetch` 这类入�
 | **只有一套列名**：面板列 = 耦合层语义名（`close`/`vix`），退役的大写名由 `LEGACY_COLS` 拦住 | `pipeline.PANEL_COLS` + `tests/causual/test_causual_dead_columns.py` |
 | 计数盘点：`REQUIRED_TABLES` 有数据 + 派生列新鲜 + 每条边的列都在面板里 + 列数钉死 | `tests/causual/test_causual_panel_derived.py` / `test_causual_dead_columns.py` |
 
-**新鲜度不再由本模块判断**（2026-11-18 起）：判定口径（期望期、`lag_days` 宽限、
+**新鲜度不由本模块判断**：判定口径（期望期、`lag_days` 宽限、
 `stale` / `overdue`）全在数据层，由装配点 `shared.adapter.freshness(panel)` 算好、
 **当参数传给** `pipeline.run(freshness=...)`。本模块只做两件事：
 
@@ -437,7 +437,7 @@ causual 不直接对外提供服务。service 通过三样东西使用它：
 | `list_cards / get_card / to_html` | `causual/port.py` | 卡片检索与 Markdown→HTML | `causual/web/routes.py` |
 | `register_module()` | `web/routes.py` | 返回 `Module`（router + templates + nav + port） | `service.registry.load()` |
 
-### 9.1 已删除的接口（**别复活**）
+### 9.1 已退役的接口（**别复活**）
 
 名单与删除理由见 [`history/archive/compatibility/2026-11-16-retired-causual-interfaces.md`](../../history/archive/compatibility/2026-11-16-retired-causual-interfaces.md)。
 现行原则一句话：**装配结果用 `DataFrame` 传，不再有 `{表名: Series}` 通道**；

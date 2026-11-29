@@ -43,14 +43,14 @@ causual/
 │   ├── estimators.py            # DML / 分布滞后 / 事件研究
 │   ├── signal_layer.py          # 贡献 = 剂量 × β × z × gate × active × 纯度
 │   ├── macro_layer.py           # 结构层 + 供需层（位置 × 边际）
-│   ├── (freshness.py 已删)       # 判过期搬到数据层：shared.adapter.freshness
+│   ├── (freshness.py 不在本模块) # 判过期在数据层：shared.adapter.freshness
 │   ├── pipeline.py              # 出卡编排：面板 → 信号 → 叙事 → 落盘
 │   ├── cli.py                   # 命令行：regime / edges / audit / daily
 │   ├── card_split.py            # 把完整卡拆成日频卡 / 月频卡
 │   ├── snapshot.py / evaluate.py / spec.py
 │   └── （原 utils/ 已迁到 shared/utils/：time_align.py、data_processing.py）
 │
-│   # 卡片渲染在 causual/web/render.py（causual_core/narrative.py 2026-11-23 已删）；
+│   # 卡片渲染在 causual/web/render.py（causual_core 里没有渲染模块）；
 │   # 状态模型拟合/外推在 state_layer（本模块只消费传进来的标签）。
 ├── causual_assets/
 │   ├── common.py                # 面板组装公用件（列名映射 + 公布滞后）
@@ -222,7 +222,7 @@ adapter 落成面板列；causual 只读列，不再自己算：
 
 判定标准：**去掉它之后能不能用库里其他数据算出来**。算得出来的就不入库。
 
-### 4.5 已删除的东西（2026-11-16，别复活）
+### 4.5 已退役的东西（**别复活**）
 
 | 名字 | 曾经是什么 | 现在用什么 |
 |---|---|---|
@@ -332,19 +332,19 @@ v4 时代的目录结构（`paths.py` / `fetch.py` / `signal.py` / `narrative.py
 | OPEN_INTEREST → GOLD_CNY | 沪金持仓拥挤度 | −1 | .25 | 日 | **关联** | DML |
 | COT_NET_LONG → GOLD_CNY | CFTC 非商业净多头 | −1 | .35 | **周** | **关联** | DML |
 
-**已删除（v4.1）**：`XAU_USD → GOLD_CNY` 与 `USD_INDEX → XAU_USD`。
+**已退役（别复活）**：`XAU_USD → GOLD_CNY` 与 `USD_INDEX → XAU_USD`。
 国际金价与国内金价是近似恒等式（`GOLD_CNY = XAU × USDCNY / 31.1035 ×(1+溢价)`），
 当因果边既无经济含义、又会以 β≈+0.6 压住其他机制。`XAU_USD` 现在只作为
 **混杂控制变量**留在 `confounders` 池里（阻断「美元 → 汇率 → 金价」的后门路径），
 并在卡片的「今日归因」里作为**参照线**出现，不进 α、不做因果解释。
 
-**已删除（v4.2）**：`JEWELRY_DEMAND`、`TECH_DEMAND`、`MINE_SUPPLY` 三条季频边。
+**已退役（别复活）**：`JEWELRY_DEMAND`、`TECH_DEMAND`、`MINE_SUPPLY` 三条季频边。
 它们只有 WGC 季频数据（~35 个季度），去趋势后全部不显著，且合计只占黄金需求的小部分；
 恢复时需把三列加回 `REQUIRED_COLUMNS`。
 
 **A 股边表见 DESIGN §3.5**（此处不复制，避免两处漂移）：8 条边、其中 7 条进 α，
 逐边的估计器 / `n_obs` / 拟合区间、以及「各边样本区间不一致」的说明都在那张表里。
-**已删除（2026-11-23 / 11-28，别复活）**：
+**已退役（别复活）**：
 
 - `INSIDER_NET → CSI_ALL`（内部人净增持）——用户：内部人增持**只在宏观层用**。
   数据列 `insider_net` 仍在面板里，供宏观层算「净供给（融资−增持）」；
@@ -359,12 +359,12 @@ v4 时代的目录结构（`paths.py` / `fetch.py` / `signal.py` / `narrative.py
 2. **`magnitude` 是主观先验**，没有统计依据，只决定相对权重（改它会线性改变贡献）。
 3. **`regime_valid` 存标签而非 HMM 编号**。编号会随数据漂移，标签不会。
 
-已删除：`ETF_PREMIUM → GOLD`（境内 ETF 溢价长期贴 0，信息量不足，用 `COT_NET_LONG` 替代）。
+已退役：`ETF_PREMIUM → GOLD`（境内 ETF 溢价长期贴 0，信息量不足，用 `COT_NET_LONG` 替代）。
 未入图：`RECYCLED_SUPPLY`（回收金）——它由价格驱动（价高→回收多），作为"原因"是反向因果。
 
 ---
 
-## 6. 三层结构（v5.15 起）
+## 6. 三层结构
 
 分层的依据是**因果深度**，不是数据频率。
 
@@ -388,7 +388,7 @@ v4 时代的目录结构（`paths.py` / `fetch.py` / `signal.py` / `narrative.py
 供需层明确标注"不是因果估计"：它只回答"这个指标处在什么位置、和市场正相关还是负相关、
 它自己有多粘"。
 
-### 6.0 为什么没有"传导结构"（v5.21 移除）
+### 6.0 为什么没有"传导结构"
 
 早期版本给过 60/120/180 日条件均值差（指标高时未来 h 日收益 − 低时），后来**移除了**：
 
@@ -406,7 +406,7 @@ v4 时代的目录结构（`paths.py` / `fetch.py` / `signal.py` / `narrative.py
 
 传导速度目前无法定量给出，详见卡片第 3 节的说明。
 
-### 6.1 供需层的两个维度（v5.28 起）
+### 6.1 供需层的两个维度
 
 | 维度 | 问的是 | 口径 |
 |---|---|---|
@@ -564,4 +564,4 @@ python -m causual.causual_core.cli audit  --asset ashare   # 方向一致性审�
 
 ## 12. 版本
 
-当前 v5.49（2026-11-16）。逐版变更见 [`CHANGES.md`](CHANGES.md)。
+当前 v5.61。逐版变更见 [`CHANGES.md`](CHANGES.md)（索引）与它指向的历史归档。
