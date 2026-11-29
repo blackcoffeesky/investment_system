@@ -21,7 +21,6 @@ from causual.causual_core import cli as causual_cli
 from causual.causual_core import pipeline
 from causual.port import CausalPort, get_port
 from service.app import app
-from service.assembly import build_services
 from shared.adapter import Panel
 
 DATE = "2026-11-24"
@@ -61,10 +60,12 @@ class _SpyState:
 
 
 def test_regenerate_uses_injected_panels_and_state():
-    real_services = app.state.services
-    spy_panels = _SpyPanels(real_services["panels"])
-    spy_state = _SpyState(real_services["state"])
-    app.state.services = build_services(panels=spy_panels, extra={"state": spy_state})
+    # 生产装配已经跑过（`service.app` 启动时建好）。这里**不替换整个 bag**，
+    # 只临时覆盖两个键——`with_override` 退出时按原值还原，异常路径也不漏。
+    services = app.state.services
+    real_panels, real_state = services["panels"], services["state"]
+    spy_panels = _SpyPanels(real_panels)
+    spy_state = _SpyState(real_state)
 
     captured: dict[str, object] = {}
     real_regenerate = CausalPort.regenerate
@@ -76,11 +77,16 @@ def test_regenerate_uses_injected_panels_and_state():
 
     CausalPort.regenerate = _fake_regenerate  # type: ignore[method-assign]
     try:
-        r = TestClient(app).post(f"/card/ashare/{DATE}/regenerate",
-                                 follow_redirects=False)
+        with services.with_override("panels", spy_panels), \
+                services.with_override("state", spy_state):
+            r = TestClient(app).post(f"/card/ashare/{DATE}/regenerate",
+                                     follow_redirects=False)
     finally:
         CausalPort.regenerate = real_regenerate  # type: ignore[method-assign]
-        app.state.services = real_services
+
+    # 退出 with 后必须原样还原（不污染同进程的其他测试）
+    assert services["panels"] is real_panels
+    assert services["state"] is real_state
 
     assert r.status_code == 303, (r.status_code, r.text)
     assert get_port().panel_kind("ashare") == KIND
