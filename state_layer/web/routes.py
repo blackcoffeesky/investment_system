@@ -312,7 +312,7 @@ def index(request: Request, asset: str = "ashare", days: int = 250,
     try:
         _meta = store.load_meta(asset)
         n_ext_all = max((c.get("n_ext") or 0) for c in charts) if charts else 0
-        fit_info = (f"最近一次拟合：{_meta.get(chr(102) + chr(105) + chr(116) + chr(95) + chr(100) + chr(97) + chr(116) + chr(101))}"
+        fit_info = (f"最近一次拟合：{_meta.get('fit_date')}"
                     f" · 之后 {n_ext_all} 天为外推（重跑 "
                     f"python -m state_layer.cli fit --asset {asset} 可更新）")
     except Exception as e:  # noqa: BLE001
@@ -320,7 +320,7 @@ def index(request: Request, asset: str = "ashare", days: int = 250,
         fit_info = ""
     spec = {}
     try:
-        spec = store.spec_any(asset)
+        spec = store.load_meta(asset)
     except Exception:  # noqa: BLE001
         pass
 

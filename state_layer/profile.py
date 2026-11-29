@@ -27,11 +27,6 @@ LABEL_NAME = {
 }
 
 
-def load_labels(asset: str) -> pd.Series:
-    """读状态标签：v2 优先（primary 组），没有 v2 回退 legacy。"""
-    return store.labels_any(asset)
-
-
 def observations(panel: pd.DataFrame) -> pd.DataFrame:
     """从面板自建画像用的观测列。"""
     idx = pd.DatetimeIndex(panel.index)

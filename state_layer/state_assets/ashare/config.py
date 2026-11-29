@@ -107,7 +107,8 @@ class RegimeLabel(str, Enum):
     TREND_UP = "trend_up"
     TREND_DOWN = "trend_down"
     DISTRIBUTION = "distribution"
-    # 下面两个已移出常规 HMM（改由极端规则判定），保留枚举是为了兼容旧配置
+    # 这两个标签保留以兼容旧配置；**当前没有任何模型产出它们**
+    # （判据：fitted 标签里不会出现这两个值）。
     REBOUND = "rebound"
     PANIC = "panic"
 
