@@ -23,9 +23,9 @@ quant/
 ├── causual/         因果层：机制 → 方向 → 强度 → 卡片 + /cards /fit 页面
 ├── service/         框架层：注册表 + 共享模板 + 运维状态机
 ├── tests/           跨模块测试（按模块分目录）
-├── task/            任务日志与决策（归档在 task/archive/）
+├── task/            任务日志与决策（归档在 history/archive/tasks/）
 ├── experiment/      试验场——**不进版本库**（.gitignore），磁盘上保留
-└── trash/           归档（不再使用的旧代码，留档备查）
+└── history/         历史文档与退役代码，见 DOCUMENTATION.md
 ```
 
 | 模块 | 一句话 | 文档 |
@@ -87,6 +87,10 @@ service/      app.py registry.py ops/(状态机) templates/(共享骨架)
 python -m datahub.fin.update                  # 抓数（重试 transient 失败；低频表自动跳过）
 python -m datahub.fin.check                   # 完整性检查（缺口 / 尾部停更 / 非交易日脏数据）
 
+# 股本事件历史（源 enabled=False，按季度或手动跑；**必须带 --force**，
+# 否则被 90 天频率判断跳过且不报错）
+python -m datahub.fin.update --only shares_history --force
+
 # 状态模型（改特征 / 改窗口之后）
 python -m state_layer.cli fit --asset ashare
 python -m state_layer.cli fit --asset gold
@@ -98,8 +102,8 @@ python -m causual.causual_core.cli edges --asset gold
 # 出卡
 python -m causual.causual_core.cli daily --asset ashare
 
-# 服务（Web + 运维状态机）
-python -m service.app
+# 服务（Web + 运维状态机）—— app.py 没有 __main__，必须走 uvicorn
+uvicorn service.app:app --host 127.0.0.1 --port 8000
 ```
 
 ### 合并前必跑
@@ -189,7 +193,8 @@ python -c "import sqlite3;s=sqlite3.connect('datahub/datahub.sqlite');d=sqlite3.
 
 ## 8. 最近的变化
 
-当前进行中的任务日志在 `task/`，历史归档在 `task/archive/`（带日期与摘要，**归档不删**）。
+当前进行中的任务日志在 `task/`，历史归档在 `history/`（索引见 [`history/README.md`](history/README.md)）。
+`history/` **被 `.gitignore` 忽略**，不随仓库分发；现行契约一律以本 README 与各模块 `DESIGN.md` 为准。
 
 | 日期 | 主题 |
 |---|---|

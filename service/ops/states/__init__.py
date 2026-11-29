@@ -11,8 +11,6 @@ from service.ops.base_state import BaseState
 from service.ops.states.causal import GenerateCardsState, GenerateMacroState
 from service.ops.states.data import FetchState, ValidateState
 
-# 将来：
-# from service.ops.states.causal import CausalCardState
 
 STATES: list[BaseState] = [
     FetchState(),

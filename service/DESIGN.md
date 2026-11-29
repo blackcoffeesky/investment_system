@@ -1,6 +1,6 @@
 # service 设计文档
 
-> **更新日期：2026-11-14**　｜　使用说明见 [`README.md`](README.md)　｜　项目总览见 [`../README.md`](../README.md)
+> **更新日期：2026-11-29**　｜　使用说明见 [`README.md`](README.md)　｜　项目总览见 [`../README.md`](../README.md)
 
 ---
 
@@ -21,7 +21,7 @@
 
 ```
 datahub/        web/(数据页)   port.py(DataPort)      fin/ ops/
-state_layer/    web/(/state)   port.py(StatePort)     model/ state_assets/ analysis/
+state_layer/    web/(/state)   port.py(StatePort)     model/ state_assets/ profile.py
 causual/        web/(卡片·拟合) port.py(CausalPort)    causual_core/ causual_assets/
 service/        app.py registry.py ops/(状态机) templates/(共享骨架)
 ```
@@ -73,8 +73,6 @@ uvicorn service.app:app
 |---|---|
 | `app.py` | FastAPI 实例；鉴权/日志/错误中间件；`/ops`、`/task/*`、`/health`；挂载各模块路由 |
 | `registry.py` | `Module` 数据类、`register()`、`load()`、`ports()`、模板路径、导航项 |
-| `card_service.py` | ❌ 已删除——卡片能力归 `causual/port.py` |
-| `data_service.py` | ❌ 已删除——数据能力归 `datahub/port.py` |
 | `templates/base.html` | 全站骨架（所有模块共用） |
 | `templates/ops.html` | 运维页 |
 | `templates/error.html` | 错误页 |

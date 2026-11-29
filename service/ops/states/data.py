@@ -122,8 +122,8 @@ class FetchState(BaseState):
                              ctx.data.covered_tables(),
                              pd.Timestamp.today().normalize())
 
-        # 2026-11-25：区分"网络抖动"与"结构性故障"。
-        # 全是 transient（FRED 之类连不上，且已重试 2 次）→ warn，不阻塞；
+        # 区分"网络抖动"与"结构性故障"：
+        # 全是 transient（连不上，已重试 2 次）→ warn，不阻塞；
         # 只要有一条 structural（字段变了、解析失败）→ 仍然 error，别让真故障被吞掉。
         if stale and not getattr(report, "all_transient", False):
             return StateResult.error(
