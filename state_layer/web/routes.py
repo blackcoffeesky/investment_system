@@ -287,13 +287,11 @@ def _svg(rows: list[dict], colors: dict | None = None,
 
 
 @router.get("/state", response_class=HTMLResponse)
-def index(request: Request, asset: str = "ashare", days: int = 250,
+def index(request: Request, asset: str = "ashare",
           lo: str | None = None, hi: str | None = None):
     port = get_port()
     # 装配点（AGENTS §4'③：web 路由与 cli 等价）：**取一次面板**，往下全传 DataFrame
     panel = get_data(state_assets.panel_of(asset))
-
-    prof = port.profile(asset, panel)
 
     # 市场状态区块：**传面板**（特征由 estimator 内部构造）
     try:
@@ -319,11 +317,8 @@ def index(request: Request, asset: str = "ashare", days: int = 250,
         fit_info = ""
     return _tpl(request).TemplateResponse(
         request, "diagnose.html",
-        {"asset": asset, "profile": prof, "charts": charts, "avail": [],
-         "profiles": _profiles(asset, panel),
+        {"asset": asset, "charts": charts, "profiles": _profiles(asset, panel),
          "current": cur, "transition": trans, "assets": ASSETS,
-         "groups": {},
-         "excluded": [], "days": days, "lo": lo, "hi": hi,
          "fit_info": fit_info})
 
 
