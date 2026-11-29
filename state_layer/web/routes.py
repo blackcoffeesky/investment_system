@@ -294,16 +294,15 @@ def index(request: Request, asset: str = "ashare", days: int = 250,
     panel = get_data(state_assets.panel_of(asset))
 
     prof = port.profile(asset, panel)
-    try:
-        cur = port.current_state(asset)
-    except FileNotFoundError:
-        cur = {}          # 还没拟合过模型：页面照常打开，只是没有状态信息
 
     # 市场状态区块：**传面板**（特征由 estimator 内部构造）
     try:
         cur = port.current_state(asset, panel)
+    except FileNotFoundError:
+        cur = {}          # 还没拟合过模型：页面照常打开，只是没有状态信息
     except Exception as e:  # noqa: BLE001
         print(f"[state] 现算后验失败：{type(e).__name__}: {e}")
+        cur = {}
 
     trans = port.transition(asset, panel)
 
@@ -318,17 +317,11 @@ def index(request: Request, asset: str = "ashare", days: int = 250,
     except Exception as e:  # noqa: BLE001
         print(f"[state] 读 spec 失败：{type(e).__name__}: {e}")
         fit_info = ""
-    spec = {}
-    try:
-        spec = store.load_meta(asset)
-    except Exception:  # noqa: BLE001
-        pass
-
     return _tpl(request).TemplateResponse(
         request, "diagnose.html",
         {"asset": asset, "profile": prof, "charts": charts, "avail": [],
          "profiles": _profiles(asset, panel),
-         "current": cur, "spec": spec, "transition": trans, "assets": ASSETS,
+         "current": cur, "transition": trans, "assets": ASSETS,
          "groups": {},
          "excluded": [], "days": days, "lo": lo, "hi": hi,
          "fit_info": fit_info})
