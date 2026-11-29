@@ -51,18 +51,19 @@ datahub.sqlite
 causual_assets/{ashare,gold}/pipeline.py::load_raw(panel)   ← 只装配，不取数
      │  PANEL_COLS 选列 + _derived 把耦合层算好的派生列搬进来
      ▼
-causual_assets/{ashare,gold}/pipeline.py
-     │  prepare()      → 特征 + 供需层
-     │  load_spec()    → 状态模型
-     │  load_labels()  → 标签
+causual_assets/{ashare,gold}/pipeline.py::build_panel(asof, panel, state)
+     │  prepare(load_raw(panel))  → 特征 + 供需层
+     │  labels.reindex(df.index)  → 贴状态标签（`state["labels"]` 由装配点给）
      ▼
 causual_core/
-     ├─ regime_infer.py   外推最新标签
-     ├─ signal_layer.py         逐边算 z、β、贡献 → α
+     ├─ snapshot.load()     读边快照（β / CI / n_obs）；签名或龄期不符 → CardRejected
+     ├─ signal_layer.py     逐边算 z、β、贡献 → α
      ├─ macro_layer.py      供需层：位置 × 边际
-     └─ web/render.py       渲染卡片
+     └─ pipeline.run()      编排 + 落盘
      ▼
-causual/output/{asset}/cards/
+causual/web/render.py     Markdown（总览卡 / 详情卡）
+     ▼
+causual/data/output/{asset}/cards/
      ├── YYYY/MM/card_YYYY-MM-DD.md     日频：状态 + 信号层
      └── YYYY/MM/macro_YYYY-MM.md       月频：结构 + 供需
 ```
@@ -206,19 +207,19 @@ fit_dml_edge(sub, …)          # 标签窗口（有标签的日子）
 |---|---|
 | `port.py` | **对外端口**（`CausalPort` / `get_port()`）：`list_cards` / `get_card` / `to_html` / `generate` / `regenerate` / `state_view` / `panel_kind` / `macro_month` / `last_data_date`。**别的模块只准用这里** |
 | `web/routes.py` | `/cards`、`/fit` 页的路由（**等价于 CLI 的装配点**，不写业务逻辑） |
-| `web/render.py` | 渲染总览卡与详情卡（Markdown）；`causual_core/narrative.py` 与 `build_console()` 已在 2026-11-23 删除 |
+| `web/render.py` | 渲染总览卡与详情卡（Markdown）；旧的 `causual_core` 渲染模块与 `build_console()` 已删除，**渲染只在这里** |
 | `edge.py` | `Edge` 数据类：机制、方向、量级、层（tier）、是否进 α、估计器 |
 | `nodes.py` | 节点定义与分类（外生/中间/内生） |
 | `estimators.py` | DML / 分布滞后 / 事件研究 / OLS(HAC) 四类估计器 |
 | `signal_layer.py` | 读边快照 → 算当期 z → 剂量×敏感性 → 汇总 α |
-| `macro_layer.py` | 供需层：`pair_view`（位置 × 边际）、结构层读取（`data/manual/structural_state.csv`，当前未录入） |
+| `macro_layer.py` | 供需层：`pair_view`（位置 × 边际）、结构层读取（读 `data/manual/structural_state.csv`；**该路径当前不存在 → 卡片显示「尚未录入」**，是有意降级，不是取数失败） |
 | ~~`freshness.py`~~ | **已删**：判定口径在数据层（见 §8.1）；本模块只剩 `pipeline._notes`（拼句子）与 `_month_of`（归档月） |
 | `snapshot.py` | 边快照的读写（`causual/data/snapshots/`）；**跳过已不在 DAG 的旧模型并出声** |
 | `spec.py` | 吃两种状态层 spec 结构：`label_signature_of` / `primary_group` / `profile_of`（见 §3.4） |
 | `pipeline.py` | **出卡编排**：面板 → 状态 → 信号 → 卡片（数据由调用方传入）；签名不符 → `CardRejected` |
 | `cli.py` | 子命令：`regime`（转发到 `state_layer.cli`）/ `edges` / `audit` / `daily`——**唯一允许 import 数据层的地方** |
 | `evaluate.py` | 方向审计 `sign_audit`（Rank IC / 分层 / 参数回收三个函数已于 2026-11-23 删除，没有调用者） |
-| ~~`regime_fit.py` / `regime_infer.py`~~ | 已迁状态层：拟合与外推都在 `state_layer/`，本模块只消费传进来的标签 |
+| （无状态模型代码） | 拟合、外推、画像全在 `state_layer/`：本模块只经 `StatePort` 拿标签与画像，**没有**任何状态模型文件 |
 | （原 `utils/` 已迁走） | 日期对齐在 `shared/utils/time_align.py`（`to_daily` / `build` / `daily_index`）；滚动 z 在 `shared/utils/data_processing.py`（`periodic_z` / `edge_z`）。**不要引 `shared.utils.calendar`**——2026-11-22 已删除，三个函数在 production 里没有使用者 |
 
 ### 4.2 `causual_assets/`（资产插件）
@@ -293,38 +294,66 @@ causual/data/
 
 ### 6.1 每天出卡
 
+```bash
+python -m causual.causual_core.cli daily --asset ashare            # 加 --asof 2026-11-24 可重出历史卡
 ```
-python -m causual.causual_core.daily --asset ashare
-  │
-  ├─ pipeline.load_raw()        → 读面板列（派生列已由耦合层算好）   # 不取数
-  ├─ pipeline.prepare()         → 特征 + 供需层
-  ├─ pipeline.load_spec()       → 状态模型参数
-  ├─ regime_infer.extend()      → 最新标签（含外推）
-  ├─ signal.build_bundle()      → 逐边 z / β / 贡献 → α
-  ├─ top_layer.pair_view()      → 供需层位置 × 边际
-  └─ narrative.build_card()     → card_YYYY-MM-DD.md
+
+调用链（**上半段是 CLI 装配点，下半段是核心**——核心只收 `DataFrame` / `dict`）：
+
+```
+cli.cmd_daily
+  ├─ cli._load_panel()      → shared.adapter.get_data(pkg.PANEL_KIND)      取数（唯一入口）
+  ├─ cli._freshness()       → shared.adapter.freshness(…, today=卡片日)     判过期
+  └─ cli.state_view()       → StatePort.state_view() + StatePort.profile()
+                              → state = {spec, labels, label_name, line, profile}
+                              （**当前标签与外推都在这一步**，没有单独的 extend 步骤）
+  ▼
+pipeline.run(asset, panel, freshness=…, state=…, asof=…)
+  ├─ pkg.build_panel(asof, panel, state)  → prepare(load_raw(panel)) + 贴标签 → (df, spec)
+  ├─ snapshot.load(asset, pkg.EDGES)      → β / CI / n_obs；签名不符或超 250 天 → CardRejected
+  ├─ pkg.make_card(df, spec, models, when, profile=…)   → 分节内容（信号层 / 结构层 / 供需层）
+  ├─ web.render.render(sections, keep=…)  → Markdown
+  └─ 落盘 causual/data/output/{asset}/cards/YYYY/MM/
+       card_*.md        日频：状态 + 信号层
+       detail_*.md      模型详情：β / CI / 纯度 / 滞后路径 / 各边区间
+       macro_YYYY-MM.md 月频：结构层 + 供需层（按数据能支撑的最新月归档）
+     + _write_fingerprint() 把数据指纹写进卡片
 ```
 
 ### 6.2 每 2 个月重估状态
 
+```bash
+python -m causual.causual_core.cli regime --asset ashare    # 只是转发
+python -m state_layer.cli regime --asset ashare             # 真正干活的是这个
 ```
-python -m causual.causual_core.cli regime --asset ashare
-  └─ regime_fit.fit() → 状态模型落盘
+
+```
+state_layer 拟合 → state_layer/saved_models/{asset}/spec.json
+                   （每组一个 label_signature；primary 那个变了就说明标签体系变了）
+  ⚠ 之后**必须**重估边（§6.3）：签名与边快照不一致时，出卡会被 CardRejected 挡住。
 ```
 
 ### 6.3 每季度重估边
 
-```
+```bash
 python -m causual.causual_core.cli edges --asset ashare
-  └─ estimators 逐边重估 → 快照 → narrative 下次读新 β
+```
+
+```
+estimators 逐边重估 → causual/data/snapshots/{asset}/edges_YYYYMMDD.json
+                    + latest.json（指针：file / fit_date / label_signature）
+  └─ 下次 daily 读新 β。帧快照里若有已删边的旧模型，load 会跳过并出声（见 §4.1 snapshot.py）
 ```
 
 ### 6.4 数据更新（在 datahub 里）
 
+```bash
+python -m datahub.fin.update      # 日更
+python -m datahub.fin.check       # 完整性检查
 ```
-python -m datahub.fin.update
-python -m datahub.fin.check
-```
+
+手工源走 `python -m datahub.fin.intake <source> <raw 文件>`（当前支持 `wgc` / `wgc_etf`）。
+causual 侧**没有任何取数命令**——`causual_assets/*.fetch` 这类入口不存在。
 
 ---
 
@@ -333,9 +362,9 @@ python -m datahub.fin.check
 | 想加什么 | 改哪里 |
 |---|---|
 | 新边 | `{asset}/config.py` 的 `EDGES` 加一条 `Edge(...)` |
-| 新节点 | `nodes.py` 定义 + `pipeline.BASE_COLS` 映射 + `config.py` 引用 |
-| 新资产 | 复制 `causual_assets/<name>/`，实现 `panel / pipeline / config / label` |
-| 新卡片小节 | `narrative.build_card` 里加一节；注意层号自动重排 |
+| 新节点 | `nodes.py` 定义 + `pipeline.PANEL_COLS` / `TREATMENT_COL` 映射 + `config.py` 引用 |
+| 新资产 | 复制 `causual_assets/<name>/`，实现 `pipeline`（`PANEL_KIND`/`PANEL_COLS`/`DERIVED_COLS`/`build_panel`/`fit_edges`/`make_card`）+ `config` |
+| 新卡片小节 | `web/render.py` 的 `build_card` 加一节；注意层号自动重排 |
 
 ---
 
@@ -343,7 +372,7 @@ python -m datahub.fin.check
 
 | 项 | 影响 | 建议 |
 |---|---|---|
-| `web/render.py` 677 行，卡片/详情两个渲染都在里面（`causual_core/narrative.py` 那层早已不存在） | 改一处容易碰坏另一处 | 拆成 `card.py` / `detail.py` |
+| `web/render.py` 677 行，卡片/详情两个渲染都在里面 | 改一处容易碰坏另一处 | 拆成 `card.py` / `detail.py` |
 | `pipeline.prepare()` 既算特征又算供需层 | 职责混在一起 | 拆 `features.py` / `supply.py` |
 | 状态外推用"上次模型 + 新数据" | 模型老了会失真，卡片有"龄期"提示但不会自动重训 | 加龄期阈值告警 |
 

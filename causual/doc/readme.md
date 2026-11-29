@@ -343,9 +343,8 @@ v4 时代的目录结构（`paths.py` / `fetch.py` / `signal.py` / `narrative.py
 它们只有 WGC 季频数据（~35 个季度），去趋势后全部不显著，且合计只占黄金需求的小部分；
 恢复时需把三列加回 `REQUIRED_COLUMNS`。
 
-**A 股那边是 8 条边（其中 7 条进 α）**，逐边的估计器 / `n_obs` / 拟合区间见
-[`DESIGN.md` §3.5](DESIGN.md)（那张表同时是"各边样本区间不一致"的说明）。
-
+**A 股边表见 DESIGN §3.5**（此处不复制，避免两处漂移）：8 条边、其中 7 条进 α，
+逐边的估计器 / `n_obs` / 拟合区间、以及「各边样本区间不一致」的说明都在那张表里。
 **已删除（2026-11-23 / 11-28，别复活）**：
 
 - `INSIDER_NET → CSI_ALL`（内部人净增持）——用户：内部人增持**只在宏观层用**。
@@ -383,7 +382,7 @@ v4 时代的目录结构（`paths.py` / `fetch.py` / `signal.py` / `narrative.py
 **α 只覆盖信号层。** 所以出现「边全正但市场在跌」时不是模型出错——缺的那部分在
 长期层，它本来就不该进当日归因。
 
-结构层是人工维护的：`data/manual/structural_state.csv`，列
+结构层是人工维护的：`data/manual/structural_state.csv`（**当前不存在，未录入**），列
 `date, area, judgement, evidence, falsifier, stance`。每条都必须写**证伪条件**，
 否则定性判断会退化成"事后怎么都能解释"的叙事。
 
@@ -497,7 +496,8 @@ python -m causual.causual_core.cli audit  --asset ashare   # 方向一致性审�
 | `clean/insider_net.csv` | 内部人净增持（东财导出） | 手工追加行 |
 | `clean/equity_fin_monthly.csv` | 人行社融表解析后导出 | 手工追加行 |
 
-`data/manual/structural_state.csv` 仍是结构层的定性判断来源（文本，不入库）。
+`data/manual/structural_state.csv` 是结构层的定性判断来源（文本、不入库），**当前未录入**；
+其余早年手工数据（`cb_gold_monthly.csv` 等）已迁进数据层 `datahub/fin/intake/`，本模块不再读文件。
 
 ---
 
