@@ -2,7 +2,7 @@
 
 **一个文件一件事**：所有 fuyao HTTP 调用都走这里（`FUYAO_API_KEY` 只在这里读）。
 
-鉴权：请求头 `X-API-Key`（2026-11-17 实测；`Authorization: Bearer` 也返回 200，
+鉴权：请求头 `X-API-Key`（`Authorization: Bearer` 也返回 200，
 但 `code` 不是 0 —— 别用）。
 响应信封：**HTTP 200 + `code` 字段**；`code=0` 才是成功，`code=4001` / HTTP 429 是限流。
 
@@ -11,7 +11,7 @@
 1. **`.env` 的 BOM**：用 `encoding="utf-8-sig"` 读，否则第一个键名前面带 `\\ufeff`。
 2. **`date_ms` 是 UTC 毫秒戳**：直接 `pd.to_datetime(ms, unit="ms")` 会得到**前一天**
    （上海 00:00 = UTC 前一天 16:00）。必须 `tz_convert("Asia/Shanghai")`。
-3. **单位**（2026-11-17 与 `stock_daily` 逐字段对账过，6 个字段全等）：
+3. **单位**（与 `stock_daily` 逐字段对账过，6 个字段全等）：
    `volume` = **股**、`turnover` = **成交额（元）**。
    ⚠️ `turnover` 这个名字在别处常指"换手率"，**fuyao 这里是成交额**。
 
@@ -163,7 +163,7 @@ def dump_url(kind: str) -> str:
 def dump_frame(kind: str) -> pd.DataFrame:
     """下载并读取一个 dump（parquet），`date` 已按上海时区转好。
 
-    实测体量（2026-11-17）：`daily-k` **182.6 MB / 366 秒**（10 年全市场 1040 万行，
+    实测体量：`daily-k` **182.6 MB / 366 秒**（10 年全市场 1040 万行，
     一次就够，别放日更）、`daily-k-10d` **1.1 MB / 1.2 秒**（55,718 行，覆盖最近 10 个交易日）。
     """
     url = dump_url(kind)
@@ -246,7 +246,7 @@ def stock_daily_backfill(*, start: str, end: str,
     """用 `historical-batch` 补 `stock_daily` 的缺口（每批 10 个代码）。
 
     为什么放在这里：**日更缺口不能靠 snapshot 补**——快照只有"当前"，
-    错过一天就永远补不回来（2026-11-21 发现 `stock_daily` 缺 11-19 就是这么来的）。
+    错过一天就永远补不回来（快照源不给历史）。
     """
     from datahub.fin.sources.ashare import _all_codes
 
@@ -447,7 +447,7 @@ def adj_factor_delta(*, table: str = "adj_factor", max_codes: int = 0,
                      on_chunk=None, **_ignored) -> pd.DataFrame:
     """`adj_factor` 源：逐只取**除权事件流**（5,580 次调用 ≈ 30 分钟 @3 req/s）。
 
-    **口径已逐位对过**（2026-11-17，5 只票 141 个事件）：fuyao 的
+    **口径已逐位对过**（5 只票 141 个事件）：fuyao 的
     `dividend_per_share` / `per_share_bonus` 与库里 `adj_factor.dividend` / `bonus`
     **完全相等**、日期集合也相同 ⇒ 直接落，不需要换算、不会让历史收益率偏掉。
 
@@ -484,8 +484,8 @@ def adjustment_factors(thscode: str, raw_code: str) -> pd.DataFrame:
     """除权事件流 → `adj_factor` 的四列（`code/date/dividend/bonus`）。
 
     接口返回的是**原始事件**（`dividend_per_share` 每股分红、`per_share_bonus` 每股送股），
-    不是现成的复权因子。2026-11-17 实测 600519.SH：2026-06-26 的
-    `dividend_per_share=28.02423` 与库里 `adj_factor.dividend` **逐位相同** ⇒ 单位一致。
+    不是现成的复权因子。实测对比（如 600519.SH 某次分红）：
+    `dividend_per_share` 与库里 `adj_factor.dividend` **逐位相同** ⇒ 单位一致。
     """
     body = api_get("/api/a-share/corporate-actions/adjustment-factors", thscode=thscode)
     empty = pd.DataFrame(columns=["code", "date", "dividend", "bonus",

@@ -349,7 +349,7 @@ def share_change(start: str = "1990-01-01", end: str = "",
     ⚠️ **签名必须收 `table=` 和 `**_`**：`update.run()` 对所有源的调用约定是
     `s.func(start=, end=, table=<表名>, **s.params)`。少一个 `table` 就是
     `TypeError: share_change() got an unexpected keyword argument 'table'`
-    —— 2026-11-29 在服务器上端到端跑才暴露（本地只测了函数本身）。
+    —— 单测测不到，只有在真实命令里才暴露。
     """
     from datahub.core.conn import connect
 

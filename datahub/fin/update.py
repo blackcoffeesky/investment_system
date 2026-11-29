@@ -140,9 +140,8 @@ def _warn_column_loss(con: sqlite3.Connection, table: str,
                       before: dict[str, int]) -> list[str]:
     """**列熔断**：本次写入把某列从"大量有值"变成"全空"时，大声报警。
 
-    2026-11-16：`csi_all.amount` / `turnover` 从 3503 掉到 0，**没有任何测试或 check 响过**
-    （是 `state-layer-agent` 偶然看 `/state` 显示「缺」才发现的）。这种"整列被清空"
-    不可能是正常业务，只可能是源缺列 / 写路径错——所以宁可吵。
+    整列从"大量有值"变成全空**不可能是正常业务**，只可能是源缺列 / 写路径错，
+    所以宁可吵（事后才发现是补不回历史的）。
     """
     n = int(con.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0])
     if n == 0:
@@ -479,7 +478,7 @@ def backfill(table: str, *, chunk_calls: int = 10, **kw) -> dict:
     """**逐批落库**地跑一个源（只对"一次抓一批"的源有意义）。
 
     和 `run()` 的区别：`run()` 是"源函数全部返回后写一次"，中途被杀就颗粒无收
-    （2026-11-14 一次 100 次调用、1000 只的尝试全白抓）。这里每落一批就
+    （100 次调用、1000 只全白抓）。这里每落一批就
     `write_long` + `commit`，中断只丢最后不足一批的部分。
 
     续跑不靠状态：源函数本身只抓"库里还没有的 code"，重跑自然接着补。
@@ -546,7 +545,7 @@ def ensure_tables(con: sqlite3.Connection, tables: list[str]) -> list[str]:
 
     为什么必须有这一步：源函数可能要读"库里已有的最新日期"来做增量，
     而 `write_long` 里才建表就太晚了——`shares_history` 在**干净库**上就是这样
-    炸的（`OperationalError: no such table`，2026-11-29）。
+    炸的（`OperationalError: no such table`）。
     建表不该由人手动 `CREATE TABLE`，也不该等第一次写入。
     """
     made: list[str] = []

@@ -82,10 +82,8 @@ def _eav_expected_period(today: "pd.Timestamp | None" = None) -> str:
 def _check_eav(con, name: str, spec: dict) -> tuple[dict, list[str]]:
     """EAV 表的检查：**不 read**，直接按真实结构查。
 
-    2026-11-17 服务器事故：`finances`（EAV）被猜成 `multi`，`check` 去 `read` 它 →
-    `DatabaseError` → **validate 整条流水线被 block，卡片出不来**。
-    根因是"我能写进去"和"我能读出来"被混为一谈：写入路径给 EAV 用了，
-    `check` 却假设所有表都能 `read`。
+    EAV 的写入路径与读取路径不同形：写入用 `write_eav`，**读取没有通用 `read`**。
+    把 EAV 当普通表去 `read` 会抛 `DatabaseError`，并让整条 validate 流水线被 block。
     """
     pk = [str(c) for c in (spec.get("pk") or ())]
     ent = str(spec.get("entity") or "")
@@ -122,7 +120,7 @@ def run(path: Path | None = None, recent_days: int = 90,
     更早的缺口单独计数——那是历史源数据留下的，不是运维该天天盯的。
 
     `today`：**可指定"今天是哪天"**（默认现在）。不传的话整个结果随真实日期变，
-    测试与回归都不复现（2026-11-23 的日期依赖红就是这么来的）。
+    测试与回归都不复现。
     """
     con = _conn(path)
     meta = cast(pd.DataFrame, pd.read_sql("SELECT * FROM metadata", con))
@@ -455,20 +453,15 @@ def _as_now(today: "str | pd.Timestamp | None" = None) -> pd.Timestamp:
 def _non_trading_dates(have: set[str], start: str, end: str, market: str) -> list[str]:
     """窗口内**存在但不是交易日**的日期（脏数据）。
 
-    2026-11-24 发现服务器上躺着 5,572 行 `2026-11-22`（**周日**）的 `stock_daily`
-    ——守卫补上之前写进去的，一直没人发现。**守卫是"写入前拦"，已入库的脏数据它不清、
-    也报不出来**，所以需要这条检查。
+    **守卫只在"写入前"拦，已入库的脏数据它不清、也报不出来**，所以要这条事后检查。
 
-    **只对 A 股（`market=CN`）的 `D` 表调用**，两条实测理由：
+    **只对 `market=CN` 的 `D` 表调用**，两条理由：
 
     - 美股 / 全球序列**本来就有非交易日数据**：`fed_rate`（FRED DFF）每个日历日都有值、
-      FRED 在美股假日（如 Labor Day）照发、`world_tension` 是新闻指数（周末也有分数）。
-      对它们查非交易日 → 全是误报（2026-11-24 一开就报了 8 张表、几十天）。
-    - `W/M/Q/Y` 的数据日期是**周期末日**，落在周末是正常的。
-
-    **只对 `D` 表调用**：`W/M/Q/Y` 的数据日期是**周期末日**，本来就可能落在周末
-    （`cpi_yoy` 有月末是周六的；`gold_cot_net_long` 是周线、日期全在周日——
-    实测对 W 开启会一次报 33 天，全是误报）。
+      FRED 在美股假日（如 Labor Day）照发、`world_tension` 是新闻指数（周末也有分数）
+      → 查了全是误报；
+    - `W/M/Q/Y` 的数据日期是**周期末日**，落在周末是正常的（`cpi_yoy` 有月末是周六的、
+      `gold_cot_net_long` 是周线且日期全在周日）。
 
     ⚠️ 判定必须用 `is_trading_day()`（走交易所日历）：A 股有**调休开市**（周末上班）、
     也有**节假日休市**（工作日关门），`weekday() < 5` 是错的。

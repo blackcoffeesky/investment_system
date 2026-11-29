@@ -209,7 +209,7 @@ def ashare_daily_delta(*, table: str = "stock_daily", force_date: str = "",
                        chunk_codes: int = 0, **_) -> pd.DataFrame:
     """**全市场单日** OHLC 增量（`/v1/market-kline`）：只写 1 天，绝不区间补齐。
 
-    为什么只写一天（2026-11-16 实测）：`/v1/market-kline` 一次 **500 credits**，
+    为什么只写一天：`/v1/market-kline` 一次 **500 credits**，
     回 5571 只。补 2500 个交易日（10 年）= **125 万 credits = 池子的 2.5 倍**，补不起；
     一天只花 500，一年 12.5 万（池子够 3.8 年）。**历史回补继续用同花顺 Fuyao 的
     parquet**——它还自带复权事件，比这个端点值钱。

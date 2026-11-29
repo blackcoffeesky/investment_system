@@ -50,9 +50,9 @@ def metadata(path: Path | None = None) -> pd.DataFrame:
 def kind_of(name: str, path: Path | None = None) -> str:
     """表的形态。
 
-    **登记表第一优先，`metadata.kind` 只是缓存**（2026-11-17 服务器事故）：
-    老库里的 `kind` 可能是上个版本猜出来的（`finances` 被猜成 `multi`），
-    而纠正逻辑跑在 `update` 路径里——服务器只要没跑过 `update`，`check` 就会
+    **登记表第一优先，`metadata.kind` 只是缓存**：
+    老库里的 `kind` 可能是上个版本猜出来的（如 `finances` 被猜成 `multi`），
+    而纠正逻辑跑在 `update` 路径里——只要没跑过 `update`，`check` 就会
     拿着旧值去 `read`，直接 `DatabaseError` 把 `validate` 卡死。
     """
     from datahub.core.schema import EAV_TABLES

@@ -52,8 +52,8 @@ CREATE TABLE IF NOT EXISTS metadata (
     columns     TEXT,
     market      TEXT DEFAULT 'CN',    -- CN / US / NONE：判断"哪些日子本该有数据"
     lag_days    INTEGER DEFAULT 0     -- 公布滞后天数：数据期结束后多少天才可见
-    -- 2026-11-16 删掉 source / depends：派生量不进 metadata（它们不落表、没有 sync_log），
-    -- metadata 只管库里的表。派生量的依赖写在 `fin/derive.DERIVED` 的 depends/depends_note 里。
+    -- 派生量**不进** metadata（不落表、没有 sync_log）；依赖写在 `fin/derive.DERIVED` 的
+    -- depends / depends_note 里。
 );
 
 -- 上次成功抓取时间：事件型表（分红/股本）没有"当期"概念，只能按时间间隔节流

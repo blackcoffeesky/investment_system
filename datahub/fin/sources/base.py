@@ -40,7 +40,7 @@ def _num(v):
 def _with_prefix(code: object) -> str:
     """裸 6 位 → 带市场前缀；已带前缀的原样返回。
 
-    全库统一口径（2026-11-14）：`92xxxx / 8xxxxx / 4xxxxx` → `bj`，
+    全库统一口径：`92xxxx / 8xxxxx / 4xxxxx` → `bj`，
     `6xxxxx / 5xxxxx`（含 ETF）→ `sh`，其余（`0/1/3` 开头）→ `sz`。
     """
     c = str(code).strip()
