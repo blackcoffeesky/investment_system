@@ -59,15 +59,23 @@ def view(request: Request, asset: str, date: str, kind: str = "card"):
          "body": port.to_html(text), "asset_name": ASSET_NAME[asset]})
 
 
-def _panel_for(request: Request, asset: str) -> pd.DataFrame:
-    """装配点：路由等价于该模块的 CLI，可以在这里取数（`AGENTS.md` §4'③）。
+def _panels(request: Request):
+    """面板服务：由 service 装配时注入（`services["panels"]`，见 `service/assembly.py`）。
 
-    要哪个面板由资产包声明（`CausalPort.panel_kind`），核心代码只收 DataFrame。
-    用的是 `services["datahub"]` 那个同一个单例（`ports()` 里就是 `get_port`）。
+    **路由不直接取数**：取数口径只在数据层，接缝由 service 提供，
+    测试替换 `panels` 就能控制面板与新鲜度。
     """
-    from shared.adapter import get_data
+    return request.app.state.services["panels"]
 
-    return get_data(get_port().panel_kind(asset))
+
+def _panel_for(request: Request, asset: str) -> pd.DataFrame:
+    """取该资产的面板。要哪个面板由资产包声明（`CausalPort.panel_kind`）。"""
+    return _panels(request).get_data(get_port().panel_kind(asset))
+
+
+def _freshness_for(request: Request, asset: str, card_date: str) -> list[dict]:
+    """新鲜度行：`today` 传**卡片日**（不是真实今天），保证重跑历史 `--asof` 可复现。"""
+    return _panels(request).freshness(get_port().panel_kind(asset), today=str(card_date))
 
 
 @router.post("/card/{asset}/{date}/regenerate")
@@ -89,14 +97,12 @@ def regenerate(request: Request, asset: str, date: str):
     if asset not in ASSET_NAME:
         raise HTTPException(404, f"未知资产：{asset}")
     try:
-        from shared.adapter import freshness as panel_freshness
-
         panel = _panel_for(request, asset)
-        rows = panel_freshness(get_port().panel_kind(asset), today=date)
-        # 状态视图 + 画像表：和 CLI 同一套装配（`state["profile"]` 是 v2 卡片的画像来源）
-        from causual.causual_core.cli import state_view
+        rows = _freshness_for(request, asset, date)
+        # 状态视图 + 画像表：与 CLI 同一个 `view_for`，但端口从注入的 services 取
+        from causual.causual_core.cli import view_for
 
-        view = state_view(asset, panel)
+        view = view_for(request.app.state.services["state"], asset, panel)
         get_port().regenerate(asset, date, panel, state=view, freshness=rows)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, f"重生成失败：{type(e).__name__}: {e}") from e

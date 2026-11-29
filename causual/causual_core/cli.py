@@ -87,25 +87,31 @@ def _freshness(asset: str, panel: pd.DataFrame, asof: str | None = None) -> list
     return panel_freshness(load_asset(asset).PANEL_KIND, today=when)
 
 
-def state_view(asset: str, panel: pd.DataFrame) -> dict:
-    """装配状态视图：`state_view` + **画像表**（三个装配点共用）。
+def view_for(port, asset: str, panel: pd.DataFrame) -> dict:
+    """把状态端口的输出装配成 `state`：`state_view` + **画像表**。
 
-    为什么画像不跟 `state_view` 一起返回：v2 的 `spec` 里**没有** profile，
-    画像要按标签对观测面板做统计（`StatePort.profile(asset, panel)`），是"现算"；
-    而 `state_view` 的契约是"一次给全状态标签那一套"。causual 不 import 状态层，
-    所以由装配点补上这一项，核心代码只读 `state["profile"]`。
+    **只调端口，不自己取端口**——CLI 传 `get_state_port()`，Web 传
+    `request.app.state.services["state"]`，两边走同一条装配路径。
+
+    为什么画像要单独补：v2 的 `spec` 里**没有** profile，画像得按标签对观测面板
+    现算（`port.profile(asset, panel)`）；而 `port.state_view()` 的契约是"一次给全
+    状态标签那一套"。核心代码只读 `state["profile"]`。
     """
-    from state_layer.port import get_port as state_port
-
-    sp = state_port()
-    view = sp.state_view(asset, panel)
-    prof = sp.profile(asset, panel)
+    view = port.state_view(asset, panel)
+    prof = port.profile(asset, panel)
     # 端口给的表是 `0..K-1` 的数字索引 + 一列 `label`（标签名）；卡片按标签名做索引，
     # 所以这里转成 `index=label`（legacy spec 里的 profile 本来就是这么存的）。
     if isinstance(prof, pd.DataFrame) and "label" in prof.columns:
         prof = prof.set_index(prof["label"].astype(str)).drop(columns=["label"])
     view["profile"] = prof
     return view
+
+
+def state_view(asset: str, panel: pd.DataFrame) -> dict:
+    """CLI 入口的 `state` 装配：自己取状态层端口（CLI 允许直接用端口）。"""
+    from state_layer.port import get_port as state_port
+
+    return view_for(state_port(), asset, panel)
 
 
 def cmd_daily(args) -> int:

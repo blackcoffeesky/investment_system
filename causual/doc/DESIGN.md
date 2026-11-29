@@ -70,13 +70,27 @@ causual/data/output/{asset}/cards/
 
 ### 3.1 铁律：数据只在装配点进来
 
-| 谁 | 能做什么 | 不能做什么 |
+| 谁 | 面板怎么来 | 状态怎么来 |
 |---|---|---|
-| `cli.py` / `web/routes.py` / `service` | `get_data(Panel.CAUSUAL_*)` 取面板 | —— |
-| `causual_core/*` / `causual_assets/*` / `port.py` | 只收 `panel: DataFrame` 参数 | **不许** `import datahub`、**不许**调 `get_data`、**不许**要求调用方先拼 `{表名: Series}` |
+| CLI（`causual_core/cli.py`） | 自己 `shared.adapter.get_data(...)`（CLI 是装配点，允许直接用 adapter） | 自己 `state_layer.port.get_port()` |
+| Web（`web/routes.py`） | **`request.app.state.services["panels"]`** 的 `get_data(panel)` | **`services["state"]`** 传给 `cli.view_for(port, …)` |
+| `causual_core/*` / `causual_assets/*` / `port.py` | 只收 `panel: DataFrame` 参数 | 只读 `state["spec"] / ["labels"] / ["profile"] / ["line"]` |
+
+**两条装配路径，同一段业务代码**：
+
+```
+CLI : _load_panel() ─┐                        ┌─ state_view(asset, panel)
+                     ├→ pipeline.run(state=…) ┤        = view_for(get_state_port(), …)
+Web : services["panels"].get_data() ─┘        └─ view_for(services["state"], asset, panel)
+```
+
+`view_for(port, …)` 是**纯装配辅助**（只调端口、不取端口）：CLI 与 Web 共用它，
+所以"画像的索引转换"只有一处实现。Web 侧不 import `shared.adapter`，也不自己
+`get_port()` 取状态端口——测试替换 `panels` / `state` 就能控制整条链路。
 
 要哪个面板由资产包声明（`pipeline.PANEL_KIND`），装配点用 `CausalPort.panel_kind(asset)` 查——
-所以装配点**不需要知道**"ashare 对应哪个 Panel 枚举"。
+所以装配点**不需要知道**"ashare 对应哪个 Panel 枚举"。Web 的新鲜度同理：
+`services["panels"].freshness(kind, today=卡片日)`。
 
 **为什么禁止 dict 通道**：传 `{表名: Series}` 意味着下游还要再拼一次（哪张表配哪列、怎么对齐），
 等于装配做两遍，而两遍必然漂移——历史上真出过"CLI 有股息率、service 没有"。
