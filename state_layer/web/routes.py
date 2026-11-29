@@ -13,8 +13,6 @@ import pandas as pd
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
-from shared.adapter import get_data
-
 from state_layer import state_assets, store
 from state_layer.port import get_port
 from service.registry import Module, register
@@ -291,7 +289,9 @@ def index(request: Request, asset: str = "ashare",
           lo: str | None = None, hi: str | None = None):
     port = get_port()
     # 装配点（AGENTS §4'③：web 路由与 cli 等价）：**取一次面板**，往下全传 DataFrame
-    panel = get_data(state_assets.panel_of(asset))
+    # 装配点：面板由 service 的 PanelService 提供（缓存/新鲜度归它管）
+    panels = request.app.state.services["panels"]
+    panel = panels.get_data(state_assets.panel_of(asset))
 
     # 市场状态区块：**传面板**（特征由 estimator 内部构造）
     try:

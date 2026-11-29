@@ -140,6 +140,9 @@ state_layer/saved_models/<asset>/
 
 ## 6. 页面（`/state`）
 
+面板由 **service 的 `PanelService`** 提供（`request.app.state.services["panels"]`，缓存与新鲜度归它管）；
+`panel_of(asset)` 仍由本模块决定"资产 → 哪个面板"。`cli.py` 是另一个装配点，可直接用 `shared.adapter`。
+
 - **服务端窗口渲染**：`/state?asset=&lo=&hi=`，两个 `<input type=range>` 在**同一条轨道**
   （绝对定位重叠，`pointer-events` 只开拇指），`onchange` 提交（松手才刷）。
   默认窗口 = 最近 251 个交易日（`_window()` 兜底：至少 20 天、非法/反向参数退回默认）。
