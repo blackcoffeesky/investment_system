@@ -187,21 +187,10 @@ def ashare_company(start: str = "", end: str = "", table: str = "", **_) -> pd.D
         "list_date": df.get("listedDate"),
         "delist_date": None,
         "industry": df.get("industry"),
-        "total_shares": None,
-        "float_shares": None,
     })
-    # 股本：akshare 全市场快照（总市值/流通市值 ÷ 最新价），季度刷一次。
-    # 2026-11-17 与库里已有值逐只对过：中位相对误差 1.7e-11 ⇒ 同口径。
-    # 拿不到就保持 None（`write_static` 只更新"返回了的列"，不会把已有股本清空）。
-    try:
-        from datahub.fin.sources import akshare as AK
-
-        sh = AK.shares_from_spot()
-        if not sh.empty:
-            out = out.drop(columns=["total_shares", "float_shares"]).merge(
-                sh, on="code", how="left")
-    except Exception as exc:  # noqa: BLE001
-        print(f"  company：股本（akshare）取不到，本次不更新：{type(exc).__name__}")
+    # 股本两列（`total_shares` / `float_shares`）**已从 company 表删掉**（2026-11-29）：
+    # 它们是"当前股本"的冗余快照，而 `shares_history` 现在有全市场变动事件，
+    # 时点股本用 `_asof_shares()` 现算更准。这里不再置 None、也不再从 akshare 补。
     return out
 
 

@@ -249,53 +249,15 @@ def etf_shares(start: str, end: str, weeks: int | None = 8,
 
 ALL_ETFS = sorted({c for cs in INDEX_ETFS.values() for c in cs})
 
-
-def shares_from_spot() -> pd.DataFrame:
-    """全市场**股本**（`company.total_shares` / `float_shares`）。
-
-    akshare 的 `stock_zh_a_spot_em()` 直接给总市值/流通市值，除以最新价就是股本。
-    2026-11-17 与库里已有的 `company` 逐只对过：**中位相对误差 1.7e-11、
-    超过 1% 的占 0%**（说明现有值本来就是这么算的）⇒ 可以固化成本源。
-
-    ⚠️ 全市场要拉 59 页（**~75 秒**），季度跑一次足够。
-    """
-    ak = _ak()
-    d = ak.stock_zh_a_spot_em()
-    if d is None or d.empty:
-        return pd.DataFrame()
-    price = pd.to_numeric(d["最新价"], errors="coerce")
-    out = pd.DataFrame({
-        "code": [str(c) for c in d["代码"]],
-        "total_shares": pd.to_numeric(d["总市值"], errors="coerce") / price,
-        "float_shares": pd.to_numeric(d["流通市值"], errors="coerce") / price,
-    })
-    out = out.dropna(subset=["total_shares"])
-    # 裸 6 位 → 库内前缀（`_with_prefix` 在 ashare 里，这份是同一口径）
-    from datahub.fin.sources.ashare import _with_prefix
-
-    out["code"] = [_with_prefix(c) for c in out["code"]]
-    return out.drop_duplicates(subset=["code"], keep="last")
-
-# ======================================================================
-# 股本变动历史（巨潮）：一行一笔事件
-# ======================================================================
-# 2026-11-28 从 `sources/share_events.py` 并回这里：**akshare 才是源**，
-# 另开一个文件等于把"源"拆成两个概念。
-#
-# 三条口径（错一条就静默错）：
-#   · `定期报告` 不是变动（约 58%），必须剔掉；
-#   · 单位 ×1e4（源是**万股**，库是**股**）；
-#   · 代码按**代码段**加前缀（`920xxx`→bj、`6|900`→sh、`0|3|200`→sz），不能按首字符猜。
-
+#: 不是真实股本变动的"原因"（季报/半年报/年报的例行快照，约占 58%）
 NOT_EVENT: frozenset[str] = frozenset({"定期报告"})
-#: 并发度：**必须是 1**。akshare 的巨潮接口内部用 `py_mini_racer`（V8）算请求签名，
-#: 那个引擎**不是线程安全的**——8 线程实测直接 native crash
-#: （`mini_racer.dll` 栈溢出，进程挂掉，不是异常）。串行 5,658 只 ≈ 40 分钟，
-#: 季度任务可接受；要加速只能换 `ProcessPoolExecutor`（每进程独立 JS 上下文），
-#: 那属于另一件事，没在这里做。
-WORKERS = 1
 #: 万股 → 股
 WAN = 1e4
+#: 股本事件抓取的并发度：**必须是 1**。akshare 的巨潮接口内部用 `py_mini_racer`（V8）
+#: 算请求签名，那个引擎**不是线程安全的**——8 线程实测直接 native crash
+#: （`mini_racer.dll` 栈溢出、进程挂掉，不是异常）。串行 5,580 只 ≈ 40 分钟，
+#: 季度任务可接受；要加速只能换进程池（每进程独立 JS 上下文），没在这里做。
+WORKERS = 1
 
 
 def _prefixed(code: str) -> str | None:

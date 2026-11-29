@@ -183,8 +183,6 @@ STATIC_SCHEMAS: dict[str, dict[str, str]] = {
         "list_date": "TEXT",
         "delist_date": "TEXT",
         "industry": "TEXT",
-        "total_shares": "REAL",
-        "float_shares": "REAL",
     },
 }
 

@@ -691,6 +691,27 @@ python -m datahub.fin.update --only shares_history --force --param max_codes=20
 # --param 只影响本轮，不改 SOURCES 注册值；值都是字符串，源函数自己转类型
 ```
 
+### 18.4.1 源的证券范围 = `company` 表（**这是个真限制**）
+
+`share_change()` 抓取时遍历的是 `company` 表的代码（**5,580 只**）。
+**不在 `company` 里的证券不会被抓**——主要是 **B 股（76 只）**和个别特殊代码。
+
+2026-11-29 从本地全量 csv 回填时，这些 77 只的 **1,626 行**是补进去的；
+但**源本身不覆盖它们**，重装 / 换机器后这批行会缺。
+
+**是否扩展：暂定不做**——B 股不在 A 股股票池内，`company` 不该为它扩。
+真需要时再改（改用全市场快照拿代码列表，而不是 `company`）。
+
+### 18.4.2 `--only shares_history` **必须带 `--force`**
+
+```bash
+python -m datahub.fin.update --only shares_history --force     # ✓
+python -m datahub.fin.update --only shares_history             # ✗ 静默跳过
+```
+
+不带 `--force` 会被 90 天频率判断跳过，输出 `汇总: 跳过 1`，**而且不报错**——
+看起来像"跑完了"，实际一条都没抓。首次回填、重建、换机器都属"现在就要跑"，必须带。
+
 **数据文件不进 git**（`data/` 是 gitignored，30 MB csv + 9.5 MB parquet）。
 换机器要单独拷；`README.md` 在数据目录里写明字段口径。
 
@@ -767,3 +788,4 @@ python -m datahub.fin.update --only shares_history --force --param max_codes=20
 | 11-28 | `Source` 加 `frozen` 字段，`_frozen_tables()` 改按它判 | `enabled=False` 曾同时被当成冻结，导致 `shares_history` 的 180 天规则永不触发；**手动节奏的表必须继续被检查** |
 | 11-29 | 修 `share_change()` 签名（补 `table=` / `**_`）、股本源改**串行**、`update` 加 `--param` | 源的调用约定是 `(start, end, table=, **params)`，少一个就在真实命令里炸；`py_mini_racer` 线程不安全（8 线程 native crash）；`--only` 对 `enabled=False` 的源原来静默不跑 |
 | 11-29 | `update.run()` 在调源前 `ensure_tables()`；源把缺表当空库 | **真实场景是表不存在**（换机器/灾备）；建表不能靠人手动 `CREATE TABLE`。本类 bug 只在全新库暴露 |
+| 11-29 | 删 `company.total_shares` / `float_shares`（列已从库中删）及死代码 `akshare.shares_from_spot()` | 股本快照与 `shares_history` 时点股本重复；**源的证券范围 = `company`**，B 股 76 只不在内（重装会缺） |
