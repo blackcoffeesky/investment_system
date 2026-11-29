@@ -251,8 +251,12 @@ API 不支持区间就在函数内过滤。返回值只含数据本身——对�
 python trash/intake_shares.py "data/股本数据/股本变动历史明细.csv" --dry-run   # 先看统计
 python trash/intake_shares.py "data/股本数据/股本变动历史明细.csv"             # 真写
 
-# 日常增量（源 enabled=False，手动/季度跑；5,658 只 ≈ 5-7 分钟）
-python -m datahub.fin.update --only shares_history
+# 日常增量（源 enabled=False，手动/季度跑）。**--force 必须带**：
+#   不带会被 90 天频率判断跳过，而且**不报错**（看起来像什么都没做）
+python -m datahub.fin.update --only shares_history --force          # 五、六千只串行约 40 分钟
+
+# 只想验证链路：限量 20 只
+python -m datahub.fin.update --only shares_history --force --param max_codes=20
 ```
 
 三条口径（错了会**静默错**，见 [DESIGN §18](DESIGN.md)）：
@@ -260,6 +264,9 @@ python -m datahub.fin.update --only shares_history
 **代码按代码段加前缀**（`920xxx` → `bj`，不能按首字符猜）。
 
 `metadata.freq = SPARSE`：事件表不按季度判缺口，只看"超过 **180 天**没新增"。
+
+⚠️ 巨潮接口内部用 `py_mini_racer` 算签名，**线程不安全**（8 线程会 native crash），
+所以抓取是**串行**的，全市场约 40 分钟——季度任务可接受。
 
 ---
 

@@ -44,9 +44,26 @@ def test_intake_table_raises_with_executable_hint():
 
 
 def test_run_update_survives_empty_report():
-    """`picked` 为空（源都存在但 `enabled=False`）时，`run_update` 不能 KeyError。"""
+    """源返回空表时，`run_update` 不能 KeyError（曾因 `df["status"]` 炸过）。
+
+    ⚠️ 不能用 `only=["adj_factor"]` 来造"空报告"了：2026-11-29 起
+    **显式点名 = 现在就跑，不受 `enabled` 限制**，那样会真去抓 fuyao 的全市场。
+    改成桩源：注册一个"返回空表"的源，断言报告为空且不抛。
+    """
+    import importlib
+
+    import pandas as pd
+
     from datahub.port import get_port
 
-    r = get_port().run_update(only=["adj_factor"])   # 已注册但 enabled=False
+    U = importlib.import_module("datahub.fin.update")
+    orig = U.SOURCES
+    try:
+        U.SOURCES = [U.Source("empty_probe", lambda **_: pd.DataFrame(), {},
+                              enabled=True)]
+        r = get_port().run_update(only=["empty_probe"])
+    finally:
+        U.SOURCES = orig
     assert r.ok == 0 and r.failed == 0 and r.rows == 0
-    assert r.details == []
+    # 空表会被记成「跳过」（不是失败）：关键是不崩、不进 failed
+    assert all(d.get("status") != "失败" for d in r.details), r.details

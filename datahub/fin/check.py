@@ -482,114 +482,115 @@ def _non_trading_dates(have: set[str], start: str, end: str, market: str) -> lis
                   if start <= d <= end and not is_trading_day(d, mkt))
 
 
+def _has_date(con, table: str, day: str) -> bool:
+    """表里有没有这一天的行（走 `idx_<表>_date` 的 seek，不扫全表）。"""
+    return con.execute(f'SELECT 1 FROM "{table}" WHERE date = ? LIMIT 1',
+                       (day,)).fetchone() is not None
+
+
 def find_gaps(table: str, *, lookback: int | None = None,
               max_age_days: int | None = None,
               today: str | pd.Timestamp | None = None,
               path: Path | None = None) -> dict:
-    """`table` 的**原始缺口事实**：区间内的洞 + 尾部是否过期。
+    """`table` 的**原始缺口事实**：区间内的洞 + 尾部是否过期 + 非交易日脏数据。
 
-    返回 `{"table", "freq", "missing": [日期…], "stale": 实际最新|None,
-    "expected_latest": 应到的最新}`。
+    返回 `{"table", "freq", "missing", "stale", "expected_latest", "non_trading"}`。
 
     三条语义（都刻意如此）：
 
     1. **不吃 `lag_days`**。宽限（"源还没发布"）是 `freshness` 的语义，不是"数据缺"。
        这里只报事实，调用方自己套宽限——否则就是第二个 `freshness`，两套定义必然打架。
-    2. **按频率判"该有哪些期"**：`D` = 每个交易日（`shared` 的日历，含节假日休市）；
-       `W/M/Q/Y` = 每个周期末（用 `expected_periods`），所以月表在月中不会被误报。
+    2. **按频率判"该有哪些期"**：`D` = 每个交易日（`shared` 的日历）；
+       `W/M/Q/Y` = 每个周期末，所以月表在月中不会被误报。
     3. **SPARSE / eav 没有"洞"的概念**，`missing` 恒为 `[]`，只报 `stale`。
 
-    为什么返回 dict 而不是 list：`run()`（`/data` 页）和 `stock_daily_sync`（补数）
-    要的是同一份结果的不同字段，返回 list 会让每个调用方各自再算一遍 stale。
+    ⚠️ **性能**：只按"候选日期"逐个 seek（有 `idx_<表>_date`），**不扫全表日期**。
+    `stock_daily` 有 1040 万行，`SELECT DISTINCT date` 要 ~10 秒，
+    整个 `check.run()` 因此从 40 秒变成 141 秒（2026-11-29 测出来）。
     """
     from datahub.fin.read import kind_of
 
     con = _conn(path)
     try:
-        row = con.execute("SELECT freq, market, end_date FROM metadata WHERE name=?",
+        row = con.execute("SELECT freq, market FROM metadata WHERE name=?",
                           (table,)).fetchone()
     finally:
         con.close()
     freq = str((row["freq"] if row else "") or "D").upper()
     market = str((row["market"] if row else "") or "CN")
     kind = kind_of(table, path)
+    mkt = market if market != "NONE" else "CN"
 
     # `today` 可指定：**否则这个函数的结果随真实日期变**，测试只能靠"今天恰好是什么"，
     # 一天红一次（2026-11-23：`expected_latest` 从 11-20 变成 11-23 导致测试红）。
     now = _as_now(today)
-    end = last_closed_trading_day(now, market if market != "NONE" else "CN")
-    n = int(lookback if lookback is not None else _LOOKBACK.get(freq, 20))
-
-    con = _conn(path)
-    try:
-        have = {str(r[0])[:10] for r in con.execute(
-            f'SELECT date FROM "{table}"')} if kind not in ("eav",) else set()
-    except Exception:  # noqa: BLE001
-        have = set()
-    finally:
-        con.close()
+    end = last_closed_trading_day(now, mkt)
 
     out: dict = {"table": table, "freq": freq, "missing": [],
                  "stale": None, "expected_latest": "", "non_trading": []}
-    if kind == "eav" or freq == "SPARSE":
-        # 稀疏表：没有"每周该有几行"的定义 → `missing` 恒空，**只报 `stale`**：
-        # 超过 `max_age_days`（默认 90）没更新就算 stale。这就是原来
-        # `run()` 里"最近一条停在 X"那条判断，现在统一成 `stale` 一个概念。
-        latest = max(have) if have else None
-        age_limit = int(max_age_days if max_age_days is not None
-                       else SPARSE_MAX_AGE.get(table, SPARSE_MAX_AGE_DEFAULT))
-        out["expected_latest"] = ""
-        if latest is not None and (now.date() - pd.Timestamp(latest).date()).days > age_limit:
-            out["stale"] = latest
+
+    con = _conn(path)
+    try:
+        bounds = con.execute(f'SELECT MIN(date), MAX(date) FROM "{table}"').fetchone()
+        latest_any = str(bounds[1])[:10] if bounds and bounds[1] else None
+
+        # ---- SPARSE / eav：没有"周期"概念，只报"最久多久没更新" ----
+        if kind == "eav" or freq == "SPARSE":
+            age_limit = int(max_age_days if max_age_days is not None
+                            else SPARSE_MAX_AGE.get(table, SPARSE_MAX_AGE_DEFAULT))
+            if latest_any is not None and (
+                    now.date() - pd.Timestamp(latest_any).date()).days > age_limit:
+                out["stale"] = latest_any
+            return out
+
+        # ---- 窗口：按 freq 往前推，表首日之前不算缺口 ----
+        n = int(lookback if lookback is not None else _LOOKBACK.get(freq, 20))
+        span_days = (n * 2 if freq == "D"
+                     else {"W": n * 9, "M": n * 32, "Q": n * 95, "Y": n * 370}.get(freq, 60))
+        start = str((pd.Timestamp(end) - pd.Timedelta(days=span_days)).date())
+        first_any = str(bounds[0])[:10] if bounds and bounds[0] else None
+        if first_any and first_any > start:
+            start = first_any
+
+        if freq == "D":
+            expected = [str(d.date()) for d in expected_periods("D", mkt, start, end)]
+            expected = expected[-n:] if len(expected) > n else expected
+            out["expected_latest"] = expected[-1] if expected else end
+            out["missing"] = [d for d in expected if not _has_date(con, table, d)]
+            # 脏数据：窗口内**不是交易日**的那些日期里，表里居然有行
+            if str(market).upper() in ("CN", "SSE", "SZSE") and expected:
+                need = set(expected)
+                # 候选区间必须与 `expected` **同一窗口**（expected 已截到后 n 个交易日）
+                cal = pd.date_range(expected[0], expected[-1]).strftime("%Y-%m-%d")
+                out["non_trading"] = [d for d in cal
+                                      if d not in need and _has_date(con, table, d)]
+            if latest_any and latest_any < out["expected_latest"]:
+                out["stale"] = latest_any
+            return out
+
+        # ---- W/M/Q/Y：**按周期**比（数据日期是披露日/月末，逐日比会整月误报）----
+        per = {"W": "W", "M": "M", "Q": "Q", "Y": "Y"}[freq]
+        last_ok_p = (pd.Timestamp(end).to_period(per) - 1) if freq != "W" \
+            else pd.Timestamp(end).to_period(per)
+        window_p = pd.period_range(pd.Timestamp(start).to_period(per), last_ok_p, freq=per)
+        window_p = window_p[-n:] if len(window_p) > n else window_p
+        period_ends = [str(p.end_time.date()) for p in window_p]
+        out["expected_latest"] = period_ends[-1] if period_ends else ""
+        # 一期算"有"，只要该期**任意一天**有行：用 `date >= 期初 AND date <= 期末`
+        have_p: set = set()
+        for p_ in window_p:
+            lo = str(p_.start_time.date())
+            hi = str(p_.end_time.date())
+            if con.execute(f'SELECT 1 FROM "{table}" WHERE date >= ? AND date <= ? LIMIT 1',
+                           (lo, hi)).fetchone() is not None:
+                have_p.add(p_)
+        out["missing"] = [str(p.end_time.date()) for p in window_p if p not in have_p]
+        if latest_any and period_ends:
+            if pd.Timestamp(latest_any).to_period(per) < last_ok_p:
+                out["stale"] = latest_any
         return out
-
-    # 窗口：按 freq 往前推够长的日历区间，取最后 n 个"期"
-    if freq == "D":
-        span_days = n * 2
-    else:
-        span_days = {"W": n * 9, "M": n * 32, "Q": n * 95, "Y": n * 370}.get(freq, 60)
-    start = str((pd.Timestamp(end) - pd.Timedelta(days=span_days)).date())
-    # **表还没建的时候不算缺口**：新表（或刚换源的表）首日之前的日期不存在"该有"，
-    # 拿它们报缺口只会制造噪音（临时表 11-09 才有数据，却报 8 月缺 51 天）。
-    if have:
-        first = min(have)
-        if first > start:
-            start = first
-
-    if freq == "D":
-        expected = [str(d.date()) for d in
-                    expected_periods("D", market if market != "NONE" else "CN", start, end)]
-        expected = expected[-n:] if len(expected) > n else expected
-        out["expected_latest"] = expected[-1] if expected else end
-        out["missing"] = [d for d in expected if d not in have]
-        if str(market).upper() in ("CN", "SSE", "SZSE"):
-            out["non_trading"] = _non_trading_dates(
-                have, start, expected[-1] if expected else end, market)
-        latest = max(have) if have else None
-        if latest is not None and latest < out["expected_latest"]:
-            out["stale"] = latest
-        return out
-
-    # ⚠️ W/M/Q/Y **按周期**比，不按日期相等：低频表的数据日期是"披露日/月末"
-    # 之类的任意一天（如 `cpi_yoy` 停在 2026-10-31、上一期在 2026-10-15），
-    # 逐日比会把整月算成缺口（`m1/m2/total_*` 的「53 天缺口」就是这么误报的）。
-    per = {"W": "W", "M": "M", "Q": "Q", "Y": "Y"}[freq]
-    end_p = pd.Timestamp(end).to_period(per)
-    # "该有的最新一期" = **上一个已结束的周期**（当月/当季还没结束，不该要求它）
-    last_ok_p = end_p - 1 if freq != "W" else end_p
-    have_p = {pd.Timestamp(d).to_period(per) for d in have}
-    window_p = pd.period_range(pd.Timestamp(start).to_period(per), last_ok_p, freq=per)
-    window_p = window_p[-n:] if len(window_p) > n else window_p
-    expected = [str(p.end_time.date()) for p in window_p]
-    out["expected_latest"] = expected[-1] if expected else ""
-    out["missing"] = [str(p.end_time.date()) for p in window_p if p not in have_p]
-    # `W` **不查**非交易日：周线的日期本来就是"周期末日"（`gold_cot_net_long` 是周日），
-    # 实测一开就 33 天全误报——和 M/Q/Y 同一个道理。
-    if have:
-        latest_p = pd.Timestamp(max(have)).to_period(per)
-        if expected and latest_p < last_ok_p:
-            out["stale"] = max(have)
-    return out
+    finally:
+        con.close()
 
 
 def _period_of(day: str, freq: str) -> object:

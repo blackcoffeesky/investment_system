@@ -103,6 +103,54 @@ def test_asof_shares_falls_back_to_first_event():
     assert out["shares"].iloc[0] == 9.0
 
 
-def test_periodic_report_marker_is_single_source():
-    """"不是变动"的原因集合只能有一份（数据只在一处定义）。"""
-    assert "定期报告" in NOT_EVENT
+def test_manual_cadence_is_not_frozen():
+    """**这条会真红**：`enabled=False`（手动节奏）不等于 `frozen=True`（有意停更）。
+
+    2026-11-28 踩过：`_frozen_tables()` 原来按"有没有 enabled 的源"判 → 只标了
+    `enabled=False` 的 `shares_history` 被当成冻结表跳过 → 它的"180 天过时"规则
+    **永远不可能触发**（守卫形同虚设，比没有守卫更糟：你以为它在看着）。
+    """
+    import importlib
+
+    C = importlib.import_module("datahub.fin.check")
+    from datahub.fin.sources import SOURCES
+
+    frozen = C._frozen_tables()
+    # ① 手动节奏的表**不能**在冻结集里
+    manual = {t for s in SOURCES if not s.enabled and not s.frozen
+              for t in s.table.split("|")}
+    assert "shares_history" in manual, "前提：shares_history 是手动节奏（enabled=False）"
+    assert not (manual & frozen), f"这些手动节奏的表被误判成冻结了：{manual & frozen}"
+    # ② 真正停更的必须在，否则「跳过」就没意义
+    assert {"exports_yoy", "industrial_yoy", "geopolitic_risk"} <= frozen
+    # ③ 冻结表必须是"所有源都 frozen"，不是"有一个 frozen 就冻结"
+    for t in frozen:
+        srcs = [s for s in SOURCES if t in s.table.split("|")]
+        assert srcs and all(s.frozen for s in srcs), t
+
+
+def test_explicit_only_runs_disabled_source(tmp_path=None):
+    """`update --only <表>` 对 `enabled=False` 的源**必须真跑**。
+
+    之前 `picked` 先按 enabled 过滤，`--only shares_history` 静默什么都不做：
+    命令没报错、库里没新行。
+    """
+    import importlib
+
+    U = importlib.import_module("datahub.fin.update")
+
+    called: list[str] = []
+
+    def fake(**_):
+        called.append("ran")
+        return pd.Series([1.0], index=pd.DatetimeIndex(["2026-11-27"]))
+
+    orig = U.SOURCES
+    try:
+        U.SOURCES = [U.Source("only_probe", fake, {}, enabled=False)]
+        name = U.SOURCES[0].table
+        df = U.run(only=[name], dry_run=True, start="2026-11-27", end="2026-11-27")
+    finally:
+        U.SOURCES = orig
+    assert called, f"--only {name} 没被执行（被 enabled 过滤掉了）：{df}"
+    assert len(df) == 1 and df.iloc[0]["status"] in ("ok", "dry"), df.to_string()

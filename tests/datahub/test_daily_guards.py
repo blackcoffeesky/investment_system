@@ -213,14 +213,21 @@ def test_find_gaps_agrees_with_check_run():
 
 
 def test_check_run_marks_calendar_failure_separately():
-    """**日历失败 ≠ 数据有问题**：前者是"检查没跑成"，要单独标 `check_failed`。"""
+    """**日历失败 ≠ 数据有问题**：前者是"检查没跑成"，要单独标 `check_failed`。
+
+    用**临时库**（不放真实库）：跑一遍真实 `check.run()` 要 70+ 秒（它要读每张表
+    算行数/空值），单测里不值当，而且结论会随线上数据变。
+    """
     from datahub.fin.check import run
 
-    rows = run()
+    # 造一个洞（这样 run() 至少有一行输出；空报告没有 status 列）
+    days = [str(d.date()) for d in C.trading_days("2026-11-02", "2026-11-20")]
+    db = _db_with([d for d in days if d != "2026-11-19"])
+    rows = run(path=db, today="2026-11-21 16:00")
     assert "status" in rows.columns, "check.run 必须带 status 列"
-    assert set(rows["status"].unique()) <= {"data", "check_failed"}
-    failed = rows[rows["status"] == "check_failed"]
-    assert len(failed) == 0, f"日历仍然在失败：{failed[['name', 'issues']].to_string()}"
+    assert set(rows["status"].unique()) <= {"data", "warning", "check_failed"}
+    assert (rows["status"] == "check_failed").sum() == 0, rows.to_string()
+    db.unlink()
 
 
 # ------------------------------------------------- find_gaps 三频率 + stale

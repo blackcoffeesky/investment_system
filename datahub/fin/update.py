@@ -329,7 +329,14 @@ def refresh_metadata(con: sqlite3.Connection) -> int:
 
 def run(start: str = "2000-01-01", end: str | None = None,
         only: list[str] | None = None, dry_run: bool = False,
-        force: bool = False) -> pd.DataFrame:
+        force: bool = False,
+        param_override: dict[str, str] | None = None) -> pd.DataFrame:
+    """跑一轮更新。
+
+    `param_override`：**只影响本轮**的源参数覆盖（CLI 是 `--param k=v`）。
+    用途是限量验证：`--only shares_history --param max_codes=20` 只抓 20 只跑通链路，
+    不改 `SOURCES` 的注册值。
+    """
     end = end or str(pd.Timestamp.today().date())
     picked = [s for s in SOURCES if s.enabled]
     if only:
@@ -384,8 +391,9 @@ def run(start: str = "2000-01-01", end: str | None = None,
             # FRED 这类抖动重试一般就过了，先把噪声降下来再谈降级（2026-11-25）。
             from datahub.fin.retry import call_with_retry
 
+            _params = {**s.params, **(param_override or {})}
             obj = call_with_retry(
-                lambda: s.func(start=start, end=end, table=tables[0], **s.params),
+                lambda: s.func(start=start, end=end, table=tables[0], **_params),
                 on_retry=lambda n, exc: print(
                     f"  {tables[0]:22s} 第 {n} 次重试（{type(exc).__name__}）"))
 
@@ -607,6 +615,9 @@ if __name__ == "__main__":
     ap.add_argument("--only", default=None, help="只更新这些表，逗号分隔")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true", help="忽略频率判断，强制更新")
+    ap.add_argument("--param", action="append", default=[], metavar="KEY=VALUE",
+                    help="临时覆盖源参数（可重复）——限量验证用，"
+                         "如 --param max_codes=20")
     ap.add_argument("--backfill", default=None,
                     help="逐批落库地回填这张表；配合 --max-calls")
     ap.add_argument("--max-calls", type=int, default=100,
@@ -614,11 +625,18 @@ if __name__ == "__main__":
     ap.add_argument("--chunk-calls", type=int, default=10,
                     help="--backfill 时每几次接口落一次库（默认 10）")
     a = ap.parse_args()
+    params: dict[str, str] = {}
+    for kv in a.param:
+        k, _, v = kv.partition("=")
+        if not k:
+            ap.error(f"--param 需要 KEY=VALUE，收到 {kv!r}")
+        params[k.strip()] = v.strip()
     if a.backfill:
         print(backfill(a.backfill, chunk_calls=a.chunk_calls, max_calls=a.max_calls))
         raise SystemExit(0)
     df = run(start=a.start, end=a.end,
              only=[x.strip() for x in a.only.split(",")] if a.only else None,
-             dry_run=a.dry_run, force=a.force)
+             dry_run=a.dry_run, force=a.force,
+             param_override=params or None)
     print("\n汇总：")
     print(df.groupby("status").size().to_string())

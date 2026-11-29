@@ -286,8 +286,12 @@ def shares_from_spot() -> pd.DataFrame:
 #   · 代码按**代码段**加前缀（`920xxx`→bj、`6|900`→sh、`0|3|200`→sz），不能按首字符猜。
 
 NOT_EVENT: frozenset[str] = frozenset({"定期报告"})
-#: 并发度：巨潮接口 8 并发没问题（抓取脚本用的也是 8）
-WORKERS = 8
+#: 并发度：**必须是 1**。akshare 的巨潮接口内部用 `py_mini_racer`（V8）算请求签名，
+#: 那个引擎**不是线程安全的**——8 线程实测直接 native crash
+#: （`mini_racer.dll` 栈溢出，进程挂掉，不是异常）。串行 5,658 只 ≈ 40 分钟，
+#: 季度任务可接受；要加速只能换 `ProcessPoolExecutor`（每进程独立 JS 上下文），
+#: 那属于另一件事，没在这里做。
+WORKERS = 1
 #: 万股 → 股
 WAN = 1e4
 
@@ -376,10 +380,18 @@ def _share_change_one(raw_code: str, start: str, end: str) -> pd.DataFrame:
 
 
 def share_change(start: str = "1990-01-01", end: str = "",
-                          *, max_codes: int = 0) -> pd.DataFrame:
-    """全市场股本变动**事件**（增量：每只从库内最新一条 event 的日期接着抓）。"""
+                 *, max_codes: int = 0, table: str = "", **_) -> pd.DataFrame:
+    """全市场股本变动**事件**（增量：每只从库内最新一条 event 的日期接着抓）。
+
+    ⚠️ **签名必须收 `table=` 和 `**_`**：`update.run()` 对所有源的调用约定是
+    `s.func(start=, end=, table=<表名>, **s.params)`。少一个 `table` 就是
+    `TypeError: share_change() got an unexpected keyword argument 'table'`
+    —— 2026-11-29 在服务器上端到端跑才暴露（本地只测了函数本身）。
+    """
     from datahub.core.conn import connect
 
+    # `--param max_codes=20` 传来的是**字符串**（CLI 是文本），这里必须自己转
+    max_codes = int(max_codes or 0)
     if not end:
         end = pd.Timestamp.today().strftime("%Y-%m-%d")
     con = connect()
@@ -396,19 +408,17 @@ def share_change(start: str = "1990-01-01", end: str = "",
 
     frames: list[pd.DataFrame] = []
     failures: list[str] = []
-    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        futs = {}
-        for full in codes:
-            raw = full[2:] if full[:2] in ("sh", "sz", "bj") else full
-            futs[pool.submit(_fetch_one, raw, latest.get(full) or start, end)] = full
-        for fut in as_completed(futs):
-            try:
-                d = fut.result()
-            except Exception:  # noqa: BLE001
-                failures.append(futs[fut])
-                continue
-            if len(d):
-                frames.append(d)
+    for k, full in enumerate(codes, 1):
+        raw = full[2:] if full[:2] in ("sh", "sz", "bj") else full
+        try:
+            d = _share_change_one(raw, latest.get(full) or start, end)
+        except Exception:  # noqa: BLE001
+            failures.append(full)
+            continue
+        if len(d):
+            frames.append(d)
+        if k % 500 == 0:
+            print(f"  shares_history 抓取：{k}/{len(codes)}", flush=True)
     if failures:
         print(f"  shares_history：{len(failures)} 只抓取失败（前 5：{failures[:5]}）")
     if not frames:

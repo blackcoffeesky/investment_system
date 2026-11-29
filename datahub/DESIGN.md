@@ -294,6 +294,22 @@ key 只在 `.env` / 环境变量 `ASHARE_API_KEY`，代码不存。
 **可用但没接的端点**：`/v1/changedist`（当期涨跌家数，只能对账、不能回补历史，
 用来校验 `derive.breadth()` 的口径漂移）。
 
+### 10.1.1 每个源函数**必须**接受 `table=` 和 `**_`
+
+`update.run()` 对**所有**源的调用约定是：
+
+```python
+s.func(start=start, end=end, table=<表名>, **s.params)
+```
+
+少一个参数就是 `TypeError: <func>() got an unexpected keyword argument 'table'`。
+2026-11-29 在服务器上端到端跑才暴露：`share_change()` 只在本地单测里被调过，
+签名漏了 `table`，一上真实命令就炸。**新源函数照抄这个签名**：
+
+```python
+def xyz(start: str, end: str, *, table: str = "", **_) -> pd.Series | pd.DataFrame:
+```
+
 ### 10.2 Fuyao（同花顺，不限累计调用、只限流）
 
 客户端在 `datahub/fin/sources/fuyao.py`（**所有 fuyao 调用只走它**）：
@@ -643,7 +659,19 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
 | 场景 | 用什么 | 成本 |
 |---|---|---|
 | 首次回填（1990 起全历史） | `python trash/intake_shares.py …`（**一次性脚本在本地 `trash/`，gitignored 不入库**） | 约 20 秒 |
-| 日常增量 | `python -m datahub.fin.update --only shares_history`（源 `enabled=False`，手动跑） | 5,658 只 × ~0.6s / 8 线程 ≈ **5~7 分钟** |
+| 日常增量 | `python -m datahub.fin.update --only shares_history --force`（**`--force` 必须带**：否则会被 90 天频率判断跳过，且不报错） | 5,658 只 × ~0.4s **串行 ≈ 40 分钟** |
+
+⚠️ **不能多线程**：akshare 的巨潮接口内部用 `py_mini_racer`（V8）算请求签名，那个引擎
+**不是线程安全的**——8 线程实测直接 **native crash**（`mini_racer.dll` 栈溢出，进程挂掉，
+不是可捕获的异常）。所以 `WORKERS = 1`，串行约 40 分钟；要加速只能换进程池
+（每进程独立 JS 上下文），没做。
+
+**限量验证**（不跑全市场）：
+
+```bash
+python -m datahub.fin.update --only shares_history --force --param max_codes=20
+# --param 只影响本轮，不改 SOURCES 注册值；值都是字符串，源函数自己转类型
+```
 
 **数据文件不进 git**（`data/` 是 gitignored，30 MB csv + 9.5 MB parquet）。
 换机器要单独拷；`README.md` 在数据目录里写明字段口径。
@@ -719,3 +747,4 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
 | 11-28 | SPARSE 事件表补「最久多久算过时」（`shares_history` 180 天）+ 跳过行显式打印 | 阈值必须写在 `check.SPARSE_MAX_AGE` 里、且 `metadata.note` 要同步；**不给 `201xxx` 补前缀**（B 股会混进全市场统计） |
 | 11-28 | 清掉 `shares_history` 的 `kind=base` 5,578 行 + `DROP COLUMN kind`；删 `ashare_shares` 源；`share_events.py` 并回 `akshare.py`；两个一次性脚本移入 `trash/` | **不要为省事把两套口径混进一张表**（`kind` 会成为永久拐杖）；2026 年股息率由此从 −0.00% 变成 +0.01%，后者才是真值 |
 | 11-28 | `Source` 加 `frozen` 字段，`_frozen_tables()` 改按它判 | `enabled=False` 曾同时被当成冻结，导致 `shares_history` 的 180 天规则永不触发；**手动节奏的表必须继续被检查** |
+| 11-29 | 修 `share_change()` 签名（补 `table=` / `**_`）、股本源改**串行**、`update` 加 `--param` | 源的调用约定是 `(start, end, table=, **params)`，少一个就在真实命令里炸；`py_mini_racer` 线程不安全（8 线程 native crash）；`--only` 对 `enabled=False` 的源原来静默不跑 |
