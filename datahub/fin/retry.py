@@ -10,7 +10,7 @@
    不靠字符串包含（`type(e).__name__` 当兜底也不行——`ValueError("连接超时")` 会被误判）。
 2. **重试**：`call_with_retry(fn, retries=2, delays=(1, 3))`，只对 transient 重试。
 
-**拿不准就归 `structural`**：宁可吵，不可静默（用户 2026-11-25 的要求）。
+**拿不准就归 `structural`**：宁可吵，不可静默。
 """
 
 from __future__ import annotations

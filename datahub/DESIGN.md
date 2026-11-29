@@ -436,6 +436,7 @@ INSERT INTO t (date, c1, c2) … ON CONFLICT(date) DO UPDATE SET c1=excluded.c1,
 - **不进 `metadata`**：派生量不落表、没有 `sync_log`；塞进 metadata 会让 `check` / `/data`
   分不清"缺表"和"该现算"。
 - **`series_map` 认名字**，返回 `{名:列: Series}`，与普通表**形态同构**。
+- **通用业务派生量也在 `DERIVED` 里**：`shared/utils/features.py` **已删**，别再往那儿加特征；派生的唯一出口是注册表 + `series_map`。
 - **消费方不许直接 `import fin.derive`**：一律走 `port` / `series_map`
   （否则"装配"在第二处发生，两条路必然漂移）。
 - **窗口不变量**：`func(start, end)` 恒等于 `func().loc[start:end]`。
@@ -757,18 +758,13 @@ python -m datahub.fin.update --only shares_history             # ✗ 静默跳�
 
 | 日期 | 变更 | 结论 / 约束 |
 |---|---|---|
-| 11-14 | 一表一序列落地（宽表只合并同源同频同生命周期） | 表多但语义单一；`SELECT * FROM vix` 就是全部 |
-| 11-14 | `breadth` / `dividend_yield` 改为现算，不建表 | 派生量不落表、不进 `metadata` |
 | 11-14 | `dividend` 并入 `adj_factor`，删 `breadth_*` / `dividend_annual` | 表 46 → 41；冲突时 `plan` 留空、**别回填 `dividend`** |
 | 11-14 | 额度实测（专业版） | 有独立 `heavy_quota`、无全局日额度；降级有 `ok:false` 与"少表"两种表现 |
-| 11-16 | `metadata` 删 `source` / `depends` | 派生量不进 metadata；`check` / `/data` 分不清"缺表"与"该现算" |
 | 11-16 | 窗口与 `codes` 下推 SQL | `codes` 打非 long 表要**告警**，不许静默忽略 |
 | 11-16 | 派生量注册表 + warmup | 窗口不变量；warmup 三种单位 |
 | 11-16 | `etf_group_shares` 沉进数据层 | adapter 不许有 ETF 代码；`0.0` 欠账待重拟合时修 |
-| 11-16 | 通用特征从 `shared/utils/features.py` 迁入 derive | 该文件已删；面板列为唯一出口 |
 | 11-16 | multi 写路径改 `ON CONFLICT DO UPDATE` + 列熔断 | **不许 `INSERT OR REPLACE`**（会清空未返回的列） |
 | 11-17 | 接 Fuyao（`stock_daily` 先改 dump） | `date_ms` 是 UTC 毫秒；`turnover` 是成交额；`thscode` 要后缀 |
-| 11-17 | 日更改 `prices/snapshot` 分页 | 3 页 ~2 秒；dump 只用于历史回补 |
 | 11-17 | 删 `financials`，登记 `finances`（EAV） | EAV 不能 `read`；主键 4 列、`value` 是 TEXT |
 | 11-17 | `adj_factor` 全市场回填 | **只增不改**；源函数不返回它不认识的列（曾把 985 行配股清成 0） |
 | 11-17 | `world_tension` 修 Cloudflare UA | 外部 GET 必带浏览器 UA；**非 200 必响** |
@@ -776,15 +772,9 @@ python -m datahub.fin.update --only shares_history             # ✗ 静默跳�
 | 11-18 | 新鲜度搬回数据层 | `stale` / `overdue` 两个布尔量；`lag ≥ 周期` 时 overdue 不可达 |
 | 11-18 | `gold_etf_holdings` lag 40 → 20 | `lag_days` 兼任"对齐日"与"宽限"，**不能设大** |
 | 11-21 | 日更"先补历史再取最新" | 守卫四条；周六曾把周五数据写成新的一天 → 必须判交易日 |
-| 11-22 | `check` 职责切分（日历→`shared`、`write_guard`→`sources/guard.py`） | 同名函数覆盖曾让 17 张日频表检查整体失效 |
-| 11-22 | 「冻结表不进 check」回归并修复 | 冻结表两边口径必须一致，否则互相打脸 |
 | 11-23 | `find_gaps` 加 `today` | 测试必须钉 `today`，否则每天红一次 |
 | 11-24 | `find_gaps` 加 `non_trading` | 只查 `market=CN` 的 `D` 表；`W/M/Q/Y` 与美股/全球序列不查 |
 | 11-25 | 失败分类 `transient`/`structural` + 重试 | `RemoteDataError` 不继承 `requests`；拿不准归 structural |
-| 11-28 | 删 `shibor3m`（表 + 源 + 面板列 + 元数据） | 源数 34 → 33、表 41 → 40；上游滞后 8 天且用户不关注银行间流动性 |
-| 11-28 | 接入巨潮股本变动事件（107,405 行）+ 删 `shibor3m` | `shares_history` 变事件表（`freq=SPARSE`）；权重改 as-of（2020 年股息率 +12.8%）；2020 年前的年份用最早一期股本兜底 |
-| 11-28 | SPARSE 事件表补「最久多久算过时」（`shares_history` 180 天）+ 跳过行显式打印 | 阈值必须写在 `check.SPARSE_MAX_AGE` 里、且 `metadata.note` 要同步；**不给 `201xxx` 补前缀**（B 股会混进全市场统计） |
-| 11-28 | 清掉 `shares_history` 的 `kind=base` 5,578 行 + `DROP COLUMN kind`；删 `ashare_shares` 源；`share_events.py` 并回 `akshare.py`；两个一次性脚本移入 `history/legacy_code/`（gitignored） | **不要为省事把两套口径混进一张表**（`kind` 会成为永久拐杖）；2026 年股息率由此从 −0.00% 变成 +0.01%，后者才是真值 |
 | 11-28 | `Source` 加 `frozen` 字段，`_frozen_tables()` 改按它判 | `enabled=False` 曾同时被当成冻结，导致 `shares_history` 的 180 天规则永不触发；**手动节奏的表必须继续被检查** |
 | 11-29 | 修 `share_change()` 签名（补 `table=` / `**_`）、股本源改**串行**、`update` 加 `--param` | 源的调用约定是 `(start, end, table=, **params)`，少一个就在真实命令里炸；`py_mini_racer` 线程不安全（8 线程 native crash）；`--only` 对 `enabled=False` 的源原来静默不跑 |
 | 11-29 | `update.run()` 在调源前 `ensure_tables()`；源把缺表当空库 | **真实场景是表不存在**（换机器/灾备）；建表不能靠人手动 `CREATE TABLE`。本类 bug 只在全新库暴露 |
