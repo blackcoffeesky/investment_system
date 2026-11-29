@@ -63,6 +63,37 @@ uvicorn service.app:app
 状态机跑在**后台线程**（`/task/run` 立刻返回），否则一次 fetch 几分钟，HTTP 请求会一直挂着。
 `RUN_LOCK` 保证同一时刻只有一个"会改状态"的操作。
 
+### 3.1 运行时装配：服务集合与面板读取
+
+`ServiceBag` 里有两类东西：
+
+| 键 | 是什么 | 谁提供 |
+|---|---|---|
+| `datahub` / `state` / `causual` | 模块端口（"别人能做什么"） | `registry.ports()`，各模块 `register()` 时声明 |
+| **`panels`** | 面板读取能力（"从哪取 DataFrame + 新鲜度"） | `service/assembly.py::PanelService`，绑定 `shared.adapter` |
+
+**统一装配函数**：`service/assembly.py::build_services()` = `ports()` + `panels`。
+三个生产入口都走它，保证同一个进程里 Web 与运维看到**同一份**服务集合：
+
+```
+app.state.services = build_services()      # Web
+Manager(services=None)  → build_services()  # 运维默认构造
+run_cli()               → build_services()  # 运维 CLI 进程
+app._manager()          → 复用 app.state.services（不再自建）
+```
+
+**注入接缝**：
+
+- Web 路由：`request.app.state.services["panels"]` / `["state"]`
+- 运维状态：`ctx.panels`（与 `ctx.data` 对称）
+
+**`PanelService` 只转发**，不自己选列、不推 `lag_days`、不截窗——那些口径都在 `shared/adapter`。
+所以测试替换 `panels` 就能控制"面板与新鲜度从哪来"，无需 monkeypatch adapter。
+
+**不在本轮范围**：`shared/adapter` 内部仍自行 `datahub.port.get_port()`，
+即替换 `services["datahub"]` 不会改变 adapter 内部的读库对象。要连底层 `DataPort` 一起注入，
+是另一轮（会动 adapter 的公开签名）。
+
 ---
 
 ## 4. 文件职责
