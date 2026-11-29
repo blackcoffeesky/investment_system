@@ -1,6 +1,6 @@
 # state_layer 设计文档
 
-> 现状文档（2026-11-28 整体重写）。历史演进集中在最后一节，正文只讲现在。
+> 现状文档（2026-11-28 整体重写）。历史演进已迁出本文件，见 `history/archive/events/`（仅本地），正文只讲现在。
 > 文中所有数字都是**实测**（`python -m state_layer.cli fit` 之后从 `saved_models/` 读出来的）。
 
 ---
@@ -186,7 +186,7 @@ state_layer/saved_models/<asset>/
 - **`pyrightconfig_off.json`** 仍列着已删的 `state_layer/analysis`（根配置，未改）。
 - **edges 重估**：`label_signature` 每次换数据/换窗口都会变，causual 侧要跟着重估（不归本模块）。
 
-## 10. 历史记录在哪
+## 10. 归档指引（历史记录去向）
 
 架构迁移的时间线与决策理由：`history/archive/events/2026-11-22-state-layer-multigroup-migration.md`
 （2026-11-22 去链/多分组、11-23 窗口 1000/125、11-24 页面改服务端渲染）。
