@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -34,6 +35,23 @@ class ServiceBag:
 
     def names(self) -> list[str]:
         return sorted(self._ports)
+
+    @contextmanager
+    def with_override(self, name: str, obj: Any):
+        """临时替换某个服务（测试用），退出时原样还原。
+
+        比直接改 `_ports` 干净：`with` 结束后一定还原，异常路径也不会漏。
+        """
+        had = name in self._ports
+        old = self._ports.get(name)
+        self._ports[name] = obj
+        try:
+            yield obj
+        finally:
+            if had:
+                self._ports[name] = old
+            else:
+                self._ports.pop(name, None)
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<ServiceBag {self.names()}>"
