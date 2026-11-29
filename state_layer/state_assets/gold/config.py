@@ -9,7 +9,7 @@ TITLE = "国内黄金"
 # 黄金只有**一个**分组；`PRIMARY_GROUP` 就是它。
 PRIMARY_GROUP = "raw"
 GROUP_TITLE = {"raw": "原始状态"}
-K = {"raw": 4}                 # 现存黄金模型是 K=4（2026-10-19 拟合），不许改
+K = {"raw": 4}                 # 与线上一致：K=4，不许改（改它 = 换状态体系）
 GROUP_MODEL = {"raw": "hmm"}
 ORDER_COL = {"raw": "log_return"}
 # 黄金沿用旧四词表（0 格差异的一部分：`name_states` 按收益切三段 + 波动排序）

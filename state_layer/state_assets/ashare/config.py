@@ -60,11 +60,8 @@ WALK_FORWARD = {"min_train": 1000, "refit_every": 125, "window": 1000}
 # 注意：分离度只作参考，**不作门槛**（硬约束是占比/持续/ES5 三件套）。
 METRICS = {"separation": "bhattacharyya", "min_separation": 0.40}
 
-# 状态识别用的特征（顺序即 HMM 输入顺序）
-# 旧特征（log_return / vol20 / volume_z / ma20_slope / size_mom / margin_chg_z /
-# rv_ratio / shibor_chg_z / etf_dispersion）已退役。
-# 特征现在按**分组**定义（GROUP_FEATURES）；`FEATURES` 只是"启用组"的扁平视图，
-# 给按列名遍历的地方（observations / 新鲜度测试）用。
+# 特征按**分组**定义，权威定义在上面 `GROUP_FEATURES`（顺序即模型输入顺序）。
+# 这里的 `FEATURES` 只是"启用组"的扁平视图，给按列名遍历的地方（新鲜度测试）用。
 FEATURES = ["ret_5", "ret_10", "er_10", "snr_10"]
 
 # 标签 → 展示名
@@ -86,9 +83,9 @@ REQUIRED_TABLES = (
     "csi300",
     "csi1000",
 )
-# 面板瘦身：`Panel.STATE_ASHARE` 用独立的 `ashare_state` spec
-# （只取 OHLC + amount/turnover/csi300/csi1000，且不挂 4 个派生列），
-# 所以 `etf_shares` / `margin_balance` / `shibor3m` 三张表不再取。
+# `Panel.STATE_ASHARE` 用独立的 `ashare_state` spec：只取
+# OHLC + amount/turnover/csi300/csi1000，不挂派生列；
+# 面板不含 `etf_shares` / `margin_balance` / `shibor3m` 三张表。
 
 
 # ======================================================================
@@ -133,8 +130,7 @@ NAME = {
     RegimeLabel.PANIC: "恐慌杀跌（已移出常规）",
 }
 
-# 极端标签随 extreme 模型一起移除（极端行情由 t 分布厚尾
-# 与短波动的 high 档表达），`EXTREME_NAMES` 不再存在。
+# 极端行情由 t 分布厚尾与短波动的 high 档表达；没有独立的极端标签层。
 
 VALUES: tuple[str, ...] = tuple(l.value for l in ORDER)
 # 别名：因果层的 `labels_order` 用这个名字
