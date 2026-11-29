@@ -33,7 +33,7 @@ def load_labels(asset: str) -> pd.Series:
 
 
 def observations(panel: pd.DataFrame) -> pd.DataFrame:
-    """从面板自建画像用的观测列（2026-11-23 起 `analysis/observations.py` 已删）。"""
+    """从面板自建画像用的观测列（原 `analysis/observations.py` 已删）。"""
     idx = pd.DatetimeIndex(panel.index)
     out = pd.DataFrame(index=idx)
     close = panel["close"]

@@ -143,7 +143,7 @@ state_layer/saved_models/<asset>/
 - **服务端窗口渲染**：`/state?asset=&lo=&hi=`，两个 `<input type=range>` 在**同一条轨道**
   （绝对定位重叠，`pointer-events` 只开拇指），`onchange` 提交（松手才刷）。
   默认窗口 = 最近 251 个交易日（`_window()` 兜底：至少 20 天、非法/反向参数退回默认）。
-- **没有任何前端 JS**（`/state/chart.js` 已删）。原因见 §7 的踩坑记录：
+- **没有任何前端 JS**（`/state/chart.js` 已删）。原因见 §7 约束 5：
   三次"测试通过、浏览器不生效"，收益不足以继续赌。
 - 图上：折线按状态染色（**点对连线**，相邻段端点相同 → 无断缝）；**训练窗口阴影带**
   （`rect.trainband`，opacity 0.12）标出"当前拟合用的是哪段训练数据"；
@@ -152,47 +152,30 @@ state_layer/saved_models/<asset>/
 
 实测：A 股页默认窗口 **约 240 KB / 1.0 s**；全段（`lo=0&hi=2499`）**2.3 MB**；黄金页约 66 KB。
 
-## 7. 踩过的坑（这节最值钱）
+## 7. 不能这样做的硬约束
 
-1. **t-HMM 用最后一次 refit 的映射重写整段历史**（2026-11-23）。
-   症状：追加尾部 6 天数据后，`short_price` 历史标签 **2496/2496 全变**，签名也变。
-   判别法：把两次标签做**交叉表**——干净的对角置换说明"状态划分没变、只是名字换了"；
-   散乱才说明非确定性/前视。根因是 `self.labels_ = states_.map(最后一次 label_map)`；
-   修为**逐日**用当时的映射（`labels.iloc[i] = label_map[sid]`），A/B 立刻从 2496 变 0。
-   教训：`labels_` 必须与 `proba_`/`states_` 一样"逐日"，任何"最后一份映射套全段"都是错的。
+> 这些约束来自实际故障，复盘记录在
+> `history/archive/events/2026-11-23-thmm-history-label-overwrite.md` 与
+> `history/archive/events/2026-11-24-diagnose-page-js-and-perf.md`。
 
-2. **模板区块误删导致 CSS/JS 注入点消失（两次）**。
-   第一次：`<script>` 被插到 `{% block title %}` 的 `{% endblock %}` 里 → 落进 `<title>`、**不执行**；
-   第二次：删「观测矩阵」区块时把末尾的 `<style>` 与 `<script src>` 一起删了 → 两条轨道 + 无反应。
-   教训：*"删一段文本"和"删一个语义区块"是两件事*，模板里 `{% endblock %}` 会撞，删完必须回头确认注入点。
+1. **`labels_` 必须逐日写**（`labels.iloc[i] = 当时那次 refit 的映射`）。用"最后一次 refit 的映射"
+   套整段历史，会让追加数据改写全部历史标签。判据：两次标签做交叉表，干净置换=命名问题，散乱=划分问题。
+2. **`label_fingerprint` 只哈希 primary 组的标签**，不掺组名/组数/其他组/特征清单。
+3. **删模板区块后必须确认注入点**：`{% endblock %}` 会撞，删完检查页面里
+   `<script src=...>`、`.track` 样式、表单数量是否还在（有 guard 测试）。
+4. **`_WARMUP` 不是特征预热**（见 `history/archive/compatibility/2026-11-23-state-view-panel-and-legacy-artifacts.md` §3）。
+5. **页面不要引入外部前端脚本**：脚本版试过三次"本地测试通过、浏览器不生效"，现为服务端渲染。
 
-3. **九宫格分支漏赋值**（2026-11-24）。重写 `_charts` 时 grid 分支丢了 `labels` 与 `colors`，
-   于是它继承了上一轮 `short_vol` 的标签、颜色回退到单组调色板（hover 只剩 `low`）。
-   现在有测试直接解析渲染出的 svg：9 色命中 ≥6、无 default 灰、hover 必须是中文组合。
+## 8. 不要再引入的东西
 
-4. **`_WARMUP` 不是特征预热**。它是"取数起点往前多取多少**日历天**，给低频列 ffill 用"。
-   特征预热是另一件事，按各组的 `min_periods` 算（A 股 10/5/120），由
-   `Estimator.warmup_bars` + `needed_bars()` 表达；把 120 加进 `_WARMUP` 会连带改 causual 的取数窗口。
+完整退役清单（含替代入口）见 `history/legacy_code/2026-11-22-state-layer-retirements.md`。
 
-5. **页面性能**：一次请求原来跑 15 次模型预测（每组各调一次 `extend`）+ 高斯逐日循环 → 35 秒。
-   改为"整页一次 `predict`（只喂 `window+warmup+20` 行）+ 向量化前向过滤" → **约 1 秒**。
-
-## 8. 已删除（以及为什么）
-
-| 东西 | 为什么删 |
-|---|---|
-| `model/extreme/`（规则模型 + `extreme_*` 标签） | 用户决定去掉；极端行情由 t 分布厚尾 + 短期波动 `high` 档表达 |
-| `MODEL_CHAIN` / `claim` / `remaining_index` / `run_infer` / `MODELS` 注册表 | 链式"依次认领日期"在新架构里没有语义；组合交给 estimator |
-| `model/hmm/select.py`（BIC 选 K） | K 由 config 固定；自动选 K 会让人以为状态数随时会变 |
-| `model/hmm/_ops.py` | 3 个 helper 与 `shared.utils.data_processing` 重复，另 3 个是 hmmlearn 三行包装 |
-| `model/hmm/serialize.py` | 与 `store` 写同一目录同一种 pickle；剩下的函数全是死代码 |
-| `align.py` | 逐窗命名对齐随新命名机制退役（`order_labeler` 在 `state_assets/labels.py`） |
-| `analysis/` 包（`observations` / `stats` / `combine`） | 观测矩阵整体移除；`profile` 升为顶层核心；`combine` 归 `web/`（只有页面用） |
-| `port.availability()` | 观测矩阵没了，它没有别的消费者 |
-| `port.timeline()` | 图直接用 `groups.csv` + 面板，不需要另一条取数路径 |
-| `fit.py`（并入 `cli.py`） | 46 行、只被 cli 用；合并后 `fit_asset` 仍在装配点 |
-| `chart.js` + 两个前端测试 | 前端 JS 三次"本地测试通过、用户浏览器不生效"；改用服务端渲染 |
-| `current.json` / `labels.csv` / `chain.pkl` / `hmm.pkl` | 旧格式；产物已迁到 `data/state_models_legacy/`（gitignore） |
+- ❌ 模型链（`MODEL_CHAIN` / `claim` / `remaining_index` / `run_infer` / `MODELS`）
+- ❌ `extreme` 规则层与 `extreme_*` 标签
+- ❌ 自动选 K（`select.py`）、`_ops.py`、`serialize.py`、`align.py`
+- ❌ `analysis/` 包与观测矩阵（`port.availability` / `port.timeline` 一并删）
+- ❌ 外部前端脚本（`chart.js`）
+- ❌ 旧产物格式（`current.json` / `labels.csv` / `chain.pkl` / `hmm.pkl`）
 
 ## 9. 遗留
 
@@ -203,17 +186,8 @@ state_layer/saved_models/<asset>/
 - **`pyrightconfig_off.json`** 仍列着已删的 `state_layer/analysis`（根配置，未改）。
 - **edges 重估**：`label_signature` 每次换数据/换窗口都会变，causual 侧要跟着重估（不归本模块）。
 
-## 10. 历史演进（决策轨迹，别当现状读）
+## 10. 历史记录在哪
 
-| 时间 | 变更 | 当时的理由 |
-|---|---|---|
-| 2026-11-15 | 各模块 `panel.py` 退役，统一走 `shared.adapter.get_data` | 面板拼装散在四处，随数据层改表名而漂 |
-| 2026-11-16 | `port.causual_view` → `state_view` | 端口名里带下游模块名 = 替别人想问题 |
-| 2026-11-16 | 删 `hmm_last.pkl` 回退 | 从没人写它；无条件覆盖链内窗口 → `fit_id` 校验永远失败 → 标签停止外推 |
-| 2026-11-22 | 去 `extreme`、去模型链、加 Student-t HMM、每资产一个 `estimator.py` | 用户：极端日不再单独认领；组合交给资产 |
-| 2026-11-22 | 多分组协议（`dict[str, GroupResult]`） | A 股要三组（短价/短波/长价），黄金仍一组 |
-| 2026-11-22 | 加组不改签名（`label_fingerprint` 只哈希 primary） | 用户：加组只服务 state_layer 自己，causual 不变 |
-| 2026-11-23 | 窗口 250/60 → 1000/125 | 用户：窗口太小导致状态漂移严重 |
-| 2026-11-23 | 彻底清旧（legacy 产物/兼容分支/观测矩阵/`align`/`fit.py`） | 旧架构的路径都还在，读代码要来回切换口径 |
-| 2026-11-24 | `/state` 改服务端窗口渲染，删前端 JS | 前端 JS 三次"测试通过、浏览器不生效"，收益 < 成本 |
-| 2026-11-24 | 训练窗口阴影带取代 61 条重估竖线 | 用户要看"这次拟合用了哪段训练数据"，一条带子比密集竖线清楚 |
+架构迁移的时间线与决策理由：`history/archive/events/2026-11-22-state-layer-multigroup-migration.md`
+（2026-11-22 去链/多分组、11-23 窗口 1000/125、11-24 页面改服务端渲染）。
+本文件只描述现状；`history/` 不入版本库，跨机器查找依赖备份。

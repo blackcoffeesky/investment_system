@@ -93,7 +93,8 @@ GROUP_TITLE["my_group"] = "自定义"
 WARMUP_BARS["my_group"] = 10
 ```
 
-再在 `features.py` 里加一个构造函数，并让 `build_groups()` 认识它。
+再在 `features.py` 里加一个构造函数，并让 `build_groups()` 认识它（黄金是固定单组，
+没有 `GROUPS_ENABLED`，加组只适用于 A 股）。
 `primary` 不变 → **`label_signature` 不变** → 下游无感（这条有测试守着）。
 
 ## 改窗口参数
@@ -103,8 +104,9 @@ WARMUP_BARS["my_group"] = 10
 WALK_FORWARD = {"min_train": 1000, "refit_every": 125, "window": 1000}
 ```
 
-黄金的参数钉在 `state_assets/gold/estimator.py::GOLD_WALK_FORWARD`（改它会让黄金行为变化，
-属另一个决定，不是重构）。改完重跑 `fit`；**签名会变，记得重估 edges**。
+黄金的参数是 `state_assets/gold/estimator.py` 的**模块级常量** `GOLD_WALK_FORWARD`
+（`min_train=500 / refit_every=60 / window=250 / seed=42 / k=4`）。改它会让黄金行为变化，
+属另一个决定，不是重构。。改完重跑 `fit`；**签名会变，记得重估 edges**。
 
 ## 测试与检查
 

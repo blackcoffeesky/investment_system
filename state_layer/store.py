@@ -14,7 +14,7 @@
 
 **legacy（上一代，只读）**
     current.json / labels.csv / chain.pkl / hmm.pkl
-    → 首次 v2 写入时自动移进 `legacy/`，**不删**（删目录连带删产物的坑踩过）。
+    → 旧格式**不再读取**；历史文件已移到 `data/state_models_legacy/`（仓库外，未纳入版本控制）。
 
 **读路径绝不写盘**：页面刷新、卡片生成只读，不能改文件树（测试用 mtime_ns 钉住）。
 legacy → `legacy/` 的搬迁只发生在 `save_estimate()`（写路径）里。

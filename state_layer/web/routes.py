@@ -22,7 +22,7 @@ from service.registry import Module, register
 router = APIRouter()
 TEMPLATES = Path(__file__).parent / "templates"
 
-ASSETS = ("ashare", "gold")   # 2026-11-22：黄金页开出来（先验两页都能 200）
+ASSETS = ("ashare", "gold")
 
 # 状态配色（标签语义：上行暖色、下行冷色、波动三档由浅到深）
 COLORS = {
@@ -34,9 +34,9 @@ COLORS = {
     "high": "#b4472f",
 }
 
-#: 每个资产要画几张图、按什么顺序（2026-11-22 用户指定）
+#: 每个资产要画几张图、按什么顺序
 # 九宫格 9 格：按**波动档**分三个色系（蓝/橙/红），价格档给浅/中/深
-# 目标：相邻格一眼可分辨（用户 2026-11-23：「没有区分度」）
+# 目标：相邻格一眼可分辨（按波动档分三色系 × 价格档三明暗）
 GRID_COLORS = {
     "0-0": "#a8c4e0", "0-1": "#e8b98a", "0-2": "#e89a9a",
     "1-0": "#5d8ec4", "1-1": "#d98b3f", "1-2": "#cf5b5b",
@@ -54,7 +54,7 @@ def _tpl(request: Request):
 
 
 def _profiles(asset: str, panel) -> list[dict]:
-    """每组一张画像表（2026-11-23 用户要求：三组都要有）。"""
+    """每组一张画像表（三组各一张，黄金一张）。"""
     from state_layer import profile as core_profile
 
     if not store.has_v2(asset):
@@ -299,8 +299,7 @@ def index(request: Request, asset: str = "ashare", days: int = 250,
     except FileNotFoundError:
         cur = {}          # 还没拟合过模型：页面照常打开，只是没有状态信息
 
-    # 市场状态区块：**传面板**（2026-11-22 起特征由 estimator 内部构造；
-    # 以前这里传的是 features 矩阵，接口已改）
+    # 市场状态区块：**传面板**（特征由 estimator 内部构造）
     try:
         cur = port.current_state(asset, panel)
     except Exception as e:  # noqa: BLE001

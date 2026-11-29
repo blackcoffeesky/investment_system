@@ -5,7 +5,7 @@ from __future__ import annotations
 ASSET = "gold"
 TITLE = "国内黄金"
 
-# ---------------- 分组（2026-11-22 重构）
+# ---------------- 分组
 # 黄金只有**一个**分组；`PRIMARY_GROUP` 就是它。
 PRIMARY_GROUP = "raw"
 GROUP_TITLE = {"raw": "原始状态"}

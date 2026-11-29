@@ -134,8 +134,8 @@ class StudentTHMM(Model):
         self.states_ = states.dropna().astype(int)
         self.last_window = self._window(f, mean, scale, cols, label_map)
         self.last_window["refit_dates"] = refit_dates
-        # ⚠️ 必须用**逐日**标签：拿最后一次 refit 的映射去重写整段历史，
-        # 会让追加数据改变所有历史标签（2026-11-23 的 A 股 prefix_diff 事故）。
+        # ⚠️ 必须用**逐日**标签：拿最后一次 refit 的映射套整段历史时，
+        # 追加数据会改写全部历史标签。
         self.labels_ = labels.dropna()
 
     @staticmethod

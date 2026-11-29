@@ -53,7 +53,7 @@ class GaussianHMM(Model):
         k = p.get("k")
         if k is None:
             raise ValueError(
-                "K 必须由 config 给定：自动选 K（BIC）已于 2026-11-22 随 select.py 退役")
+                "K 必须由 config 给定：自动选 K 已退役")
         sub = features.loc[self.valid_index(features)]
         if len(sub) < 100:
             raise ValueError(f"有效样本只有 {len(sub)}，无法拟合 HMM")

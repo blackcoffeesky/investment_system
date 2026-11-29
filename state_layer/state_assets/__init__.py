@@ -8,7 +8,7 @@
     pkg.config.K / FEATURES / EXTREME_PARAMS / name_states
     pkg.features.build(get_data(state_assets.panel_of("ashare")))
 
-面板数据由耦合层 `shared.adapter` 统一提供（2026-11-15 各模块的 `panel.py` 退役）：
+面板数据由耦合层 `shared.adapter` 统一提供：
 资产包只声明配置与特征，不再自己拼面板，也就不会随数据层改表名而漂。
 
 状态层**不依赖因果层**：配置、特征、标签词汇都在这里，数据从 adapter 取。

@@ -4,7 +4,7 @@
 - `hmm/`：Gaussian HMM（短波动用；黄金仍用它）
 - `thmm/`：Student-t HMM（A 股价格维度用）
 
-链已经退役（2026-11-22）：没有 `MODELS` 注册表、没有 `run_infer`。
+没有模型注册表、没有链：谁用哪个模型由 estimator 决定。
 谁用哪个模型、怎么组合，由 `state_assets/<asset>/estimator.py` 决定。
 """
 

@@ -1,6 +1,6 @@
 """Student-t 分布的数值原语：对数密度、前向过滤、前向-后向。
 
-来源：`experiment/hmm_state/hmm_core.py`（2026-11-22 随 t-HMM 进生产搬过来）。
+来源：`experiment/hmm_state/hmm_core.py`（已迁入生产，实验侧改为引用本模块）。
 **只处理数值，不知道任何资产语义**，也不碰盘。
 
 为什么只输出**过滤**概率

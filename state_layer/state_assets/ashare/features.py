@@ -1,8 +1,8 @@
-"""A 股特征：按**分组**构造（2026-11-22 起与 experiment/hmm_state 同口径）。
+"""A 股特征：按**分组**构造（与 experiment/hmm_state 同口径）。
 
 **生产是唯一实现**：实验目录不进 git，方向只能是"实验 import 生产"。
 
-当前只启用 `short_price`（用户 2026-11-22：去掉极端后 A 股状态数就是 3）。
+启用组见 `config.GROUPS_ENABLED`。
 `short_vol` / `long_price` 的构造函数已经在这里，但没进 `config.GROUPS_ENABLED`
 ——**多分组是"已具备、暂未启用"的能力**，加组时只动 config，不改协议。
 

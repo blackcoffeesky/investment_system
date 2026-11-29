@@ -12,10 +12,10 @@ from __future__ import annotations
 ASSET = "ashare"
 TITLE = "中证全指"
 
-# ---------------- 分组（2026-11-22 重构）
+# ---------------- 分组
 # 组名是稳定 ASCII（落盘/接口用）；`PRIMARY_GROUP` 给下游（causual 只取一组）。
 PRIMARY_GROUP = "short_price"
-# 多分组能力已具备，**当前只启用一组**（用户 2026-11-22：A 股状态数就是 3）。
+# 多分组能力已具备；当前 A 股启用三组（短价 / 短波 / 长价）。
 # 将来加 short_vol / long_price：往下面的 dict 加 key，再把名字放进这里。
 GROUPS_ENABLED = ("short_price", "short_vol", "long_price")  # 顺序即展示顺序
 
@@ -52,8 +52,8 @@ GROUP_LABELS = {
 #   长价格 ret_120/er_120=120、snr_60 min_periods=30 → 120
 WARMUP_BARS = {"short_price": 10, "short_vol": 5, "long_price": 120}
 
-# walk-forward 参数（**只在这里**；代码里不写死）。用户 2026-11-22 定的默认值。
-# 2026-11-23 用户：窗口太小导致状态漂移严重 → 1000 天窗口 / 每 125 交易日重估
+# walk-forward 参数（**只在这里**；代码里不写死）。
+# 大窗口 + 低频重估：窗口过小会让状态频繁漂移。
 WALK_FORWARD = {"min_train": 1000, "refit_every": 125, "window": 1000}
 
 # 评价用哪个指标、及格线多少。模型不评价自己，由 state_layer.metrics 算。
@@ -62,7 +62,7 @@ METRICS = {"separation": "bhattacharyya", "min_separation": 0.40}
 
 # 状态识别用的特征（顺序即 HMM 输入顺序）
 # 旧特征（log_return / vol20 / volume_z / ma20_slope / size_mom / margin_chg_z /
-# rv_ratio / shibor_chg_z / etf_dispersion）已于 2026-11-22 退役。
+# rv_ratio / shibor_chg_z / etf_dispersion）已退役。
 # 特征现在按**分组**定义（GROUP_FEATURES）；`FEATURES` 只是"启用组"的扁平视图，
 # 给按列名遍历的地方（observations / 新鲜度测试）用。
 FEATURES = ["ret_5", "ret_10", "er_10", "snr_10"]
@@ -86,7 +86,7 @@ REQUIRED_TABLES = (
     "csi300",
     "csi1000",
 )
-# 2026-11-22 面板瘦身：`Panel.STATE_ASHARE` 换成独立的 `ashare_state` spec
+# 面板瘦身：`Panel.STATE_ASHARE` 用独立的 `ashare_state` spec
 # （只取 OHLC + amount/turnover/csi300/csi1000，且不挂 4 个派生列），
 # 所以 `etf_shares` / `margin_balance` / `shibor3m` 三张表不再取。
 
@@ -115,7 +115,7 @@ class RegimeLabel(str, Enum):
     PANIC = "panic"
 
 
-# A 股只有 3 个状态（用户 2026-11-22：去掉极端后就是 3 个）。
+# A 股只有 3 个状态（极端层去掉后就是 3 个）。
 # `distribution` 只属于黄金的 K=4，已从本资产词表移除。
 ORDER: tuple[RegimeLabel, ...] = (
     RegimeLabel.RANGE, RegimeLabel.TREND_UP, RegimeLabel.TREND_DOWN,
@@ -133,7 +133,7 @@ NAME = {
     RegimeLabel.PANIC: "恐慌杀跌（已移出常规）",
 }
 
-# 极端标签已于 2026-11-22 随 extreme 模型一起移除（极端行情由 t 分布厚尾
+# 极端标签随 extreme 模型一起移除（极端行情由 t 分布厚尾
 # 与短波动的 high 档表达），`EXTREME_NAMES` 不再存在。
 
 VALUES: tuple[str, ...] = tuple(l.value for l in ORDER)

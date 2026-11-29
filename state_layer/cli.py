@@ -8,7 +8,7 @@
 数据由耦合层统一提供（`get_data(Panel.STATE_<asset>)`）：状态层不自己拼面板，
 `config.REQUIRED_TABLES` 只用于 `port.required_tables()` 的装配清单。
 
-触发方式（定时 / 数据新鲜度）**待定**，当前一律人工执行——见用户 2026-11-22 决定。
+触发方式（定时 / 数据新鲜度）**待定**，当前一律人工执行。
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ def fit_asset(asset: str, panel: pd.DataFrame | None = None,
 
 def cmd_fit(args) -> int:
     if args.k is not None:
-        print("[state] --k 已退休：K 由 config.K 决定（自动选 K 于 2026-11-22 移除）")
+        print("[state] --k 已退休：K 由 config.K 决定")
         return 2
     panel = get_data(state_assets.panel_of(args.asset))
     res = fit_asset(args.asset, panel, verbose=True)
