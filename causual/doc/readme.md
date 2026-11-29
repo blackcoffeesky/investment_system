@@ -211,7 +211,7 @@ regime（状态） / signal（边） / narrative（卡片）
 
 ### 4.3 派生列（数据层现算，不落表）
 
-2026-11-16 起这七列**全部由数据层算好**（`datahub/fin/derive.py` 的 `DERIVED` 注册表），
+这七列**全部由数据层算好**（`datahub/fin/derive.py` 的 `DERIVED` 注册表），
 adapter 落成面板列；causual 只读列，不再自己算：
 
 | 列 | 算法 |
@@ -254,7 +254,7 @@ python -m datahub.fin.check                        # 完整性（按交易日历
 | 变量 | 问题 |
 |---|---|
 | `industrial_yoy`、`exports_yoy` | akshare 只有财经日历接口，停在 2025-08 |
-| `world_tension`（替代 `geopolitic_risk`） | 2026-11-18 换源：GPRC 停更（冻结在 2026-10-19），改用世界紧张度指数 WTM（0–100）。**只有 2026-03-23 起**，之前全 NaN；两段重叠 139 天、相关 0.41，**没有做缩放**——是换测量不是换源 |
+| `world_tension`（替代 `geopolitic_risk`） | GPRC 停更（冻结在 2026-10-19），改用世界紧张度指数 WTM（0–100）。**只有 2026-03-23 起**，之前全 NaN；两段重叠 139 天、相关 0.41，**没有做缩放**——是换测量不是换源 |
 | `cb_holdings` | 2026Q2 有 23/87 国 `AWAITED`，按 Q1 补齐 —— 结果是**低估** |
 | `gold_cpi_surprise` | 标准 AR(1) 配方与旧序列相关性 0.75（同源不同参数） |
 
@@ -301,8 +301,8 @@ python tests/run_tests.py                                  # 验收测试
 
 ### 4.0 旧版结构（v4，已废弃）
 
-v4 时代的目录结构（`paths.py` / `fetch.py` / `signal.py` / `narrative.py` …）在 2026-10-21 的
-三模块重构后全部废弃，**原文与新旧路径对照已迁到**
+v4 时代的目录结构（`paths.py` / `fetch.py` / `signal.py` / `narrative.py` …）在三模块重构后
+全部废弃，**原文与新旧路径对照已迁到**
 [`history/archive/compatibility/2026-10-19-v4-directory-structure.md`](../../history/archive/compatibility/2026-10-19-v4-directory-structure.md)。
 现行结构见上面的 §2。
 
@@ -546,7 +546,7 @@ python -m causual.causual_core.cli audit  --asset ashare   # 方向一致性审�
 | 慢变量用固定期数摊销 | 真实滞后分布被压平 |
 | 结构层是人工文本 | 与供需层的实证可能互相矛盾，卡片不会自动调和 |
 | 状态模型靠外推 | 模型超过 2 个月没重训就会失真，卡片只标"龄期"不阻断 |
-| ~~新鲜度只看 `freshness.WATCH*` 里的表~~ | **2026-11-18 已修**：手写清单删除，改按 `tables_of(panel)` 全表判（口径在数据层）。旧清单只盯 11 张日频表，`geopolitic_risk` / `gold_open_interest` / `xau_usd` 过期了根本没人报（实测补上后 ashare / gold 卡片各多一条告警） |
+| ~~新鲜度只看 `freshness.WATCH*` 里的表~~ | **按 `tables_of(panel)` 全表判**（口径在数据层），**没有手写清单**。旧清单只盯 11 张日频表，`geopolitic_risk` / `gold_open_interest` / `xau_usd` 过期了根本没人报（实测补上后 ashare / gold 卡片各多一条告警） |
 | 新鲜度按 `lag_days` 判"该不该有" | `lag_days` 描述的是**发布节律**，判不出"连续 15 个月没更新"这类停更——只能靠卡片的"数据滞后"提示与 readme 第 4.5 节人工盯 |
 | `AMOUNT_SHOCK` 的 `n_obs` 会随数据修订来回变（实测 34 → 22 → 34）| 它按 `VOLUME_Z` 的事件数计，而成交量历史被日更重写过。**读这条边的 n 之前先看数据日期**，别把它当成标签或边结构变化的信号 |
 | 各边的样本区间不一致（DML 用有标签的日子、事件研究用事件、分布滞后用月度）| α 是把不同区间上估出来的 β 相加，只能是"各段各自成立"的粗略合成；逐边区间见 DESIGN §3.5。**不是 bug，是暂不统一的口径** |

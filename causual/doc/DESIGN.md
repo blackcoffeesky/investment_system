@@ -80,7 +80,7 @@ causual/data/output/{asset}/cards/
 
 **为什么禁止 dict 通道**：传 `{表名: Series}` 意味着下游还要再拼一次（哪张表配哪列、怎么对齐），
 等于装配做两遍，而两遍必然漂移——历史上真出过"CLI 有股息率、service 没有"。
-`series_map` 那套接口已于 2026-11-16 全量删除，**别把它加回来**。
+没有 `series_map` 那套接口（`{表名: Series}` 的 dict 通道），**别加回来**。
 
 ### 3.2 列名约定（两套，别混）
 
@@ -218,9 +218,9 @@ fit_dml_edge(sub, …)          # 标签窗口（有标签的日子）
 | `spec.py` | 吃两种状态层 spec 结构：`label_signature_of` / `primary_group` / `profile_of`（见 §3.4） |
 | `pipeline.py` | **出卡编排**：面板 → 状态 → 信号 → 卡片（数据由调用方传入）；签名不符 → `CardRejected` |
 | `cli.py` | 子命令：`regime`（转发到 `state_layer.cli`）/ `edges` / `audit` / `daily`——**唯一允许 import 数据层的地方** |
-| `evaluate.py` | 方向审计 `sign_audit`（Rank IC / 分层 / 参数回收三个函数已于 2026-11-23 删除，没有调用者） |
+| `evaluate.py` | 方向审计 `sign_audit`（Rank IC / 分层 / 参数回收这三个函数不存在，没有调用者） |
 | （无状态模型代码） | 拟合、外推、画像全在 `state_layer/`：本模块只经 `StatePort` 拿标签与画像，**没有**任何状态模型文件 |
-| （`utils/` 不在本模块） | 日期对齐在 `shared/utils/time_align.py`（`to_daily` / `build` / `daily_index`）；滚动 z 在 `shared/utils/data_processing.py`（`periodic_z` / `edge_z`）。**不要引 `shared.utils.calendar`**——2026-11-22 已删除，三个函数在 production 里没有使用者 |
+| （`utils/` 不在本模块） | 日期对齐在 `shared/utils/time_align.py`（`to_daily` / `build` / `daily_index`）；滚动 z 在 `shared/utils/data_processing.py`（`periodic_z` / `edge_z`）。**不要引 `shared.utils.calendar`**——它不存在，三个函数在 production 里没有使用者 |
 
 ### 4.2 `causual_assets/`（资产插件）
 
@@ -230,7 +230,7 @@ fit_dml_edge(sub, …)          # 标签窗口（有标签的日子）
 | `ashare/config.py` | 边的定义（机制、方向、估计器、是否进 α）+ `NOT_CONNECTED`（已知没数据的列） |
 | `gold/*` | 同结构；`DERIVED_COLS = ("cb_gold_buy", "etf_flow")` |
 
-> `panel.py` 已于 2026-11-15 删除；2026-11-16 起**连派生列也不再由 causual 算**：
+> **没有 `panel.py`**（装配在 `pipeline.load_raw`）；**派生列也不由 causual 算**：
 > 六列（ETF 四列 + 股息率 + 黄金两条流量）都在 datahub 的 `DERIVED` 注册表里，
 > adapter 落成面板列。字段映射在 `pipeline.PANEL_COLS`，代码归一在 `shared.adapter`。
 
@@ -295,7 +295,7 @@ causual/data/
 ### 6.1 每天出卡
 
 ```bash
-python -m causual.causual_core.cli daily --asset ashare            # 加 --asof 2026-11-24 可重出历史卡
+python -m causual.causual_core.cli daily --asset ashare            # 加 --asof <YYYY-MM-DD> 可重出历史卡
 ```
 
 调用链（**上半段是 CLI 装配点，下半段是核心**——核心只收 `DataFrame` / `dict`）：
