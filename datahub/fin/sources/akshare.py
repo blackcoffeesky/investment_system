@@ -12,6 +12,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
+import sqlite3
+
 import pandas as pd
 
 from datahub.fin.sources.base import (_clip, _existing_keys, _read_cached,
@@ -397,8 +399,13 @@ def share_change(start: str = "1990-01-01", end: str = "",
     con = connect()
     try:
         codes = [str(r[0]) for r in con.execute("SELECT code FROM company ORDER BY code")]
-        latest = dict(con.execute(
-            "SELECT code, MAX(date) FROM shares_history GROUP BY code"))
+        # **表不存在 = 空库**（换机器 / 灾难恢复 / 新环境）：
+        # 不能抛 `OperationalError: no such table`，要当成"没有任何已抓日期"→ 全量抓。
+        try:
+            latest = dict(con.execute(
+                "SELECT code, MAX(date) FROM shares_history GROUP BY code"))
+        except sqlite3.OperationalError:
+            latest = {}
     finally:
         con.close()
     if not codes:

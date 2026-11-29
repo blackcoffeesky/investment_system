@@ -372,6 +372,8 @@ def run(start: str = "2000-01-01", end: str | None = None,
     con = None if dry_run else _connect()
     if con is not None:
         con.executescript(DATA_DDL)
+        # **源跑之前先建表**：源可能要读"库里最新日期"做增量，干净库上表还不存在
+        ensure_tables(con, sorted({t for s in picked for t in s.table.split("|")}))
 
     results = []
     today = pd.Timestamp.today().normalize()
@@ -540,6 +542,28 @@ def backfill(table: str, *, chunk_calls: int = 10, **kw) -> dict:
 # ======================================================================
 # 写库：long / static。表结构（列名+类型）在 read.py，那里是唯一出处。
 # ======================================================================
+def ensure_tables(con: sqlite3.Connection, tables: list[str]) -> list[str]:
+    """**建表**（幂等）：long / static 表按 schema 建好，再补新列。
+
+    为什么必须有这一步：源函数可能要读"库里已有的最新日期"来做增量，
+    而 `write_long` 里才建表就太晚了——`shares_history` 在**干净库**上就是这样
+    炸的（`OperationalError: no such table`，2026-11-29）。
+    建表不该由人手动 `CREATE TABLE`，也不该等第一次写入。
+    """
+    made: list[str] = []
+    for t in tables:
+        if t in LONG_SCHEMAS:
+            con.executescript(_ddl_long(t))
+            _ensure_long_columns(con, t)
+            made.append(t)
+        elif t in STATIC_SCHEMAS:
+            con.executescript(_ddl_static(t))
+            made.append(t)
+    if made:
+        con.commit()
+    return made
+
+
 def _ensure_long_columns(con: sqlite3.Connection, table: str) -> list[str]:
     """给**已存在**的 long 表补上 `LONG_SCHEMAS` 里新登记的列（幂等）。
 

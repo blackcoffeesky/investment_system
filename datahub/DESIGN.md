@@ -294,6 +294,24 @@ key 只在 `.env` / 环境变量 `ASHARE_API_KEY`，代码不存。
 **可用但没接的端点**：`/v1/changedist`（当期涨跌家数，只能对账、不能回补历史，
 用来校验 `derive.breadth()` 的口径漂移）。
 
+### 10.1.0 干净库：表必须先于源存在
+
+**真实场景是"表都不存在"**：换机器、灾难恢复、新环境。
+源可能一上来就要读"库里已有的最新日期"做增量（`shares_history` 就是这样），
+那时表还没建 → `OperationalError: no such table`。
+
+两条约定：
+
+1. **`update.run()` 在调源之前 `ensure_tables()`**：按 `LONG_SCHEMAS` / `STATIC_SCHEMAS`
+   建表（幂等），再补新列。**建表不该由人手动 `CREATE TABLE`，也不该等第一次写入**
+   （`write_long` 里建表太晚——源已经读过了）。
+2. **源读不到表 = 空库**：`SELECT ... FROM t` 捕获 `sqlite3.OperationalError` → 当成
+   没有任何已抓日期 → 全量抓。不许把 `OperationalError` 抛给调用方。
+
+⚠️ **这类 bug 本地永远测不到**（本地库一直有表）。测试必须在**全新临时库**上跑
+（`tests/datahub/test_clean_db.py`：建表、源当空库、`run()` 建表后再调源）。
+同理，"单测过 ≠ 命令能跑"（`table=` 那个 `TypeError`）、"能跑 ≠ 干净环境能跑"。
+
 ### 10.1.1 每个源函数**必须**接受 `table=` 和 `**_`
 
 `update.run()` 对**所有**源的调用约定是：
@@ -748,3 +766,4 @@ python -m datahub.fin.update --only shares_history --force --param max_codes=20
 | 11-28 | 清掉 `shares_history` 的 `kind=base` 5,578 行 + `DROP COLUMN kind`；删 `ashare_shares` 源；`share_events.py` 并回 `akshare.py`；两个一次性脚本移入 `trash/` | **不要为省事把两套口径混进一张表**（`kind` 会成为永久拐杖）；2026 年股息率由此从 −0.00% 变成 +0.01%，后者才是真值 |
 | 11-28 | `Source` 加 `frozen` 字段，`_frozen_tables()` 改按它判 | `enabled=False` 曾同时被当成冻结，导致 `shares_history` 的 180 天规则永不触发；**手动节奏的表必须继续被检查** |
 | 11-29 | 修 `share_change()` 签名（补 `table=` / `**_`）、股本源改**串行**、`update` 加 `--param` | 源的调用约定是 `(start, end, table=, **params)`，少一个就在真实命令里炸；`py_mini_racer` 线程不安全（8 线程 native crash）；`--only` 对 `enabled=False` 的源原来静默不跑 |
+| 11-29 | `update.run()` 在调源前 `ensure_tables()`；源把缺表当空库 | **真实场景是表不存在**（换机器/灾备）；建表不能靠人手动 `CREATE TABLE`。本类 bug 只在全新库暴露 |
