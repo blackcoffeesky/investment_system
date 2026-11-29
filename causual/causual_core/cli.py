@@ -20,9 +20,9 @@ from causual.causual_assets import load as load_asset
 
 
 def cmd_regime(args) -> int:
-    """已迁移到状态层：`python -m state_layer.cli regime --asset X`。
+    """转发到状态层：`python -m state_layer.cli regime --asset X`。
 
-    这里保留转发只是为了不打断旧脚本/书签。
+    状态模型的拟合归 `state_layer/`；这里只做参数搬运，不碰模型。
     """
     from state_layer.cli import main as state_main
 

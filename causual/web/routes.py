@@ -81,7 +81,7 @@ def regenerate(request: Request, asset: str, date: str):
     ⚠️ 用的是**最新**的 `state_view`，不是"回到 date 那一刻"的状态：
     - `asof=date` 已经决定卡片渲染哪一天（`when = asof`），标签本身是全历史序列，
       历史日期能取到当天的标签；
-    - 这也正是当初生成那张卡的路径（`daily` 用当时的全量面板 + 同一个 state），
+    - 这正是 `daily` 生成该卡的路径（同一个 state、同一份全量面板），
       所以"重生成"= 逐字重跑，不引入新结论；
     - 真要"以 date 为 asof 重算状态"，得 `state_view(asset, panel.loc[:date])` 再外推，
       那是另一种产品语义（会得到不同的卡），不归这个按钮。
@@ -116,10 +116,9 @@ def _age_days(iso: str | None) -> int | None:
 def _asset_state(asset: str, meta, st) -> dict:
     """一个资产的产物状态：状态模型、边快照、数据覆盖。
 
-    **状态模型的信息一律走 `StatePort`**（`spec` / `labels`）。这里以前直接读
-    `causual/data/regime/{asset}/current.json` + `labels.csv` —— 状态层把产物搬到
-    `state_layer/saved_models/{asset}/spec.json` + `groups.csv` 之后，那两个文件
-    永远不存在，于是「状态模型 / K / 签名 / 标签」一栏**永远空白且不报错**（静默失败）。
+    **状态模型的信息一律走 `StatePort`**（`spec()` / `labels()`）。**不要直接读
+    `state_layer/saved_models/` 下的文件**：那是别的模块的内部产物，路径会变，
+    读错时页面只会静默空白（不报错），比崩掉更难发现。
 
     v2 的 `spec` 里**没有拟合日期**（只有 `fit_id`），所以「状态模型拟合」那行
     v2 下显示 `—`，「模型 ID」另起一行显示 `fit_id`；不拿文件 mtime 冒充拟合时间。

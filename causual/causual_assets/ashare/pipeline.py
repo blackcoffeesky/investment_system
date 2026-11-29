@@ -76,9 +76,8 @@ SIGNAL_LAG = 0
 def _derived(df: pd.DataFrame, base: pd.DataFrame) -> dict[str, pd.Series]:
     """派生列接缝：把**耦合层算好的**那几列装配进面板。
 
-    这些列由数据层 `DERIVED` 注册表算出、adapter 落成面板列，
-    causual **不再计算**（`shared.utils.features` 那套算法已迁走）。这里只剩装配，
-    所以是"从 `base` 取列"，不是"算"。
+    这些列由数据层 `DERIVED` 注册表算出、adapter 落成面板列，**本层只读**：
+    这里做的事是"从 `base` 取列"，不是"算"。缺列直接 `KeyError`。
 
     ⚠️ 这个接缝**必须保留**：`tests/causual/test_causual_panel_derived.py` 的反向验证打桩它
     （让它返回空 dict），那几条"派生列必须存在且新鲜"的断言必须变红。哪怕将来它

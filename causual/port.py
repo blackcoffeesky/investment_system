@@ -160,8 +160,8 @@ class CausalPort:
         """月频卡该覆盖的月份（月/季频表 `actual` 的最大值所在月）。
 
         只吃装配点算好的新鲜度行（`shared.adapter.freshness(panel)`）——它本来就是
-        按**本资产的面板**算的，所以不需要再传 `asset` 收窄（旧的 `asset=` 关键字
-        参数已删；不删的话黄金仍可能被别的表拖走）。
+        按**本资产的面板**算的，所以**不要**再传 `asset` 收窄：一旦按资产过滤，
+        黄金的归档月会被别的资产才有的表拖走。
         """
         from causual.causual_core.pipeline import _month_of
 
