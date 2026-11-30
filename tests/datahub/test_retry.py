@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import sqlite3
 import tempfile
+import uuid
 from pathlib import Path
 
 import pandas as pd
@@ -87,11 +88,15 @@ def test_call_with_retry_does_not_retry_structural():
     assert calls["n"] == 1, f"structural 不该重试，实际调用 {calls['n']} 次"
 
 
-def test_run_retries_transient_then_succeeds(monkeypatch_none=None):
-    """**集成**：源函数第一次抛 transient、第二次成功 → `run()` 里不计失败。"""
-    db = Path(tempfile.gettempdir()) / "dh_retry_run.sqlite"
-    if db.exists():
-        db.unlink()
+def test_run_retries_transient_then_succeeds():
+    """**集成**：源首次抛 transient、重试成功后数据真的写进**临时库**。
+
+    连接入口是 `datahub.core.conn.connect()`——它不读 `update.DB_PATH`，
+    所以测试必须接管 `connect`，否则会写进默认库（`retry_probe` 就是这么留下的）。
+    """
+    import datahub.core.conn as conn_mod
+
+    db = Path(tempfile.gettempdir()) / f"dh_retry_{uuid.uuid4().hex[:8]}.sqlite"
     con = sqlite3.connect(str(db))
     con.executescript(U.DATA_DDL)
     con.commit()
@@ -105,16 +110,28 @@ def test_run_retries_transient_then_succeeds(monkeypatch_none=None):
             raise requests.exceptions.ConnectionError("首次抖动")
         return pd.Series([1.0, 2.0], index=pd.DatetimeIndex(["2026-11-20", "2026-11-21"]))
 
-    orig_sources = U.SOURCES
-    orig_db = U.DB_PATH
+    orig_sources, orig_connect = U.SOURCES, conn_mod.connect
     try:
         U.SOURCES = [U.Source("retry_probe", flaky_source, {}, note="测试用")]
-        U.DB_PATH = db                               # type: ignore[assignment]
+        conn_mod.connect = lambda *a, **k: orig_connect(db)   # type: ignore[assignment]
         df = U.run(start="2026-11-20", end="2026-11-21", force=True)
     finally:
         U.SOURCES = orig_sources
-        U.DB_PATH = orig_db                          # type: ignore[assignment]
+        conn_mod.connect = orig_connect                       # type: ignore[assignment]
 
-    assert state["n"] == 2, f"应该重试一次，实际调用 {state['n']} 次"
-    assert len(df) == 1 and df.iloc[0]["status"] == "ok", df.to_string()
-    db.unlink()
+    try:
+        assert state["n"] == 2, f"应该重试一次，实际调用 {state['n']} 次"
+        assert len(df) == 1 and df.iloc[0]["status"] == "ok", df.to_string()
+
+        # 数据真的落在**临时库**（不是默认库）
+        con = sqlite3.connect(str(db))
+        try:
+            rows = con.execute("SELECT date, value FROM retry_probe ORDER BY date").fetchall()
+            meta = con.execute("SELECT end_date, n_rows FROM metadata WHERE name='retry_probe'").fetchone()
+        finally:
+            con.close()
+        assert rows == [("2026-11-20", 1.0), ("2026-11-21", 2.0)], rows
+        assert meta is not None and meta[1] == 2, meta
+    finally:
+        for suffix in ("", "-wal", "-shm"):
+            Path(str(db) + suffix).unlink(missing_ok=True)
