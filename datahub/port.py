@@ -173,6 +173,17 @@ class DataPort:
 
         return _freshness(tables, today=today)
 
+    def data_health(self, today: str | None = None) -> list[dict]:
+        """**运维视角**的数据健康清单（每表一行；空表/缺元数据都不静默跳过）。
+
+        与 `freshness()` 的分工：那个服务因果卡（输出字段保持不变）；这个给运维判
+        "该不该报、报几级"。判据（期望覆盖日、宽限、SPARSE 上限、分类）只在数据层定义，
+        service 只消费 `level` / `category` / `text`。
+        """
+        from datahub.fin.check import data_health as _data_health
+
+        return _data_health(today)
+
     def tables(self) -> list[str]:
         import datahub.fin as fin
 

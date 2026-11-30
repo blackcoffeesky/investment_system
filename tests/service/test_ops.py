@@ -25,6 +25,23 @@ class FakeDS:
 
     def __init__(self, overdue_days: int = 1):
         self.overdue_days = overdue_days
+        self.force_overdue = True      # 与旧口径一致：这两张手工表默认已逾期
+
+    def data_health(self, today=None):
+        """新鲜度判定归数据层：这里只**模拟它的结论**（service 不再自己算）。"""
+        if not self.force_overdue:
+            return []
+        rows = []
+        for name in ("cb_holdings", "insider_net"):
+            rows.append({
+                "table": name, "freq": "Q", "lag_days": 45, "kind": "single",
+                "expect": "2026-09-30", "actual": "2026-06-30",
+                "empty": False, "missing_meta": False, "stale": True,
+                "overdue": True, "days_behind": self.overdue_days,
+                "category": "manual", "level": "alarm",
+                "text": f"{name} 已 {self.overdue_days} 天未更新（期望 ≤{self.overdue_days} 天）",
+            })
+        return rows
 
     def run_update(self):
         class R:
@@ -129,8 +146,10 @@ def _mgr(path, cards=None, ds=None):
 
 
 def _overdue(m, days=1):
-    import service.ops.states.data as d
-    d.EXPECTED_DAYS.update({"cb_holdings": days, "insider_net": days})
+    """让替身数据端口报"手工表逾期"（判定本身在数据层，service 只管报不报）。"""
+    ds = m.services["datahub"]
+    ds.force_overdue = True
+    ds.overdue_days = days
 
 
 # ---------------------------------------------------------------- 用例
@@ -456,18 +475,12 @@ def test_user_acked_message_survives_rerun():
 
 def test_nonblocking_warning_does_not_stop_chain():
     """数据源抖动（非阻塞 WARNING）不该挡住后面的状态。"""
-    import service.ops.states.data as d
-
-    old = dict(d.EXPECTED_DAYS)
-    d.EXPECTED_DAYS.clear()          # 本用例只想验证"警告不挡路"，先关掉逾期
-    try:
-        p = _tmp()
-        m = _mgr(p)
-        m.store.set_status("fetch", StateStatus.DONE.value)
-        m._refresh()
-        r = m.run()
-    finally:
-        d.EXPECTED_DAYS.update(old)
+    p = _tmp()
+    m = _mgr(p)
+    m.services["datahub"].force_overdue = False   # 本用例只想验证"警告不挡路"，关掉逾期
+    m.store.set_status("fetch", StateStatus.DONE.value)
+    m._refresh()
+    r = m.run()
     # fetch 自己会成功（FakeDS），重点是没有因为 warning 停住
     assert "generate_cards" in r, r
     assert r["generate_cards"]["status"] in ("done", "already_done", "warned"), r

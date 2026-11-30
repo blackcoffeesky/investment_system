@@ -145,6 +145,8 @@ dividend_yield()   # 年度股息率（%）：yield_mcap_weighted / yield_median
 
 ```python
 port.freshness(tables)        # 每张表的新鲜度（stale / overdue 两个布尔量）
+port.data_health(today=None)  # 运维视角：每张表 ok/watch/alarm + 分类 + 可展示原因
+                              #   空表、缺元数据、周频、SPARSE、冻结表都有结论，不静默跳过
 port.series_map(["breadth"], start, end)          # 派生量：市场宽度
 port.series_map(["dividend_yield"])               # 派生量：年度股息率（3.7s，别按年循环）
 # ⚠️ `port.breadth()` / `port.dividend_yield()` / `port.catalog()` **均已移除**，

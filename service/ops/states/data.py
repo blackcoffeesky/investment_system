@@ -1,104 +1,21 @@
 """数据层的两个状态：抓取 → 数据检查（手工表逾期 + 日期缺口）。
 
 一个模块一个文件：同一模块的状态共享常量与判断逻辑，放在一起才不会散。
-真正的判断抽成**纯函数**（`stale_tables` / `overdue_tables`），方便单测；
-状态类只负责 start/run/end 的编排。
+**新鲜度不在这里判**：`ctx.data.data_health()` 给出每张表该不该报、报几级；
+本模块只决定消息级别、阻塞策略、告警 key 与静音 period，以及 start/run/end 的编排。
 """
 
 from __future__ import annotations
-
-import pandas as pd
 
 from service.ops.base_state import BaseState
 from service.ops.messages import Message, MessageLevel, StateResult
 
 # ---------------------------------------------------------------- 常量
-# 保鲜期（天）：超过这个天数没更新，就认为该表"不可用"
-FRESH_DAYS = {"D": 10, "W": 21, "M": 62, "Q": 150, "Y": 400}
-
 # 每次抓数回溯多少天。建库时用 CLI 的 --full 或手动传更长的 start。
 FETCH_LOOKBACK_DAYS = 400
 
-# 手工表期望更新周期（天）——按**表自身频率**而不是统一天数。
-# 季报按季、月报按月，否则 cb_holdings 每天都会报"逾期"。
-EXPECTED_BY_FREQ = {"D": 5, "W": 14, "M": 45, "Q": 120, "Y": 400}
-
-# 个别表手工指定（覆盖频率推算）
-EXPECTED_DAYS = {
-    "cb_holdings": 120,          # WGC 季报，滞后约 45 天
-    "gold_etf_holdings": 45,     # WGC ETF 月报
-    "insider_net": 45,           # 东财月度导出
-    "equity_fin_monthly": 45,    # 人行社融表
-}
-
-
-# ---------------------------------------------------------------- 纯函数
-def stale_tables(meta: pd.DataFrame, covered: set[str],
-                 today: pd.Timestamp) -> list[str]:
-    """哪些表已超出保鲜期。
-
-    只看**启用源覆盖的表**——已停用的源（如 industrial_yoy）长期不动是已知状态。
-    """
-    out = []
-    for _, r in meta.iterrows():
-        name = str(r["name"])
-        if name not in covered:
-            continue
-        end = r.get("end_date")
-        if not end:
-            out.append(name)
-            continue
-        limit = FRESH_DAYS.get(str(r.get("freq") or "D"), 62)
-        if (today - pd.Timestamp(end)).days > limit:
-            out.append(name)
-    return out
-
-
-def _intake_hint(table: str) -> str:
-    """手工导入表返回"怎么更新"的一句话；不是手工表就返回空串。
-
-    数据层的 intake 注册表是唯一真相——这里只做一处转手，别在 service 复制文案。
-    """
-    try:
-        from datahub.fin.intake.registry import hint_for
-    except Exception:  # noqa: BLE001  数据层没这个接口时不要让 ops 崩
-        return ""
-    try:
-        return hint_for(table) or ""
-    except Exception:  # noqa: BLE001
-        return ""
-
-
-def overdue_tables(meta: pd.DataFrame, today: pd.Timestamp) -> list[dict]:
-    """哪些手工表已经超过期望更新周期。
-
-    返回结构化结果（table / end_date / gap），状态层再拼文案——
-    因为静音要按 table 做 key、按 end_date 做 period。
-    """
-    out = []
-    idx = meta.set_index("name") if "name" in meta.columns else meta
-    for table in EXPECTED_DAYS:
-        if table not in idx.index:
-            continue
-        row = idx.loc[table]
-        freq = str(row.get("freq") or "M")
-        days = EXPECTED_DAYS.get(table) or EXPECTED_BY_FREQ.get(freq, 45)
-        end = row.get("end_date")
-        if not end:
-            out.append({"table": table, "end_date": "", "gap": None,
-                        "text": f"{table} 无数据"})
-            continue
-        gap = (today - pd.Timestamp(end)).days
-        if gap > days:
-            # 手工导入表（WGC 月报等）要给出**可执行**的更新方式，
-            # 否则用户只能去翻代码才知道这张表根本不归 update 管。
-            text = f"{table} 已 {gap} 天未更新（期望 ≤{days} 天）"
-            hint = _intake_hint(table)
-            if hint:
-                text += f"（{hint}）"
-            out.append({"table": table, "end_date": str(end), "gap": gap,
-                        "text": text})
-    return out
+# 新鲜度判定**只在数据层**（`datahub.port.data_health`）：期望覆盖日、宽限、
+# SPARSE 上限、空表与冻结表的分类都由那边给结论。这里只决定消息级别与阻塞策略。
 
 
 # ---------------------------------------------------------------- 状态
@@ -118,9 +35,9 @@ class FetchState(BaseState):
 
         failed = [d for d in report.details if d.get("status") == "失败"]
         names = "；".join(f"{d['table']}: {str(d.get('msg', ''))[:60]}" for d in failed[:3])
-        stale = stale_tables(ctx.data.metadata(),
-                             ctx.data.covered_tables(),
-                             pd.Timestamp.today().normalize())
+        # 只关心**自动源覆盖**的表：手工/按需表由 validate 报，冻结表不计入。
+        stale = [h["table"] for h in ctx.data.data_health()
+                 if h["category"] == "auto" and h["level"] == "alarm"]
 
         # 区分"网络抖动"与"结构性故障"：
         # 全是 transient（连不上，已重试 2 次）→ warn，不阻塞；
@@ -165,12 +82,16 @@ class ValidateState(BaseState):
     def run(self, ctx) -> StateResult:
         r = StateResult()
 
-        # ① 手工表逾期：每张表一条消息（key=表名，period=end_date）
-        for o in overdue_tables(ctx.data.metadata(),
-                                pd.Timestamp.today().normalize()):
+        # ① 手工导入 / 按需运行的表：每张一条消息（key=表名，period=实际覆盖日）
+        #    判定（期望覆盖日 / 宽限 / 空表 / intake 提示）全在数据层，这里只挑该报的。
+        for h in ctx.data.data_health():
+            if h["category"] not in ("manual", "on_demand"):
+                continue
+            if h["level"] != "alarm":
+                continue
             r.messages.append(Message(
-                MessageLevel.WARNING, o["text"], self.name,
-                key=o["table"], period=o["end_date"]))
+                MessageLevel.WARNING, h["text"], self.name,
+                key=h["table"], period=h["actual"]))
 
         # ② 日期缺口
         try:

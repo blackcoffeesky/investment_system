@@ -175,6 +175,21 @@ app._manager()          → 复用 app.state.services（不再自建）
 
 ---
 
+## 4.3 新鲜度判定：只消费数据层，不再自带阈值
+
+service **不再定义**"多久算过期"：`FRESH_DAYS` / `EXPECTED_BY_FREQ` / `EXPECTED_DAYS`
+已删除。两个数据状态都读 `ctx.data.data_health()`（每表一行，带 `level` / `category` / `text`）。
+
+| 状态 | 取哪些行 | 怎么用 |
+|---|---|---|
+| `fetch` | `category=="auto"` 且 `level=="alarm"` | 更新失败 + 有 alarm → 是否阻塞看 `report.all_transient` |
+| `validate` | `category in ("manual","on_demand")` 且 `level=="alarm"` | 每表一条 WARNING；`key=表名`、`period=actual`，静音粒度不变 |
+
+**级别、阻塞策略、告警 key、静音 period 仍在 service**——数据层只回答"这表该不该报"，
+不回答"报几级、要不要挡住流水线"。
+
+`check()`（历史缺口 / 结构错误）仍是独立一件事，不并入 `data_health`。
+
 ## 5. 状态机
 
 ```

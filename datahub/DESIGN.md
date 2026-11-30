@@ -489,6 +489,38 @@ INSERT INTO t (date, c1, c2) … ON CONFLICT(date) DO UPDATE SET c1=excluded.c1,
 
 ## 13. 新鲜度与缺口检查
 
+### 13.0 运维视角：`port.data_health()`（唯一的新鲜度裁决）
+
+`freshness()` 服务**因果卡**（字段与输出保持不变）；运维判"该不该报、报几级"用
+`data_health()`。两份判据**只在数据层定义**，service 不再自带阈值。
+
+每表一行，**不静默跳过任何一类**（旧 `freshness()` 跳过的 `W` / `SPARSE` / 空表，
+在这里都变成有结论的行）：
+
+| 字段 | 说明 |
+|---|---|
+| `table` / `freq` / `lag_days` / `kind` | metadata 原值 |
+| `expect` / `actual` | 期望覆盖日 / 实际覆盖日 |
+| `empty` / `missing_meta` | 空表 / intake 登记了但库里没有 |
+| `stale` / `overdue` / `days_behind` | 落后 / 超宽限 / 落后天数 |
+| `category` | `auto` 启用源 · `manual` 手工导入 · `on_demand` 源存在但不启用 · `frozen` 有意停更 · `static` · `eav` · `unknown` |
+| `level` | `ok` / `watch`（落后但在宽限内，**别报**）/ `alarm` |
+| `text` | 可直接展示的原因（手工表带 intake 提示） |
+
+判据（一处定义）：
+
+```
+expect   D=上一交易日  W=上一完整周周日  M=上月月末  Q=上季末  Y=上年末
+         SPARSE 不用周期，改看 SPARSE_MAX_AGE（默认 90，shares_history 180）
+overdue  D: 交易日落后 > lag+2     W: 落后 > lag+7
+         M/Q/Y: today > expect+lag（严格大于，发布日当天入账算正常）
+空表     stale=overdue=True，原因"还没有数据"——运维必须看到
+frozen/static/eav  level=ok，text 说明为什么不算过期
+```
+
+日频/周频用"落后多少"而不是 `today > expect+lag`：这两档的 `expect` 每天都在前移，
+`today > expect` 永远不成立，照搬会让它们**永远不报**。
+
 ### 13.1 两个布尔量（`fin.check.freshness`）
 
 | `stale` | `overdue` | 含义 | 动作 |

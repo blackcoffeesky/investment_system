@@ -420,6 +420,178 @@ def freshness(tables=None, *, today: str | pd.Timestamp | None = None,
     return out
 
 
+def _week_end(today: pd.Timestamp) -> pd.Timestamp:
+    """上一个**完整自然周**的周日（本周未过完，不算"该有"）。"""
+    monday = today - pd.Timedelta(days=int(today.weekday()))
+    return (monday - pd.Timedelta(days=1)).normalize()
+
+
+def data_health(today: "str | pd.Timestamp | None" = None,
+                *, path: Path | None = None) -> list[dict]:
+    """**运维视角**的数据健康清单：每张受监控表一行，**不静默跳过任何一类**。
+
+    与 `freshness()` 的分工：那个服务因果卡（字段与输出保持不变，`W`/`SPARSE`/空表按原样跳过）；
+    这个给运维判"该不该报、报几级"，把之前被静默跳过的情形都明确成一行。
+
+    每行的字段：
+
+    | 字段 | 含义 |
+    |---|---|
+    | `table` | 表名 |
+    | `freq` / `lag_days` / `kind` | metadata 原值（缺失时为空） |
+    | `expect` / `actual` | 期望覆盖日 / 实际覆盖日（`""` = 没有） |
+    | `empty` | 实际覆盖为空（**不再静默跳过**） |
+    | `missing_meta` | intake 里登记了、metadata 里没有 |
+    | `stale` / `overdue` | 是否落后于期望 / 是否超出宽限 |
+    | `days_behind` | 落后天数 |
+    | `category` | `auto`（有启用源）/ `manual`（手工导入）/ `on_demand`（源存在但不启用）/ `frozen`（有意停更）/ `static` / `eav` / `unknown` |
+    | `level` | `ok` / `watch`（落后但在宽限内，别报）/ `alarm`（该报了） |
+    | `text` | 可直接展示的原因（手工表带 intake 提示） |
+
+    判据（**一处定义**）：
+
+    - 期望覆盖日：`D` 上一交易日、`W` 上一完整周周日、`M` 上月月末、`Q` 上季末、`Y` 上年末；
+      `SPARSE` 不用周期，改看"最久多久没动静"（`SPARSE_MAX_AGE`）
+    - `overdue`：`today > expect + lag_days`（**严格大于**：发布日当天入库算正常）
+    - 空表：`stale=overdue=True`，原因"无数据"——**运维必须看到它**
+    - `frozen` / `static` / `eav`：`level=ok`，原因写明为什么不算过期
+    """
+    from datahub.fin.read import kind_of  # noqa: F401  （保留给调用方一致性）
+
+    con = _conn(path)
+    try:
+        meta = pd.read_sql(
+            "SELECT name, freq, lag_days, end_date, kind FROM metadata", con)
+    finally:
+        con.close()
+    now = _as_now(today).tz_localize(None).normalize()
+    idx = meta.set_index("name") if meta is not None and len(meta) else pd.DataFrame()
+
+    frozen = _frozen_tables()
+    # 源的分组：有启用源的算 auto；只有不启用源（且非 frozen）的算 on_demand
+    auto: set[str] = set()
+    on_demand: set[str] = set()
+    from datahub.fin.sources import SOURCES
+
+    for src in SOURCES:
+        for t in str(src.table).split("|"):
+            (auto if src.enabled else on_demand).add(t)
+    on_demand -= auto
+    on_demand -= frozen
+
+    manual: dict[str, str] = {}
+    try:
+        from datahub.fin.intake.registry import TABLE_TO_KEY, hint_for  # noqa: F401
+
+        for t in TABLE_TO_KEY:
+            try:
+                manual[t] = hint_for(t) or ""
+            except Exception:  # noqa: BLE001
+                manual[t] = ""
+    except Exception:  # noqa: BLE001
+        pass
+
+    names = sorted(set(str(n) for n in idx.index) | set(manual))
+    out: list[dict] = []
+    for name in names:
+        row = idx.loc[name] if name in idx.index else None
+        kind = str(row.get("kind") or "") if row is not None else ""
+        freq = str(row.get("freq") or "") if row is not None else ""
+        lag = int(row.get("lag_days") or 0) if row is not None else 0
+        actual_s = str(row.get("end_date") or "") if row is not None else ""
+
+        if name in frozen:
+            category = "frozen"
+        elif kind in ("static", "eav"):
+            category = kind
+        elif name in auto:
+            category = "auto"
+        elif name in manual:
+            category = "manual"
+        elif name in on_demand:
+            category = "on_demand"
+        else:
+            category = "unknown"
+
+        item = {
+            "table": name, "freq": freq, "lag_days": lag, "kind": kind,
+            "expect": "", "actual": actual_s, "empty": False, "missing_meta": False,
+            "stale": False, "overdue": False, "days_behind": 0,
+            "category": category, "level": "ok", "text": "",
+        }
+
+        if row is None:                      # 登记了但没建表/没元数据
+            item.update(empty=True, missing_meta=True, stale=True, overdue=True,
+                        level="alarm", text=f"{name} 没有 metadata 记录（未建表或丢了登记）")
+            out.append(item)
+            continue
+
+        if category in ("frozen", "static", "eav"):
+            item["text"] = {"frozen": "有意停更，不参与告警",
+                            "static": "静态表，没有日期轴",
+                            "eav": "EAV 表，没有日期轴"}[category]
+            out.append(item)
+            continue
+
+        if not actual_s:                     # 空表：**必须报**，不能静默跳过
+            item.update(empty=True, stale=True, overdue=True, level="alarm",
+                        text=f"{name} 还没有数据")
+            if category == "manual":
+                item["text"] += f"（{manual[name]}）" if manual.get(name) else ""
+            out.append(item)
+            continue
+
+        actual = pd.Timestamp(actual_s)
+        if freq == "SPARSE":
+            max_age = SPARSE_MAX_AGE.get(name, SPARSE_MAX_AGE_DEFAULT)
+            behind = max(0, (now - actual).days)
+            stale = behind > max_age
+            overdue = stale
+            item.update(expect="", days_behind=behind, stale=stale, overdue=overdue,
+                        level="alarm" if overdue else "ok")
+            if overdue:
+                item["text"] = f"{name} 已 {behind} 天没有新增（SPARSE 上限 {max_age} 天）"
+        else:
+            expect = _week_end(now) if freq == "W" else _period_end(freq, now)
+            if expect is None:
+                item["text"] = f"{name} 的频率 {freq!r} 没有'该有'的定义"
+                out.append(item)
+                continue
+            behind = max(0, (expect - actual).days)
+            stale = bool(actual < expect)
+            if freq == "D":
+                # 日频的"该有"就是今天，但**今天还没跑**不是逾期。
+                # 用**交易日**落后几天判：留 2 个交易日的余量（周末 + 当天未跑）。
+                bdays = len(pd.bdate_range(actual + pd.Timedelta(days=1), now))
+                overdue = bool(stale and bdays > lag + 2)
+            elif freq == "W":
+                # 周频同理：期望日每周都在后移，`now > expect` 永远成立不了。
+                # 改看**落后多少**：超过一周（+发布宽限）才算逾期。
+                overdue = bool(stale and behind > lag + 7)
+            else:
+                overdue = bool(stale and now > expect + pd.Timedelta(days=lag))
+            level = "alarm" if overdue else ("watch" if stale else "ok")
+            item.update(expect=str(expect.date()), days_behind=behind,
+                        stale=stale, overdue=overdue, level=level)
+            if overdue:
+                if freq in ("D", "W"):
+                    item["text"] = (f"{name} 停在 {actual.date()}，期望至少 {expect.date()}"
+                                    f"（已落后 {behind} 天，宽限 {lag} 天）")
+                else:
+                    item["text"] = (f"{name} 停在 {actual.date()}，期望至少 {expect.date()}"
+                                    f"（已超宽限 {lag} 天）")
+            elif stale:
+                item["text"] = (f"{name} 停在 {actual.date()}，期望至少 {expect.date()}"
+                                f"（源可能还没发布，在 {lag} 天宽限内）")
+        if item["overdue"] and category == "manual" and manual.get(name):
+            item["text"] += f"（{manual[name]}）"
+        out.append(item)
+
+    order = {"alarm": 0, "watch": 1, "ok": 2}
+    out.sort(key=lambda r: (order.get(str(r["level"]), 3), str(r["table"])))
+    return out
+
+
 #: **SPARSE 表的"最久多久算过时"**（天）。SPARSE 没有"周期缺口"概念，
 #: 只剩这一个判断；不写在这里就等于"没人管它会不会停"（`shibor3m` 的教训）。
 #: `shares_history`（股本变动）：源是巨潮，正常季度内有新增；180 天没动静一定是源坏了。
