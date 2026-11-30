@@ -26,19 +26,21 @@ class FakeDS:
     def __init__(self, overdue_days: int = 1):
         self.overdue_days = overdue_days
         self.force_overdue = True      # 与旧口径一致：这两张手工表默认已逾期
+        self.auto_alarms: tuple[str, ...] = ()
 
     def data_health(self, today=None):
         """新鲜度判定归数据层：这里只**模拟它的结论**（service 不再自己算）。"""
         if not self.force_overdue:
             return []
         rows = []
-        for name in ("cb_holdings", "insider_net"):
+        for name in ("cb_holdings", "insider_net", *self.auto_alarms):
             rows.append({
                 "table": name, "freq": "Q", "lag_days": 45, "kind": "single",
                 "expect": "2026-09-30", "actual": "2026-06-30",
                 "empty": False, "missing_meta": False, "stale": True,
                 "overdue": True, "days_behind": self.overdue_days,
-                "category": "manual", "level": "alarm",
+                "category": "auto" if name in self.auto_alarms else "manual",
+                "level": "alarm",
                 "text": f"{name} 已 {self.overdue_days} 天未更新（期望 ≤{self.overdue_days} 天）",
             })
         return rows
@@ -499,3 +501,20 @@ def test_orphan_state_messages_purged():
     assert m.purge_orphan_messages() == 1
     assert not [x for x in store.messages(unacked_only=True)
                 if x["state"] == "manual_check"]
+
+def test_auto_alarm_is_delivered_when_fetch_succeeds():
+    """抓取成功、但自动表没达期：**必须有人报**（以前 Fetch 提前返回、Validate 又只收手工表）。"""
+    p = _tmp()
+    m = _mgr(p)
+    m.services["datahub"].auto_alarms = ("stock_daily",)
+    m.store.set_status("fetch", StateStatus.DONE.value)
+    m._refresh()
+
+    r = m.run()
+    assert r["validate"]["status"] == "waiting_ack", r
+    warns = [x for x in m.store.messages(unacked_only=True) if x["level"] == "warning"]
+    keys = {x["key"] for x in warns}
+    assert "stock_daily" in keys, keys
+    # 静音键是表名、period 是实际覆盖日 —— 与手工表同一粒度
+    row = next(x for x in warns if x["key"] == "stock_daily")
+    assert row["period"] == "2026-06-30", row

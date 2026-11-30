@@ -507,16 +507,25 @@ INSERT INTO t (date, c1, c2) … ON CONFLICT(date) DO UPDATE SET c1=excluded.c1,
 | `level` | `ok` / `watch`（落后但在宽限内，**别报**）/ `alarm` |
 | `text` | 可直接展示的原因（手工表带 intake 提示） |
 
+**监控范围** = `metadata` 表 ∪ 手工导入表 ∪ **源注册表里出现的所有表**。
+只按 metadata 遍历会漏掉"源登记了、表没建/元数据丢了"——那正是抓取会失败、检查也没有它
+的情形。冻结源缺表不算问题（`level=ok`）。
+
 判据（一处定义）：
 
 ```
 expect   D=上一交易日  W=上一完整周周日  M=上月月末  Q=上季末  Y=上年末
          SPARSE 不用周期，改看 SPARSE_MAX_AGE（默认 90，shares_history 180）
-overdue  D: 交易日落后 > lag+2     W: 落后 > lag+7
+overdue  D: 交易日落后 > ceil(lag*5/7)+2      ← 交易日走共享日历，不用 bdate_range
+         W: 落后 > lag+7（日历天；漏一期正常，漏两期才报）
          M/Q/Y: today > expect+lag（严格大于，发布日当天入账算正常）
 空表     stale=overdue=True，原因"还没有数据"——运维必须看到
 frozen/static/eav  level=ok，text 说明为什么不算过期
 ```
+
+**单位**：`lag_days` 是**日历天**（发布宽限）；日频的"2 个交易日余量"是**交易日**。
+收盘边界用 `last_closed_trading_day(raw_now)`——传**带时刻**的 now，归一化会把 16:00
+变成 00:00，于是"当天未收盘"退回上一交易日，少算一天。
 
 日频/周频用"落后多少"而不是 `today > expect+lag`：这两档的 `expect` 每天都在前移，
 `today > expect` 永远不成立，照搬会让它们**永远不报**。

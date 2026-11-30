@@ -81,17 +81,14 @@ class ValidateState(BaseState):
 
     def run(self, ctx) -> StateResult:
         r = StateResult()
+        health = ctx.data.data_health()
 
-        # ① 手工导入 / 按需运行的表：每张一条消息（key=表名，period=实际覆盖日）
-        #    判定（期望覆盖日 / 宽限 / 空表 / intake 提示）全在数据层，这里只挑该报的。
-        for h in ctx.data.data_health():
-            if h["category"] not in ("manual", "on_demand"):
-                continue
-            if h["level"] != "alarm":
-                continue
-            r.messages.append(Message(
-                MessageLevel.WARNING, h["text"], self.name,
-                key=h["table"], period=h["actual"]))
+        # ① 数据健康（期望覆盖 / 宽限 / 空表），**正常运行也发**
+        #    以前只在 fetch 失败时才看新鲜度；抓取成功但某表没到位（源返回空、
+        #    部分表没写入）就没人报。这里按表发一条 WARNING，key=表名、period=实际覆盖日，
+        #    静音粒度与手工表一致。
+        #    frozen/static/eav 永远不报（数据层已给 level=ok）。
+        claimed: set[str] = set()          # 已经被缺口告警点名的表，别重复报
 
         # ② 日期缺口
         try:
@@ -102,24 +99,34 @@ class ValidateState(BaseState):
                 f"完整性检查无法执行：{type(e).__name__}: {e}", self.name))
             return r
 
-        if issues is None or not len(issues):
-            if not r.messages:
-                return StateResult.ok("手工表与日期缺口均正常", self.name)
-            return r
-
         structural, recent = [], []
-        for _, row in issues.iterrows():
-            text = str(row.get("issues", ""))
-            if "读取失败" in text or "空表" in text or "日历失败" in text:
-                structural.append(f"{row['name']}：{text}")
-            elif "近期" in text:
-                recent.append(f"{row['name']}：{text}")
+        if issues is not None and len(issues):
+            for _, row in issues.iterrows():
+                text = str(row.get("issues", ""))
+                name = str(row.get("name", ""))
+                if "读取失败" in text or "空表" in text or "日历失败" in text:
+                    structural.append(f"{name}：{text}")
+                    claimed.add(name)
+                elif "近期" in text:
+                    recent.append(f"{name}：{text}")
+                    claimed.add(name)
 
         if structural:
             r.messages.append(Message(
                 MessageLevel.ERROR, "数据不可用：" + "；".join(structural[:3]),
                 self.name, key="structural"))
             return r
+
+        for h in health:
+            if h["level"] != "alarm":
+                continue
+            if h["category"] in ("frozen", "static", "eav"):
+                continue
+            if h["table"] in claimed:
+                continue                      # 缺口告警已经说过这张表
+            r.messages.append(Message(
+                MessageLevel.WARNING, h["text"], self.name,
+                key=h["table"], period=h["actual"]))
 
         if recent:
             r.messages.append(Message(
@@ -128,6 +135,8 @@ class ValidateState(BaseState):
                 self.name, key="recent_gaps"))
 
         if not r.messages:
+            if issues is None or not len(issues):
+                return StateResult.ok("数据健康与日期缺口均正常", self.name)
             return StateResult.ok(
                 f"无近期缺口；{len(issues)} 张表有历史缺口（已登记，仅提示）", self.name)
         return r

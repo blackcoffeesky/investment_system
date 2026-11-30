@@ -14,7 +14,7 @@ import pandas as pd
 
 from datahub.fin.check import data_health
 
-TODAY = "2026-11-30"
+TODAY = "2026-11-30 16:00"      # 收盘后：`last_closed_trading_day` 才把当天算进来
 
 
 def _db(rows: list[dict]) -> Path:
@@ -66,8 +66,8 @@ def test_grace_uses_lag_days_strictly_greater():
     """`expect + lag` 当天不算逾期（发布日晚入库是正常的）。"""
     db = _db([{"name": "cb_holdings", "freq": "Q", "lag_days": 45,
                "end_date": "2026-06-30"}])   # expect=2026-09-30，+45 天 = 11-14
-    assert _by_table(data_health("2026-11-14", path=db))["cb_holdings"]["level"] == "watch"
-    assert _by_table(data_health("2026-11-15", path=db))["cb_holdings"]["level"] == "alarm"
+    assert _by_table(data_health("2026-11-14 16:00", path=db))["cb_holdings"]["level"] == "watch"
+    assert _by_table(data_health("2026-11-15 16:00", path=db))["cb_holdings"]["level"] == "alarm"
 
 
 def test_weekly_is_judged_not_skipped():
@@ -138,3 +138,50 @@ def test_unknown_freq_is_not_silently_alarmed():
     r = _by_table(data_health(TODAY, path=db))["weird"]
     assert r["level"] == "ok", r
     assert "没有'该有'的定义" in r["text"], r
+
+# ---------------------------------------------------------------- 监控范围（缺口 1）
+def test_auto_source_missing_metadata_is_reported():
+    """源登记了、库里的 metadata 没有：必须报（否则抓取失败也没人知道）。"""
+    db = _db([])
+    rows = _by_table(data_health(TODAY, path=db))
+    r = rows.get("stock_daily")
+    assert r is not None, "自动源缺 metadata 时必须进入监控范围"
+    assert r["category"] == "auto" and r["missing_meta"] is True, r
+    assert r["level"] == "alarm", r
+
+
+def test_on_demand_source_missing_metadata_is_reported():
+    db = _db([])
+    r = _by_table(data_health(TODAY, path=db))["shares_history"]
+    assert r["category"] == "on_demand" and r["missing_meta"] is True, r
+    assert r["level"] == "alarm", r
+
+
+def test_frozen_source_missing_metadata_does_not_alarm():
+    """冻结源缺 metadata 也不能误报——它本来就不抓。"""
+    db = _db([])
+    r = _by_table(data_health(TODAY, path=db))["exports_yoy"]
+    assert r["category"] == "frozen" and r["level"] == "ok", r
+
+
+# ---------------------------------------------------------------- 交易日（缺口 2）
+def test_daily_overdue_uses_exchange_calendar_not_weekdays():
+    """跨国庆/春节这类休市期，不能用"周一到周五"当交易日。
+
+    2026-10-01 起是长假：从 09-30 到 10-09 只有 2 个交易日，
+    按 `bdate_range` 会算成 7 个 → 误报逾期。
+    """
+    db = _db([{"name": "stock_daily", "freq": "D", "lag_days": 0,
+               "end_date": "2026-09-30"}])
+    r = _by_table(data_health("2026-10-09 16:00", path=db))["stock_daily"]
+    assert r["overdue"] is False, r 
+
+
+def test_daily_grace_converts_calendar_lag_to_trading_days():
+    """`lag_days` 是日历天；余量按交易日算。lag=7 → 允许约 7 个交易日。"""
+    db = _db([{"name": "x", "freq": "D", "lag_days": 7,
+               "end_date": "2026-11-16"}])
+    rows = _by_table(data_health("2026-11-30 16:00", path=db))
+    r = rows["x"]
+    # 11-17..11-30 共 10 个交易日 > 7*5/7+2=7 → 逾期
+    assert r["overdue"] is True, r

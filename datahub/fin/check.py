@@ -464,7 +464,8 @@ def data_health(today: "str | pd.Timestamp | None" = None,
             "SELECT name, freq, lag_days, end_date, kind FROM metadata", con)
     finally:
         con.close()
-    now = _as_now(today).tz_localize(None).normalize()
+    raw_now = _as_now(today)               # 带时区、**保留时刻**（收盘边界要用）
+    now = raw_now.tz_localize(None).normalize()
     idx = meta.set_index("name") if meta is not None and len(meta) else pd.DataFrame()
 
     frozen = _frozen_tables()
@@ -491,7 +492,10 @@ def data_health(today: "str | pd.Timestamp | None" = None,
     except Exception:  # noqa: BLE001
         pass
 
-    names = sorted(set(str(n) for n in idx.index) | set(manual))
+    # 监控范围 = metadata 表 ∪ 手工导入表 ∪ **源注册表里出现的所有表**。
+    # 只按 metadata 遍历的话，"源登记了但表没建/元数据丢了"会被完全漏掉——
+    # 那正是最该报的情形（抓取会失败、检查也没有它）。
+    names = sorted(set(str(n) for n in idx.index) | set(manual) | auto | on_demand | frozen)
     out: list[dict] = []
     for name in names:
         row = idx.loc[name] if name in idx.index else None
@@ -520,9 +524,13 @@ def data_health(today: "str | pd.Timestamp | None" = None,
             "category": category, "level": "ok", "text": "",
         }
 
-        if row is None:                      # 登记了但没建表/没元数据
-            item.update(empty=True, missing_meta=True, stale=True, overdue=True,
-                        level="alarm", text=f"{name} 没有 metadata 记录（未建表或丢了登记）")
+        if row is None:                      # 源或手工登记了，但库里没有这张表
+            item["missing_meta"] = True
+            if category == "frozen":         # 本来就不抓，缺表不算问题
+                item["text"] = "有意停更，不参与告警（无 metadata 记录）"
+            else:
+                item.update(empty=True, stale=True, overdue=True, level="alarm",
+                            text=f"{name} 没有 metadata 记录（未建表或丢了登记）")
             out.append(item)
             continue
 
@@ -561,12 +569,34 @@ def data_health(today: "str | pd.Timestamp | None" = None,
             stale = bool(actual < expect)
             if freq == "D":
                 # 日频的"该有"就是今天，但**今天还没跑**不是逾期。
-                # 用**交易日**落后几天判：留 2 个交易日的余量（周末 + 当天未跑）。
-                bdays = len(pd.bdate_range(actual + pd.Timedelta(days=1), now))
-                overdue = bool(stale and bdays > lag + 2)
+                #
+                # 两个单位不要混：
+                #   · `lag_days` 是**日历天**（发布宽限，源那边的约定）
+                #   · 余量是**交易日**（周末/节假日不产生新数据）
+                # 所以：把日历天的宽限折成交易日（×5/7，向上取整），再加 2 个交易日的余量
+                # （1 个给"当天还没收盘/没跑"，1 个给上一交易日晚入库）。
+                # 交易日一律走共享日历（`market="CN"`），不用 `bdate_range`
+                # ——后者只排周末，会把交易所休市的工作日算成"该有数据"。
+                from shared.utils.trading_calendar import last_closed_trading_day, trading_days
+
+                # 必须用**未归一化**的 now：归一化会把 16:00 变成 00:00，
+                # 于是"当天未收盘"→ 退回上一交易日，少算一天。
+                last_closed = pd.Timestamp(last_closed_trading_day(raw_now))
+                if last_closed < actual:
+                    bdays = 0
+                else:
+                    bdays = len(trading_days(
+                        str((actual + pd.Timedelta(days=1)).date()),
+                        str(last_closed.date())))
+                allow_bd = -(-lag * 5 // 7) + 2      # 向上取整 + 2 个交易日余量
+                overdue = bool(stale and bdays > allow_bd)
             elif freq == "W":
-                # 周频同理：期望日每周都在后移，`now > expect` 永远成立不了。
-                # 改看**落后多少**：超过一周（+发布宽限）才算逾期。
+                # 周频的期望日（上期标签日 = 上一完整自然周的周日）每周都在后移，
+                # `now > expect` 永远成立不了。改看**落后多少**：
+                #   · 发布宽限 `lag_days`（日历天）
+                #   · 再加一整周（7 天）：漏一期是常态（源按周发布），
+                #     连续漏两期才是"该报了"
+                # 边界：`behind == lag + 7` 仍算正常（差一天不报），严格大于才报。
                 overdue = bool(stale and behind > lag + 7)
             else:
                 overdue = bool(stale and now > expect + pd.Timedelta(days=lag))

@@ -183,12 +183,13 @@ service **不再定义**"多久算过期"：`FRESH_DAYS` / `EXPECTED_BY_FREQ` / 
 | 状态 | 取哪些行 | 怎么用 |
 |---|---|---|
 | `fetch` | `category=="auto"` 且 `level=="alarm"` | 更新失败 + 有 alarm → 是否阻塞看 `report.all_transient` |
-| `validate` | `category in ("manual","on_demand")` 且 `level=="alarm"` | 每表一条 WARNING；`key=表名`、`period=actual`，静音粒度不变 |
+| `validate` | **除 frozen/static/eav 外的所有** `level=="alarm"` | 每表一条 WARNING；`key=表名`、`period=actual`，静音粒度不变；已被缺口告警点名的表跳过（不重复） |
 
 **级别、阻塞策略、告警 key、静音 period 仍在 service**——数据层只回答"这表该不该报"，
 不回答"报几级、要不要挡住流水线"。
 
-`check()`（历史缺口 / 结构错误）仍是独立一件事，不并入 `data_health`。
+`check()`（历史缺口 / 结构错误）仍是独立一件事，不并入 `data_health`；两者同时命中一张表时
+**以缺口告警为准**（`validate` 里先收集缺口涉及的表明，再发健康告警时跳过它们）。
 
 ## 5. 状态机
 
