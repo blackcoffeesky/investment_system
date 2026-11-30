@@ -250,35 +250,118 @@ def _mark_synced(con: sqlite3.Connection, table: str) -> None:
     con.commit()
 
 
+def _period_of(day: object, freq: str) -> pd.Period | None:
+    """日期 → **所属观测期**（`M`→月、`Q`→季、`Y`→年；`D`→当日）。
+
+    为什么不能直接比日期：`cn_money` 写的 `m1_*` 用**月初标签**（`2026-10-01` 代表 10 月），
+    而"应到"是期末（`2026-10-31`）。直接比大小会把"已有 10 月数据"判成未覆盖 → 反复抓。
+    比较**所属期**，月初 / 月末标签同属一期。
+    """
+    if day is None or str(day).strip() == "":
+        return None
+    ts = pd.Timestamp(str(day)[:10])
+    rule = {"M": "M", "Q": "Q", "Y": "Y", "W": "W"}.get(freq.upper())
+    return ts.to_period(rule) if rule else pd.Period(ts, freq="D")
+
+
+def _source_due(con: sqlite3.Connection, s: "Source", tables: list[str],
+                today: pd.Timestamp, *, force: bool = False,
+                sparse_days: int = 30) -> tuple[bool, list[str], str]:
+    """**这个源**现在该不该调：任一张表"应到而未到" → 调一次。
+
+    返回 `(due, triggered_by, why)`：
+
+    - `due=True` + `triggered_by` = 落后的表（`--force` / 首次时为全部表）
+    - `due=False` + `why` 说明"哪张表覆盖到哪天、应到哪天"
+    """
+    if force:
+        return True, list(tables), "force"
+
+    triggered: list[str] = []
+    covered: list[tuple[str, object, object]] = []
+    oldest_sparse: pd.Timestamp | None = None
+    sparse_days_eff = int(s.min_interval_days or sparse_days)
+
+    for t in tables:
+        row = con.execute("SELECT freq, lag_days, end_date FROM metadata WHERE name=?",
+                          (t,)).fetchone()
+        if row is None:                    # 还没元数据 = 首次
+            triggered.append(t)
+            continue
+        freq = str(row[0] or "D").upper()
+        lag, end = int(row[1] or 0), row[2]
+
+        if freq == "D":
+            triggered.append(t)
+            continue
+        if freq in ("SPARSE", "EVENT"):
+            last = _last_synced(con, t)
+            if last is None:
+                triggered.append(t)
+            elif oldest_sparse is None or last < oldest_sparse:
+                oldest_sparse = last
+            continue
+        exp = _period_end(freq, today, lag)
+        if exp is None:
+            triggered.append(t)
+            continue
+        have, need = _period_of(end, freq), _period_of(exp, freq)
+        if have is not None and need is not None and have >= need:
+            covered.append((t, end, exp))
+        else:
+            triggered.append(t)
+
+    if triggered:
+        return True, triggered, ""
+    if oldest_sparse is not None:          # 整个源只由事件表组成
+        age = (today - oldest_sparse.normalize()).days
+        why = f"{age} 天前抓过（间隔 {sparse_days_eff} 天）"
+        return (age >= sparse_days_eff), [], why
+    if covered:
+        t, end, exp = covered[0]
+        return False, [], f"已覆盖 {t}={end}（应到 {exp.date()}）"
+    return True, list(tables), ""
+
+
 def _due(con: sqlite3.Connection, table: str, today: pd.Timestamp,
          sparse_days: int = 30) -> tuple[bool, str]:
-    """这张表现在该不该更新。
+    """单表单源的老接口（内部转调 `_source_due`，对单表源行为不变）。"""
+    from datahub.fin.sources.base import Source
 
-    低频表（月/季/年）如果已有当期数据就不跑——省时间也省 API 额度。
+    probe = Source(table=table, func=lambda **_: None,
+                   min_interval_days=REFRESH_DAYS.get(table))
+    return _source_due(con, probe, [table], today, sparse_days=sparse_days)
+
+
+def _still_behind(con: sqlite3.Connection, tables: list[str],
+                  today: pd.Timestamp) -> list[str]:
+    """调用之后**仍落后**的表（列全空 / 最新有效值停在旧期）。
+
+    用来如实报"调用了但没补齐"：只报落后的表名，不拿总行数冒充每表成果。
     """
-    row = con.execute("SELECT freq, lag_days, end_date FROM metadata WHERE name=?",
-                      (table,)).fetchone()
-    if row is None:                 # 还没有元数据（第一次跑）
-        return True, "首次"
-    freq, lag, end = str(row[0] or "D"), int(row[1] or 0), row[2]
+    behind: list[str] = []
+    for t in tables:
+        row = con.execute("SELECT freq, lag_days FROM metadata WHERE name=?", (t,)).fetchone()
+        if row is None:
+            behind.append(t)
+            continue
+        freq = str(row[0] or "D").upper()
+        if freq in ("D", "SPARSE", "EVENT"):
+            continue                      # 这两类不按"当期"判
+        exp = _period_end(freq, today, int(row[1] or 0))
+        if exp is None:
+            continue
+        # **用表里实际的最新日期**：metadata 的 end_date 要等本轮收尾才刷新，
+        # 拿它判"是否补齐"会把刚写进去的数据当成没写。
+        try:
+            latest = con.execute(f'SELECT MAX(date) FROM "{t}"').fetchone()[0]
+        except sqlite3.OperationalError:
+            latest = None
+        have, need = _period_of(latest, freq), _period_of(exp, freq)
+        if have is None or (need is not None and have < need):
+            behind.append(t)
+    return behind
 
-    if freq.upper() == "D":
-        return True, ""
-    if freq.upper() in ("SPARSE", "EVENT"):
-        # 事件表：按"上次抓取时间"节流，不看数据截止日
-        days = REFRESH_DAYS.get(table, sparse_days)
-        last = _last_synced(con, table)
-        if last is None:
-            return True, "首次"
-        age = (today - last.normalize()).days
-        return (age >= days), (f"{age} 天前抓过（间隔 {days} 天）" if age < days else "")
-
-    exp = _period_end(freq, today, lag)
-    if exp is None:
-        return True, ""
-    if end and pd.Timestamp(str(end)) >= exp:
-        return False, f"已覆盖 {end}（应到 {exp.date()}）"
-    return True, ""
 
 def _apply_note(con: sqlite3.Connection, s: Source, tables: list[str]) -> None:
     """把 Source.note / kind 落到 metadata。"""
@@ -329,9 +412,11 @@ def refresh_metadata(con: sqlite3.Connection) -> int:
 def run(start: str = "2000-01-01", end: str | None = None,
         only: list[str] | None = None, dry_run: bool = False,
         force: bool = False,
-        param_override: dict[str, str] | None = None) -> pd.DataFrame:
+        param_override: dict[str, str] | None = None,
+        today: str | None = None) -> pd.DataFrame:
     """跑一轮更新。
 
+    `today`：可指定"今天是哪天"（默认现在）。**测试必须传**，否则结论随真实日期漂。
     `param_override`：**只影响本轮**的源参数覆盖（CLI 是 `--param k=v`）。
     用途是限量验证：`--only shares_history --param max_codes=20` 只抓 20 只跑通链路，
     不改 `SOURCES` 的注册值。
@@ -374,21 +459,25 @@ def run(start: str = "2000-01-01", end: str | None = None,
         ensure_tables(con, sorted({t for s in picked for t in s.table.split("|")}))
 
     results = []
-    today = pd.Timestamp.today().normalize()
+    today = (pd.Timestamp(today).normalize() if today
+             else pd.Timestamp.today().normalize())
     for s in picked:
         tables = [t.strip() for t in s.table.split("|")]
 
-        # 低频表已经有当期数据就跳过：省时间，也省 ashareapi 的额度
+        # **按该源全部表判断**：任一张"应到而未到"就调一次；全覆盖才跳过
+        triggered: list[str] = list(tables)
+        why = ""
         if con is not None and not force:
-            due, why = _due(con, tables[0], today)
+            due, triggered, why = _source_due(con, s, tables, today)
             if not due:
                 print(f"  {tables[0]:22s} 跳过  {why}")
-                results.append({"table": s.table, "status": "跳过", "rows": 0, "msg": why})
+                results.append({"table": s.table, "status": "跳过", "rows": 0, "msg": why,
+                                "tables": tables, "triggered_by": [], "partial": [],
+                                "_called": False})
                 continue
 
         try:
-            # transient 失败（网络抖动）**先重试 2 次**（1s/3s）再判失败：
-            # FRED 这类抖动重试一般就过了：先把噪声降下来再谈降级。
+            # transient 失败（网络抖动）**先重试 2 次**（1s/3s）再判失败
             from datahub.fin.retry import call_with_retry
 
             _params = {**s.params, **(param_override or {})}
@@ -397,68 +486,111 @@ def run(start: str = "2000-01-01", end: str | None = None,
                 on_retry=lambda n, exc: print(
                     f"  {tables[0]:22s} 第 {n} 次重试（{type(exc).__name__}）"))
 
-            # 源合法地"今天没数据"（未收盘 / 落后太多不补 / 已是最新）会返回空表。
-            # 这里必须兜住：往下走 `write_long` 会拿空 DataFrame 去要 code/date 列 → KeyError。
-            # **不写 sync_log**：留着重试。比如盘中跳过，收盘后再跑要能真的跑。
+            # 源合法地"今天没数据"会返回空表。
+            #  **明确确认无新增**（`declares_unchanged`）→ `无新增` + 推进 sync_log；
+            #  否则 → `跳过` + **不推进**（盘中空、盘后重跑要能真抓）。
             if obj is None or (hasattr(obj, "__len__") and len(obj) == 0):
-                print(f"  {tables[0]:22s} 跳过  本次无新数据  {s.func.__name__}")
-                results.append({"table": s.table, "status": "跳过", "rows": 0,
-                                "msg": "源返回空（未收盘 / 无新数据 / 落后太多不补）"})
+                if s.declares_unchanged and not dry_run:
+                    for t in tables:
+                        _mark_synced(con, t)
+                    msg = "源确认无新增"
+                    print(f"  {tables[0]:22s} 无新增  {s.func.__name__}")
+                    results.append({"table": s.table, "status": "无新增", "rows": 0,
+                                    "msg": msg, "tables": tables,
+                                    "triggered_by": triggered, "partial": [],
+                                    "_called": True})
+                else:
+                    msg = "本次返回空，原因未确认（下次仍会尝试）"
+                    print(f"  {tables[0]:22s} 跳过  {msg}  {s.func.__name__}")
+                    results.append({"table": s.table, "status": "跳过", "rows": 0, "msg": msg,
+                                    "tables": tables, "triggered_by": triggered,
+                                    "partial": [], "_called": True})
                 continue
 
+            # ---- 多表源：逐表写、**逐表 commit**；某表失败 → 如实报 partial ----
             if isinstance(obj, pd.DataFrame) and len(tables) > 1:
                 lack = [t for t in tables if t not in obj.columns]
                 if lack:
                     raise KeyError(f"{s.func.__name__} 返回的列里没有 {lack}；"
                                    f"实际列 {list(obj.columns)}")
-                for t in tables:
-                    if dry_run:
-                        print(f"  [dry] {t:22s} single {len(obj[t].dropna()):5d} 行  "
-                              f"{s.func.__name__}#{t}")
-                    else:
-                        n = _write(con, t, obj[t], end)
-                        con.commit()
-                        print(f"  {t:22s} single +{n:5d} 行  {s.func.__name__}#{t}")
+                written: list[str] = []
+                per_rows: dict[str, int] = {}
+                try:
+                    for t in tables:
+                        if dry_run:
+                            print(f"  [dry] {t:22s} single {len(obj[t].dropna()):5d} 行  "
+                                  f"{s.func.__name__}#{t}")
+                            per_rows[t] = int(len(obj[t].dropna()))
+                        else:
+                            per_rows[t] = _write(con, t, obj[t], end)
+                            con.commit()          # 逐表提交：后表失败时前表已落库
+                            written.append(t)
+                            print(f"  {t:22s} single +{per_rows[t]:5d} 行  {s.func.__name__}#{t}")
+                except Exception:
+                    # 部分写入：已提交的表算写入、未写的进 partial，整体记失败、**不推进节流**
+                    raise
                 if not dry_run:
                     _apply_note(con, s, tables)
+                    for t in tables:
+                        _mark_synced(con, t)
+                partial = [] if dry_run else _still_behind(con, tables, today)
                 results.append({"table": s.table, "status": "dry" if dry_run else "ok",
-                                "rows": int(len(obj)), "msg": f"拆分为 {len(tables)} 表"})
+                                "rows": sum(per_rows.values()),
+                                "msg": f"拆分为 {len(tables)} 表；" +
+                                       ("仍未覆盖：" + "、".join(partial) if partial else "全部覆盖"),
+                                "tables": tables, "triggered_by": triggered,
+                                "partial": partial, "_called": True})
                 continue
 
-            if s.shape in ("long", "static"):
+            if s.shape in ("long", "static", "eav"):
                 writer = (write_long if s.shape == "long"
                           else write_eav if s.shape == "eav" else write_static)
                 if dry_run:
                     print(f"  [dry] {tables[0]:22s} {s.shape:6s} {len(obj):5d} 行  {s.func.__name__}")
-                    results.append({"table": s.table, "status": "dry", "rows": len(obj), "msg": ""})
+                    results.append({"table": s.table, "status": "dry", "rows": len(obj),
+                                    "msg": "", "tables": tables,
+                                    "triggered_by": triggered, "partial": [],
+                                    "_called": True})
                     continue
                 n = writer(con, tables[0], obj)
                 con.commit()
                 _mark_synced(con, tables[0])
                 _apply_note(con, s, tables)
                 print(f"  {tables[0]:22s} {s.shape:6s} +{n:5d} 行  {s.func.__name__}")
-                results.append({"table": s.table, "status": "ok", "rows": n, "msg": ""})
+                partial = _still_behind(con, tables, today)
+                results.append({"table": s.table, "status": "ok", "rows": n,
+                                "msg": (f"仍未覆盖：{'、'.join(partial)}" if partial else ""),
+                                "tables": tables, "triggered_by": triggered,
+                                "partial": partial, "_called": True})
                 continue
 
             kind = "multi" if isinstance(obj, pd.DataFrame) else "single"
             if dry_run:
                 print(f"  [dry] {tables[0]:22s} {kind:6s} {len(obj):5d} 行  {s.func.__name__}")
-                results.append({"table": s.table, "status": "dry", "rows": len(obj), "msg": ""})
+                results.append({"table": s.table, "status": "dry", "rows": len(obj), "msg": "",
+                                "tables": tables, "triggered_by": triggered,
+                                "partial": [], "_called": True})
                 continue
             n = _write(con, tables[0], obj, end)
             con.commit()          # 立刻释放写锁：源函数内部可能还要读库
             _mark_synced(con, tables[0])
             _apply_note(con, s, tables)
             print(f"  {tables[0]:22s} {kind:6s} +{n:5d} 行  {s.func.__name__}")
-            results.append({"table": s.table, "status": "ok", "rows": n, "msg": ""})
+            partial = _still_behind(con, tables, today)
+            results.append({"table": s.table, "status": "ok", "rows": n,
+                            "msg": (f"仍未覆盖：{'、'.join(partial)}" if partial else ""),
+                            "tables": tables, "triggered_by": triggered,
+                            "partial": partial, "_called": True})
         except Exception as e:  # noqa: BLE001
             from datahub.fin.retry import classify_error
 
             msg = f"{type(e).__name__}: {str(e)[:120]}"
             # `kind`：`transient`（网络/超时/5xx/限流）还是 `structural`（其余）。
             # 上层据此决定"降级成 warn"还是"报 error"——**拿不准归 structural**。
+            partial = [] if con is None else _still_behind(con, tables, today)
             results.append({"table": s.table, "status": "失败", "rows": 0, "msg": msg,
-                            "kind": classify_error(e)})
+                            "kind": classify_error(e), "tables": tables,
+                            "triggered_by": triggered, "partial": partial, "_called": True})
             print(f"  {s.table:22s} 失败  {msg}")
             if not dry_run:
                 MISSING_DIR.mkdir(parents=True, exist_ok=True)

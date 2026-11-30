@@ -15,8 +15,24 @@ import pandas as pd
 
 @dataclass
 class UpdateReport:
+    """一轮 `run_update` 的结果（**每源一条** `details`，不是每表一条）。
+
+    计数口径：
+
+    - `ok` —— 源被调用、**写入并提交**的次数
+    - `failed` —— 失败次数
+    - `skipped` —— 按策略**未调用**（已覆盖 / 事件源未到间隔）
+    - `unchanged` —— 被调用、且源**明确确认无新增**（`Source.declares_unchanged`）
+    - `rows` —— 实际写入行数（只算成功）
+
+    ⚠️ "被调用但返回空、原因未确认"既不算 `skipped`（它被调用了）也不算 `unchanged`
+    （没确认）——状态仍是 `跳过`，且**不推进 `sync_log`**（下次还会试）。
+    """
+
     ok: int = 0
     failed: int = 0
+    skipped: int = 0
+    unchanged: int = 0
     rows: int = 0
     details: list[dict] = field(default_factory=list)
 
@@ -37,7 +53,7 @@ class UpdateReport:
             str(d.get("kind") or "structural") == "transient" for d in failed)
 
     def summary(self) -> str:
-        return f"更新 {self.ok} 张表、失败 {self.failed} 张、共 {self.rows} 行"
+        return (f"更新 {self.ok} 个源（{self.rows} 行）、跳过 {self.skipped}、无新增 {self.unchanged}、失败 {self.failed}")
 
 
 @dataclass
@@ -226,11 +242,20 @@ class DataPort:
         # 而那个报错读起来像"源挂了"，实际是"这张表不归 update 管"。
         if df is None or len(df) == 0 or "status" not in df.columns:
             return UpdateReport(ok=0, failed=0, rows=0, details=[])
+        # `skipped` 只算**按策略未调用**的（`_called=False`）；"调用了但返回空、原因未确认"
+        # 状态也是 `跳过`，但它被调用过 —— 靠 `_called` 区分，不进 skipped 计数。
+        called = df["_called"] if "_called" in df.columns else None
         ok = int((df["status"] == "ok").sum()) if len(df) else 0
         failed = int((df["status"] == "失败").sum()) if len(df) else 0
+        unchanged = int((df["status"] == "无新增").sum()) if len(df) else 0
+        if called is not None:
+            skipped = int(((df["status"] == "跳过") & (~called.astype(bool))).sum())
+        else:
+            skipped = int((df["status"] == "跳过").sum())
         rows = int(df.loc[df["status"] == "ok", "rows"].sum()) if len(df) else 0
-        return UpdateReport(ok=ok, failed=failed, rows=rows,
-                            details=df.to_dict("records") if len(df) else [])
+        details = df.drop(columns=[c for c in ("_called",) if c in df.columns]).to_dict("records")
+        return UpdateReport(ok=ok, failed=failed, skipped=skipped, unchanged=unchanged,
+                            rows=rows, details=details)
 
     def run_intake(self, source: str, path: str, load: bool = True) -> IntakeReport:
         from datahub.fin.intake.cli import run as _run
