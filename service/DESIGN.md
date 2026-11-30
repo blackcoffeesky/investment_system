@@ -188,6 +188,8 @@ service **不再定义**"多久算过期"：`FRESH_DAYS` / `EXPECTED_BY_FREQ` / 
 **级别、阻塞策略、告警 key、静音 period 仍在 service**——数据层只回答"这表该不该报"，
 不回答"报几级、要不要挡住流水线"。
 
+`UpdateReport.ok/failed` 按**源**计数（一个源可能写多张表），`details` 每源一条，带 `tables` / `triggered_by` / `partial`；状态仍是 `ok` / `跳过` / `失败` / `dry`，新增 `无新增`（源明确确认没有新数据）。`success`、`all_transient` 的判据未变。
+
 `check()`（历史缺口 / 结构错误）仍是独立一件事，不并入 `data_health`；两者同时命中一张表时
 **以缺口告警为准**（`validate` 里先收集缺口涉及的表明，再发健康告警时跳过它们）。
 
