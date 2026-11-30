@@ -582,8 +582,10 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
   `*/web/routes.py`）。核心代码（`port` / `pipeline` / `features` / `analysis`）**只接收 DataFrame**。
   有静态测试钉住（`tests/cross/test_layering.py`），且带**反向校验**：
   "定义处"与"至少一个装配点"都必须真的存在，否则检查器会"永远绿"。
-- **进程内缓存** `_CACHE`（`(panel, start, end) → 面板`），返回**副本**；`DataPort.run_update()` 结束时
-  （`finally`）`clear_cache()`，`freshness=True` 是逃生口。
+- **面板缓存不在本层**：进程内缓存已迁到 `service/panels.py::PanelService`，
+  按 `PRAGMA data_version` 做全库失效（跨进程提交可见），见 `service/DESIGN.md` §3.2。
+  数据层只负责构建 DataFrame（选列 / `lag_days` 推后 / 预热 / 派生量 / 截窗），
+  `run_update()` 不再反向调用 `clear_cache()`——写入本身就让版本号变化。
   **边界**：多 worker 各一份；别的进程写库**不会**让它失效。
 - `series_map(names, start, end, codes)` 三个参数**都落到 SQL**；`codes` **只对 long** 有意义，
   打到其它 kind **告警并忽略**（静默忽略 = 调用方以为筛过、实际拿全量）。

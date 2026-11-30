@@ -208,13 +208,9 @@ class DataPort:
                    only: list[str] | None = None) -> UpdateReport:
         from datahub.fin.update import run as _run
 
-        try:
-            df = _run(start=start, end=end, only=only)
-        finally:
-            # 数据变了就丢缓存（最朴素的失效策略；见 shared/adapter 的 _CACHE 注释）
-            from shared.adapter import clear_cache
-
-            clear_cache()
+        # 缓存失效不在这里做：面板缓存归 `service/panels.py::PanelService`，
+        # 它按 `PRAGMA data_version` 发现自己库有新提交后清空（跨进程同样有效）。
+        df = _run(start=start, end=end, only=only)
         # 空报告（没有任何源被选中 / 全部被过滤掉）不能炸：`df["status"]` 会 KeyError，
         # 而那个报错读起来像"源挂了"，实际是"这张表不归 update 管"。
         if df is None or len(df) == 0 or "status" not in df.columns:

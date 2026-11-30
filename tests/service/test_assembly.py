@@ -6,6 +6,10 @@
 
 from __future__ import annotations
 
+import sqlite3
+import tempfile
+from pathlib import Path
+
 import pandas as pd
 
 from service.assembly import PANELS, PanelService, build_services
@@ -29,21 +33,35 @@ class FakePanels:
         return self.rows
 
 
+def _temp_db(tmp: Path | None = None) -> Path:
+    """PanelService 需要一个真实库文件（版本检查走 `PRAGMA data_version`）。"""
+    d = Path(tempfile.mkdtemp(prefix="assembly_")) if tmp is None else tmp
+    db = d / "t.sqlite"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE IF NOT EXISTS t(x)")
+    con.commit()
+    con.close()
+    return db
+
+
 def test_panel_service_forwards_arguments():
     seen: list[tuple] = []
 
-    def fake_get_data(panel, *, start=None, end=None, fresh=False):
-        seen.append(("get_data", panel, start, end, fresh))
-        return "df"
+    frame = pd.DataFrame({"close": [1.0]})
+
+    def fake_get_data(panel, *, start=None, end=None):
+        seen.append(("get_data", panel, start, end))
+        return frame
 
     def fake_freshness(panel, *, today=None):
         seen.append(("freshness", panel, today))
         return "rows"
 
-    svc = PanelService(fake_get_data, fake_freshness)
-    assert svc.get_data("P", start="2026-01-01", end="2026-02-01", fresh=True) == "df"
+    svc = PanelService(fake_get_data, fake_freshness, db_path=_temp_db())
+    out = svc.get_data("P", start="2026-01-01", end="2026-02-01", fresh=True)
+    assert list(out.columns) == ["close"]
     assert svc.freshness("P", today="2026-02-02") == "rows"
-    assert seen == [("get_data", "P", "2026-01-01", "2026-02-01", True),
+    assert seen == [("get_data", "P", "2026-01-01", "2026-02-01"),
                     ("freshness", "P", "2026-02-02")]
 
 

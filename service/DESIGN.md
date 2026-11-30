@@ -70,7 +70,7 @@ uvicorn service.app:app
 | 键 | 是什么 | 谁提供 |
 |---|---|---|
 | `datahub` / `state` / `causual` | 模块端口（"别人能做什么"） | `registry.ports()`，各模块 `register()` 时声明 |
-| **`panels`** | 面板读取能力（"从哪取 DataFrame + 新鲜度"） | `service/assembly.py::PanelService`，绑定 `shared.adapter` |
+| **`panels`** | 面板读取能力 + **面板缓存**（"从哪取 DataFrame + 新鲜度"） | `service/panels.py::PanelService`，由 `service/assembly.py` 绑定 adapter 与同一库 |
 
 **统一装配函数**：`service/assembly.py::build_services()` = `ports()` + `panels`，**无参**。
 替换依赖只有一条路——`ServiceBag.with_override(name, obj)`；装配函数本身不接受测试钩子。
@@ -94,6 +94,45 @@ app._manager()          → 复用 app.state.services（不再自建）
 **不在本轮范围**：`shared/adapter` 内部仍自行 `datahub.port.get_port()`，
 即替换 `services["datahub"]` 不会改变 adapter 内部的读库对象。要连底层 `DataPort` 一起注入，
 是另一轮（会动 adapter 的公开签名）。
+
+---
+
+### 3.2 面板缓存与跨进程失效（`service/panels.py`）
+
+缓存归**运行时取数服务**，不归 adapter。adapter 只负责"把库里的行拼成 DataFrame"
+（选列 / `lag_days` 推后 / 预热 / 派生量 / 截窗），进程级缓存已从中移除。
+
+| 维度 | 这一版的规则 |
+|---|---|
+| 键 | `(panel, start, end)`——一个 `PanelService` 实例只绑定**一个库文件**，键里不用带库 |
+| 容量 | `DEFAULT_MAX_ENTRIES = 4`（日/月频 × 2 资产），满时淘汰最久未用 |
+| 版本 | `PRAGMA data_version`，一个**只读它的独立连接**（`check_same_thread=False` + 锁） |
+| 失效边界 | 观察连接看到 `data_version` 变化 → **清空本实例全部面板**（全库失效，不按表） |
+| 命中返回 | 副本（调用方改返回值不影响缓存） |
+| `fresh=True` | 跳过命中检查，仍做构建前后的版本核对 |
+
+**为什么用 `data_version`**：它随**别的连接/进程的提交**递增，回滚不变；
+本进程的写入走的是另一个连接（`datahub.fin.read` 的连接），所以同样能被观察到。
+实测：第二个连接看到 `2 → 3 → 4`；`BEGIN/INSERT/ROLLBACK` 后版本不变。
+
+**读取流程**（构建在锁外，发布前复核版本）：
+
+```
+锁内：读版本 →（变了就清空）→ 查缓存 → 命中则返回副本
+锁外：构建面板
+锁内：再读版本 → 相同才发布；不同则丢弃本次、重试一次；再冲突就报错
+```
+
+这样**慢请求不会把旧面板放回缓存**（旧结果即使更晚完成也会被版本号否掉）。
+
+**已知边界**：
+
+- 运行中**整库替换**（部署时换 `.sqlite` 文件）后，观察连接仍指向旧文件 →
+  需重启服务。这是运维操作约定，不是 bug。
+- 不做按表失效、TTL、mtime 校验、请求合并——等有性能数据再说。
+- `freshness()` 直接转发，不进缓存（本身是一次轻查询）。
+- 模块自己的 CLI 仍可直接调 adapter（CLI 是另一个装配点）；`service` 的
+  `panels.get_data(..., fresh=True)` 保留。
 
 ---
 

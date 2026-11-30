@@ -37,7 +37,7 @@ datahub 内部怎么变（表改名、宽表拆开、代码加前缀）都只改
 
 - 命中直接返回（实测 **<1ms**；未命中 4~5s，大头是 `dividend_yield` 扫 `stock_daily`）
 - **失效**：`DataPort.run_update()` 结束时（`finally` 里，异常路径也清）自动
-  `clear_cache()`；`get_data(..., fresh=True)` 是逃生口
+  **缓存不在这里**：`service/panels.py::PanelService` 持有，按 `PRAGMA data_version` 全库失效
 - **边界**（知道比不知道好）：多 worker 时**每个进程各一份**；
   **别的进程写库不会让它失效**——只有本进程的 `run_update` 会清。
   所以看到"库里更新了、服务还读旧值"，第一嫌疑就是这里
@@ -418,14 +418,6 @@ def tables_of(panel: Panel) -> tuple[str, ...]:
 COLUMNS: dict[Panel, dict[str, str]] = {p: columns_of(p) for p in _BUILD}
 
 
-#: 进程内缓存：`(panel, start, end) → 对齐好的面板`。
-#: 为什么值得：service 一次运行会取 4 次 panel（日频/月频 × 2 资产），其中
-#: `dividend_yield` 一次 4 秒——缓存能砍掉一半。失效策略是**最朴素的**：
-#: `run_update()` 结束时 `clear_cache()`（数据变了就丢），外加 `fresh=True` 强制绕过。
-#: 不做 TTL / mtime 校验（后话）。
-_CACHE: dict[tuple[Panel, str | None, str | None], pd.DataFrame] = {}
-
-
 def freshness(panel: Panel, *, today: str | None = None) -> list[dict]:
     """该面板涉及的表的新鲜度（每行带 `freq` / `stale` / `overdue` / `text`）。
 
@@ -441,13 +433,8 @@ def freshness(panel: Panel, *, today: str | None = None) -> list[dict]:
     return get_port().freshness(tables_of(panel), today=today)
 
 
-def clear_cache() -> None:
-    """清空面板缓存。**数据写入后必须调**（`DataPort.run_update` 已自动调）。"""
-    _CACHE.clear()
-
-
 def get_data(panel: Panel, *, start: str | None = None,
-             end: str | None = None, fresh: bool = False) -> pd.DataFrame:
+             end: str | None = None) -> pd.DataFrame:
     """取一个面板：`index = DatetimeIndex`（升序、无重复），列见 `COLUMNS[panel]`。
 
     - 低频列按 `metadata.lag_days` 推后、再 ffill 到交易日（口径在
@@ -460,10 +447,6 @@ def get_data(panel: Panel, *, start: str | None = None,
     - 股息率等派生量**由 `fin/derive.DERIVED` 注册表提供**，适配层只按名取，不存在
       "装配点临时塞 series"的路径。
     """
-    key = (panel, start, end)
-    if not fresh and key in _CACHE:
-        return _CACHE[key].copy()      # 返回副本：调用方改它不该污染缓存
-
     builders = _BUILD.get(panel)
     if builders is None:
         raise KeyError(f"未知 panel：{panel!r}；可用：{[p.name for p in _BUILD]}")
@@ -514,5 +497,4 @@ def get_data(panel: Panel, *, start: str | None = None,
         df = df[df.index >= pd.Timestamp(start)]
     if end is not None:
         df = df[df.index <= pd.Timestamp(end)]
-    _CACHE[key] = df
-    return df.copy()
+    return df

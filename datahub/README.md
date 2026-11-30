@@ -151,7 +151,7 @@ port.series_map(["dividend_yield"])               # 派生量：年度股息率�
 #    派生量一律走 `series_map`（清单见 `fin/derive.py` 的 `DERIVED`）
 port.tables()                 # 表名列表
 port.metadata()               # 每张表的 freq / lag_days / 行数 / 起止日期
-port.run_update(...)          # 跑更新（结束时自动 clear_cache()）
+port.run_update(...)          # 跑更新（面板缓存按 data_version 自动失效，见 service/DESIGN §3.2）
 ```
 
 **`series_map()` 会跳过 `static` 表并打一行警告**——static 没有日期轴，
