@@ -428,10 +428,13 @@ def _week_end(today: pd.Timestamp) -> pd.Timestamp:
 
 def data_health(today: "str | pd.Timestamp | None" = None,
                 *, path: Path | None = None) -> list[dict]:
-    """**运维视角**的数据健康清单：每张受监控表一行，**不静默跳过任何一类**。
+    """返回已登记数据表的**覆盖情况与新鲜度判定**（每表一行）。
 
-    与 `freshness()` 的分工：那个服务因果卡（字段与输出保持不变，`W`/`SPARSE`/空表按原样跳过）；
-    这个给运维判"该不该报、报几级"，把之前被静默跳过的情形都明确成一行。
+    `ok` / `watch` / `alarm` 分别表示"已覆盖""落后但在宽限内""该报了"；
+    **消息级别、阻塞与静音由调用方决定**——数据层只给判定，不做通知策略。
+
+    与 `freshness()` 的分工：`freshness` 服务因果卡（字段与输出保持不变，`W`/`SPARSE`/空表按原样跳过）；
+    这里把被静默跳过的情形也明确成一行（空表、缺元数据、冻结、按需）。
 
     每行的字段：
 
@@ -650,27 +653,6 @@ def _as_now(today: "str | pd.Timestamp | None" = None) -> pd.Timestamp:
         return pd.Timestamp.now(tz="Asia/Shanghai")
     ts = pd.Timestamp(today)
     return ts.tz_localize("Asia/Shanghai") if ts.tzinfo is None else ts
-
-
-def _non_trading_dates(have: set[str], start: str, end: str, market: str) -> list[str]:
-    """窗口内**存在但不是交易日**的日期（脏数据）。
-
-    **守卫只在"写入前"拦，已入库的脏数据它不清、也报不出来**，所以要这条事后检查。
-
-    **只对 `market=CN` 的 `D` 表调用**，两条理由：
-
-    - 美股 / 全球序列**本来就有非交易日数据**：`fed_rate`（FRED DFF）每个日历日都有值、
-      FRED 在美股假日（如 Labor Day）照发、`world_tension` 是新闻指数（周末也有分数）
-      → 查了全是误报；
-    - `W/M/Q/Y` 的数据日期是**周期末日**，落在周末是正常的（`cpi_yoy` 有月末是周六的、
-      `gold_cot_net_long` 是周线且日期全在周日）。
-
-    ⚠️ 判定必须用 `is_trading_day()`（走交易所日历）：A 股有**调休开市**（周末上班）、
-    也有**节假日休市**（工作日关门），`weekday() < 5` 是错的。
-    """
-    mkt = market if market != "NONE" else "CN"
-    return sorted(d for d in have
-                  if start <= d <= end and not is_trading_day(d, mkt))
 
 
 def _has_date(con, table: str, day: str) -> bool:
