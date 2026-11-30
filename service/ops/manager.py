@@ -446,7 +446,8 @@ def run_cli() -> int:
     a = ap.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    mgr = Manager(STATES, build_services(), DB_PATH)
+    services = build_services()          # CLI 自己建，退出时自己关（Manager 不拥有外部 bag）
+    mgr = Manager(STATES, services, DB_PATH)
     try:
         if a.status:
             print(json.dumps(mgr.status(), ensure_ascii=False, indent=2))
@@ -461,7 +462,10 @@ def run_cli() -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     finally:
-        mgr.close()
+        mgr.close()                      # 不拥有 → no-op，保留以覆盖将来改为自建的情形
+        panels = services.get("panels")
+        if panels is not None:
+            panels.close()
 
 
 if __name__ == "__main__":

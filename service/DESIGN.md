@@ -129,8 +129,12 @@ app._manager()          → 复用 app.state.services（不再自建）
 
 **生命周期**：`PanelService.close()` 释放观察连接。Web 在应用退出时关（`app.py` 的
 `shutdown` 钩子，Web 创建的每个 `Manager` 共用同一份 bag，所以关闭责任在应用层）；
-运维 CLI 在 `run_cli()` 的 `finally` 里关；`Manager(services=None)` 自建的那份由
-`Manager.close()` 关，外部传入的 bag 不归它管。
+运维 CLI 在 `run_cli()` 的 `finally` 里关**它自己建的**那份（它显式把 bag 传给 Manager，
+所以 `Manager.close()` 对它是 no-op——两条关闭路径不能只留 Manager 那条）；
+`Manager(services=None)` 自建的那份由 `Manager.close()` 关，外部传入的 bag 不归它管。
+
+重连失败时：**先**推进代次、清空缓存、重置基线，**再**尝试建连；连接失败就保持
+`_con = None`，下一次请求惰性重连。否则一次失败的重连会让旧缓存继续"看起来有效"。
 
 **已知边界**：
 

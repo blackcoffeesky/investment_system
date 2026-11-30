@@ -232,3 +232,37 @@ def test_build_started_before_reconnect_cannot_publish():
     assert calls["n"] == 2, "旧代次的结果必须被丢弃并重试"
     assert len(out) == 1
     assert svc.stats()["entries"] == 1
+
+def test_reconnect_failure_still_drops_old_cache():
+    """重连失败也必须先作废旧缓存：下一次连接成功时不能读到旧值。"""
+    db = _tmp_db()
+    build = _reader(db)
+    svc = _svc(db, build)
+
+    first = svc.get_data("p")
+    assert float(first["close"].iloc[-1]) == 10.0
+
+    _commit_other_process(db, "INSERT INTO px VALUES ('2026-01-05', 14.0);")
+
+    real_connect = svc._connect
+    calls = {"n": 0}
+
+    def failing_connect():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("连接失败（模拟）")
+        return real_connect()
+
+    svc._connect = failing_connect          # type: ignore[method-assign]
+    try:
+        svc.reconnect()
+    except RuntimeError as e:
+        assert "模拟" in str(e), e
+    else:
+        raise AssertionError("连接失败应当抛出")
+
+    assert svc.stats()["entries"] == 0, "重连失败时缓存必须已经清空"
+
+    nxt = svc.get_data("p")                 # 惰性重连成功
+    assert len(nxt) == 2, nxt
+    assert float(nxt["close"].iloc[-1]) == 14.0

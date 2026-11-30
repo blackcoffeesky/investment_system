@@ -86,11 +86,12 @@ class PanelService:
         代次进比较键之后，重连前开始的构建也无法按旧代次发布。
         """
         with self._lock:
+            # 先作废旧状态，**再**连：连接失败时也不能让旧缓存继续被当成有效。
             self._close_locked()
-            self._con = self._connect()
             self._gen += 1
             self._cache.clear()
             self._ver = None
+            self._con = self._connect()   # 失败则保持 None，下次惰性重连
 
     def _close_locked(self) -> None:
         if self._con is not None:
