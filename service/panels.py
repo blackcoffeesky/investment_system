@@ -50,6 +50,7 @@ class PanelService:
         self._cache: OrderedDict[tuple[Any, Any, Any], Any] = OrderedDict()
         self._ver: int | None = None
         self._con: sqlite3.Connection | None = None
+        self._gen = 0            # 连接代次：data_version 只在同一条连接内可比
         self._builds = 0
 
     # ---------------- 版本观察
@@ -61,17 +62,35 @@ class PanelService:
         return con
 
     def version(self) -> int:
-        """当前库的 `data_version`。连接失效时重建（并让缓存全部失效）。"""
+        """当前库的 `data_version`（连接失效时自动重连）。"""
         with self._lock:
-            if self._con is None:
-                self._con = self._connect()
-            try:
-                return int(self._con.execute("PRAGMA data_version").fetchone()[0])
-            except sqlite3.Error:
-                self._close_locked()
-                self._con = self._connect()
-                self._ver = None
-                return int(self._con.execute("PRAGMA data_version").fetchone()[0])
+            return self._stamp_locked()[1]
+
+    def _stamp_locked(self) -> tuple[int, int]:
+        """(连接代次, data_version)。**同一个 data_version 在不同连接上不可比**。"""
+        if self._con is None:
+            self._con = self._connect()
+        try:
+            ver = int(self._con.execute("PRAGMA data_version").fetchone()[0])
+        except sqlite3.Error:
+            self.reconnect()
+            assert self._con is not None
+            ver = int(self._con.execute("PRAGMA data_version").fetchone()[0])
+        return (self._gen, ver)
+
+    def reconnect(self) -> None:
+        """重建观察连接：**代次 +1 并清空缓存**。
+
+        新连接的 `data_version` 可能恰好等于旧连接读到的数字（各自计数），
+        所以只重建连接不清缓存，会让旧面板一直"看起来有效"。
+        代次进比较键之后，重连前开始的构建也无法按旧代次发布。
+        """
+        with self._lock:
+            self._close_locked()
+            self._con = self._connect()
+            self._gen += 1
+            self._cache.clear()
+            self._ver = None
 
     def _close_locked(self) -> None:
         if self._con is not None:
@@ -97,7 +116,7 @@ class PanelService:
         """
         key = (panel, start, end)
         with self._lock:
-            ver = self._sync_version_locked()
+            stamp = self._sync_version_locked()
             if not fresh:
                 hit = self._cache.get(key)
                 if hit is not None:
@@ -110,26 +129,27 @@ class PanelService:
             with self._lock:
                 self._builds += 1
                 now = self._sync_version_locked()
-                if now == ver:
+                if now == stamp:
                     self._cache[key] = built
                     self._cache.move_to_end(key)
                     self._evict_locked()
                     return built.copy()
-                # 构建期间库变了：这次的结果可能基于混合快照，丢弃重来
-                ver = now
+                # 构建期间库变了（或观察连接重建过）：结果可能基于混合快照，丢弃重来
+                stamp = now
             last_err = RuntimeError(
                 "面板构建期间数据库被提交，结果已丢弃（重试一次仍冲突）")
         raise last_err  # type: ignore[misc]
 
-    def _sync_version_locked(self) -> int:
-        """读版本；与上次不同就清空缓存（全库失效）。"""
-        ver = self.version()
+    def _sync_version_locked(self) -> tuple[int, int]:
+        """读 (代次, 版本)；与上次不同就清空缓存（全库失效）。"""
+        gen, ver = self._stamp_locked()
+        stamp = (gen, ver)
         if self._ver is None:
-            self._ver = ver
-        elif ver != self._ver:
-            self._ver = ver
+            self._ver = stamp
+        elif stamp != self._ver:
+            self._ver = stamp
             self._cache.clear()
-        return ver
+        return stamp
 
     def _evict_locked(self) -> None:
         while len(self._cache) > self._max:

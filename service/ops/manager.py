@@ -37,6 +37,8 @@ class Manager:
                  db_path: Path | None = None):
         self.states = {s.name: s for s in states}
         self.order = [s.name for s in states]
+        # 自己建的 bag 就自己负责关（面板服务持有 sqlite 连接）
+        self._owns_services = services is None
         if services is None:
             # 统一装配：模块端口 + 面板服务（与 Web 走同一个函数）
             from service.assembly import build_services
@@ -414,6 +416,17 @@ class Manager:
         self._set(name, StateStatus.PENDING.value, None)
         return {"ok": True, "state": name, "status": "pending"}
 
+    def close(self) -> None:
+        """释放自己创建的服务（`panels` 的观察连接）。
+
+        外部传入的 bag 不归这里管——Web 那份由应用退出时关闭。
+        """
+        if not self._owns_services:
+            return
+        panels = self.services.get("panels")
+        if panels is not None and hasattr(panels, "close"):
+            panels.close()
+
 
 def run_cli() -> int:
     import argparse
@@ -434,19 +447,21 @@ def run_cli() -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     mgr = Manager(STATES, build_services(), DB_PATH)
-
-    if a.status:
-        print(json.dumps(mgr.status(), ensure_ascii=False, indent=2))
+    try:
+        if a.status:
+            print(json.dumps(mgr.status(), ensure_ascii=False, indent=2))
+            return 0
+        if a.ack:
+            print(json.dumps(mgr.ack(a.ack, a.action), ensure_ascii=False))
+            return 0
+        if a.reset:
+            print(json.dumps(mgr.reset(a.reset), ensure_ascii=False))
+            return 0
+        res = mgr.run(only=[x.strip() for x in a.only.split(",")] if a.only else None)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
-    if a.ack:
-        print(json.dumps(mgr.ack(a.ack, a.action), ensure_ascii=False))
-        return 0
-    if a.reset:
-        print(json.dumps(mgr.reset(a.reset), ensure_ascii=False))
-        return 0
-    res = mgr.run(only=[x.strip() for x in a.only.split(",")] if a.only else None)
-    print(json.dumps(res, ensure_ascii=False, indent=2))
-    return 0
+    finally:
+        mgr.close()
 
 
 if __name__ == "__main__":

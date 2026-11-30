@@ -82,6 +82,18 @@ app.state.templates = templates
 app.state.services = build_services()        # 模块端口 + 面板服务（见 service/assembly.py）
 
 
+@app.on_event("shutdown")
+def _close_services() -> None:
+    """应用退出时释放面板服务持有的观察连接。
+
+    Web 创建的每个 `Manager` 共用这份 bag，所以关闭责任留在应用层；
+    `Manager.close()` 只管它自己建的那份（运维 CLI / 默认构造）。
+    """
+    panels = app.state.services.get("panels")
+    if panels is not None and hasattr(panels, "close"):
+        panels.close()
+
+
 def _refresh_template_paths() -> None:
     loader = templates.env.loader
     if loader is not None and hasattr(loader, "searchpath"):

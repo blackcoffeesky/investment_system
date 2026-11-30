@@ -190,3 +190,45 @@ def test_eviction_when_over_capacity():
     assert build.calls["n"] == before
     svc.get_data("p", start="2026-01-01")     # 已被淘汰 → 重建
     assert build.calls["n"] == before + 1
+
+# ---------------------------------------------------------------- 4. 重连（回归）
+def test_reconnect_clears_cache_so_next_read_sees_new_value():
+    """重连后旧缓存不能残留。
+
+    旧连接缓存了值 1；重连拿到的新连接 `data_version` 可能**恰好相同**，
+    只重建连接不清缓存的话，下一次读取会一直返回 1。
+    """
+    db = _tmp_db()
+    build = _reader(db)
+    svc = _svc(db, build)
+
+    first = svc.get_data("p")
+    assert float(first["close"].iloc[-1]) == 10.0
+
+    _commit_other_process(db, "INSERT INTO px VALUES ('2026-01-04', 13.0);")
+    svc.reconnect()                      # 模拟观察连接失效后重建
+
+    nxt = svc.get_data("p")
+    assert len(nxt) == 2, nxt
+    assert float(nxt["close"].iloc[-1]) == 13.0
+
+
+def test_build_started_before_reconnect_cannot_publish():
+    """重连前开始的慢构建不能按旧代次发布。"""
+    db = _tmp_db()
+    inner = _reader(db)
+    calls = {"n": 0}
+
+    def build_then_reconnect(panel, *, start=None, end=None):
+        df = inner(panel, start=start, end=end)
+        calls["n"] += 1
+        if calls["n"] == 1:              # 第一次构建期间连接重建
+            svc.reconnect()
+        return df
+
+    svc = _svc(db, build_then_reconnect)
+
+    out = svc.get_data("p")
+    assert calls["n"] == 2, "旧代次的结果必须被丢弃并重试"
+    assert len(out) == 1
+    assert svc.stats()["entries"] == 1

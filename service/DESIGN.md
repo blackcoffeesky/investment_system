@@ -106,7 +106,8 @@ app._manager()          → 复用 app.state.services（不再自建）
 |---|---|
 | 键 | `(panel, start, end)`——一个 `PanelService` 实例只绑定**一个库文件**，键里不用带库 |
 | 容量 | `DEFAULT_MAX_ENTRIES = 4`（日/月频 × 2 资产），满时淘汰最久未用 |
-| 版本 | `PRAGMA data_version`，一个**只读它的独立连接**（`check_same_thread=False` + 锁） |
+| 版本 | `(连接代次, PRAGMA data_version)`，一个**只读它的独立连接**（`check_same_thread=False` + 锁） |
+| 连接失效 | 自动重连 = **代次 +1 且清空缓存**；新旧连接的 `data_version` 可能恰好相同，只重连不清缓存会让旧值一直"看起来有效" |
 | 失效边界 | 观察连接看到 `data_version` 变化 → **清空本实例全部面板**（全库失效，不按表） |
 | 命中返回 | 副本（调用方改返回值不影响缓存） |
 | `fresh=True` | 跳过命中检查，仍做构建前后的版本核对 |
@@ -123,13 +124,20 @@ app._manager()          → 复用 app.state.services（不再自建）
 锁内：再读版本 → 相同才发布；不同则丢弃本次、重试一次；再冲突就报错
 ```
 
-这样**慢请求不会把旧面板放回缓存**（旧结果即使更晚完成也会被版本号否掉）。
+这样**慢请求不会把旧面板放回缓存**（旧结果即使更晚完成也会被版本号否掉），
+重连前开始的构建同样无法按旧代次发布。
+
+**生命周期**：`PanelService.close()` 释放观察连接。Web 在应用退出时关（`app.py` 的
+`shutdown` 钩子，Web 创建的每个 `Manager` 共用同一份 bag，所以关闭责任在应用层）；
+运维 CLI 在 `run_cli()` 的 `finally` 里关；`Manager(services=None)` 自建的那份由
+`Manager.close()` 关，外部传入的 bag 不归它管。
 
 **已知边界**：
 
 - 运行中**整库替换**（部署时换 `.sqlite` 文件）后，观察连接仍指向旧文件 →
   需重启服务。这是运维操作约定，不是 bug。
 - 不做按表失效、TTL、mtime 校验、请求合并——等有性能数据再说。
+- 观察连接重建（如库文件被换、连接异常）→ 代次 +1、缓存清空；正在进行的构建会被代次否掉。
 - `freshness()` 直接转发，不进缓存（本身是一次轻查询）。
 - 模块自己的 CLI 仍可直接调 adapter（CLI 是另一个装配点）；`service` 的
   `panels.get_data(..., fresh=True)` 保留。
