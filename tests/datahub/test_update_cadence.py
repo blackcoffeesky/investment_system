@@ -269,3 +269,87 @@ def test_partial_reported_when_column_lands_empty():
     row = df.iloc[0]
     assert row["status"] == "ok"
     assert "m1_yoy" in (row["partial"] or []) or "仍未覆盖" in str(row["msg"]), row
+
+
+def test_empty_after_partial_failures_is_not_unchanged():
+    """**有标的抓取失败、最终返回空** → 不算 `unchanged`、不推进 `sync_log`、下次仍试。
+
+    `share_change()` 会吞掉个别标的异常继续跑；没收到数据时返回空表——即使有失败。
+    这种情况**不能**当成"确认无新增"（那会把失败永久节流掉）。
+    """
+    db = _fresh_db()
+    calls: list[str] = []
+
+    def src(**_):
+        calls.append("ran")
+        return pd.DataFrame()          # 内部有标的失败 → 空
+
+    _seed(db, [("shares_history", "SPARSE", "", 0, "")])
+    try:
+        src_obj = U.Source("shares_history", src, {}, shape="long", min_interval_days=90)
+        df = _run(db, [src_obj], only=["shares_history"], today="2026-11-20")
+        con = sqlite3.connect(str(db))
+        synced = con.execute(
+            "SELECT COUNT(*) FROM sync_log WHERE name='shares_history'").fetchone()[0]
+        con.close()
+        df2 = _run(db, [src_obj], only=["shares_history"], today="2026-11-20")
+    finally:
+        db.unlink(missing_ok=True)
+    assert df.iloc[0]["status"] == "跳过", df.iloc[0]
+    assert df.iloc[0]["status"] != "无新增"
+    assert synced == 0, "空结果不该推进 sync_log（失败标的要能重试）"
+    assert len(calls) == 2, f"第二次仍应尝试，实际调用 {len(calls)} 次"
+
+
+def test_multi_table_partial_commit_is_reported_honestly():
+    """第一表提交成功、第二表写失败 → 报 `committed` / `rows`（不是 0）/ `partial`。
+
+    从**另一条连接**读最终落库状态，确认：第一表在、第二表不在、`sync_log` 未推进。
+    """
+    db = _fresh_db()
+    _seed(db, [("m1_yoy", "M", "2026-09-30", 0, ""), ("m1_level", "M", "2026-09-30", 0, "")])
+
+    def src(**_):
+        return pd.DataFrame({"m1_yoy": pd.Series([1.0], index=pd.DatetimeIndex(["2026-10-31"])),
+                             "m1_level": pd.Series([2.0], index=pd.DatetimeIndex(["2026-10-31"]))})
+
+    orig_write = U._write
+
+    def flaky_write(con, table, obj, end=None):
+        if table == "m1_level":                 # 第二表：写入后、提交前失败
+            raise sqlite3.OperationalError("simulated commit failure")
+        return orig_write(con, table, obj, end)
+
+    try:
+        U._write = flaky_write                  # type: ignore[assignment]
+        df = _run(db, [U.Source("m1_yoy|m1_level", src, {}, shape="auto")],
+                  only=["m1_yoy"], today="2026-11-20")
+    finally:
+        U._write = orig_write                   # type: ignore[assignment]
+
+    row = df.iloc[0]
+    con = sqlite3.connect(str(db))             # **另一条连接**看最终落库状态
+    try:
+        first = con.execute("SELECT COUNT(*) FROM m1_yoy").fetchone()[0]
+        second = con.execute("SELECT COUNT(*) FROM m1_level").fetchone()[0]
+        synced = con.execute("SELECT COUNT(*) FROM sync_log").fetchone()[0]
+    finally:
+        con.close()
+        db.unlink(missing_ok=True)
+
+    assert row["status"] == "失败", row
+    assert row["committed"] == {"m1_yoy": 1}, row["committed"]
+    assert int(row["rows"]) == 1, f"失败时 rows 应是已提交行数，不是 0：{row['rows']}"
+    assert "m1_level" in row["partial"], row["partial"]
+    assert first == 1 and second == 0, (first, second)
+    assert synced == 0, "部分提交不能推进 sync_log，否则重试被节流压掉"
+
+    # 下次调用仍会补第二表（metadata 只到 9 月 → 仍落后）
+    db2 = _fresh_db()
+    try:
+        _seed(db2, [("m1_yoy", "M", "2026-10-31", 0, ""), ("m1_level", "M", "2026-09-30", 0, "")])
+        df2 = _run(db2, [U.Source("m1_yoy|m1_level", src, {}, shape="auto")],
+                   only=["m1_yoy"], today="2026-11-20")
+        assert "m1_level" in (df2.iloc[0]["triggered_by"] or []), df2.iloc[0]
+    finally:
+        db2.unlink(missing_ok=True)

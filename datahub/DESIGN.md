@@ -599,6 +599,12 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
   datahub 只 import、**不再定义**——曾因同名函数覆盖（`trading_days` 两份），
   17 张日频表的缺口检查整体失效而页面只显示一条"日历失败"。
 
+### 13.3.0 `data_health()` 的定位
+
+`data_health()` **返回已登记数据表的覆盖情况与新鲜度判定**（每表一行）：
+`ok` / `watch` / `alarm` = "已覆盖" / "落后但在宽限内" / "该报了"。
+**消息级别、阻塞与静音由调用方决定**——数据层只给判定，不做通知策略。
+
 ### 13.3 `check.run()` 的报告
 
 `run(path, recent_days=90, today=None) -> DataFrame`，每行带 `status`：
@@ -661,6 +667,14 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
   （下次仍会重试）。
 - **`sync_log` 只在真正提交成功、或明确确认无新增时推进**；空结果（原因未确认）、失败、
   部分写入都**不推进**——否则"盘中返回空"会被永久压住。
+- **空结果默认 = `跳过`（原因未确认）**：`declares_unchanged` 只有"源能**证明**没有新增"时才开。
+  例：`share_change()` 会吞掉个别标的异常继续跑，**有失败时也返回空**——那种空不能被当成
+  "确认无新增"，否则失败标的会被节流永久压掉。所以 `shares_history` **不开**这个开关。
+- **`committed`（新字段）**：表 → 本次**真正 commit 成功**的行数。多表源逐表 commit，
+  第二表失败时第一表已落库 → `status=失败`、`rows`=**已提交行数合计**（不是 0）、
+  `committed={"m1_yoy": 2}`、`partial=["m1_level"]`（仍未覆盖）。
+  `committed` 与 `partial` **不混用**：前者是"已写进去的"，后者是"还没补齐的"。
+  失败时 `rollback()` 当前未提交的写入，保留已提交的表；`sync_log` 不推进（下次重试）。
 
 ### 13.4.5 `--force` 的边界
 

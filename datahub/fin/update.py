@@ -513,29 +513,50 @@ def run(start: str = "2000-01-01", end: str | None = None,
                 if lack:
                     raise KeyError(f"{s.func.__name__} 返回的列里没有 {lack}；"
                                    f"实际列 {list(obj.columns)}")
-                written: list[str] = []
-                per_rows: dict[str, int] = {}
+                committed: dict[str, int] = {}     # 本次**真正 commit 成功**的表 → 行数
                 try:
                     for t in tables:
                         if dry_run:
                             print(f"  [dry] {t:22s} single {len(obj[t].dropna()):5d} 行  "
                                   f"{s.func.__name__}#{t}")
-                            per_rows[t] = int(len(obj[t].dropna()))
+                            committed[t] = int(len(obj[t].dropna()))
                         else:
-                            per_rows[t] = _write(con, t, obj[t], end)
+                            committed[t] = _write(con, t, obj[t], end)
                             con.commit()          # 逐表提交：后表失败时前表已落库
-                            written.append(t)
-                            print(f"  {t:22s} single +{per_rows[t]:5d} 行  {s.func.__name__}#{t}")
-                except Exception:
-                    # 部分写入：已提交的表算写入、未写的进 partial，整体记失败、**不推进节流**
-                    raise
+                            print(f"  {t:22s} single +{committed[t]:5d} 行  {s.func.__name__}#{t}")
+                except Exception as exc:  # noqa: BLE001
+                    # **部分提交**：已 commit 的表留着，回滚当前未提交的写入，
+                    # 如实报 `committed` / `rows`（失败时也带上已提交的行数），
+                    # `partial` 仍是"仍未覆盖"的表；**不推进 sync_log**（下次重试）。
+                    try:
+                        con.rollback()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    from datahub.fin.retry import classify_error
+
+                    done = sum(committed.values())
+                    partial = _still_behind(con, tables, today)
+                    msg = (f"部分提交：已写入 {'、'.join(f'{k}={v}' for k, v in committed.items()) or '无'}；"
+                           f"失败 {type(exc).__name__}: {str(exc)[:100]}")
+                    results.append({"table": s.table, "status": "失败", "rows": done,
+                                    "msg": msg, "kind": classify_error(exc),
+                                    "tables": tables, "triggered_by": triggered,
+                                    "committed": committed, "partial": partial,
+                                    "_called": True})
+                    print(f"  {s.table:22s} 失败（部分提交 {done} 行）  {msg}")
+                    if not dry_run:
+                        MISSING_DIR.mkdir(parents=True, exist_ok=True)
+                        with (MISSING_DIR / "update_failures.log").open(
+                                "a", encoding="utf-8") as f:
+                            f.write(f"[{pd.Timestamp.now():%Y-%m-%d %H:%M}] {s.table}\t{msg}\n")
+                    continue
                 if not dry_run:
                     _apply_note(con, s, tables)
                     for t in tables:
                         _mark_synced(con, t)
                 partial = [] if dry_run else _still_behind(con, tables, today)
                 results.append({"table": s.table, "status": "dry" if dry_run else "ok",
-                                "rows": sum(per_rows.values()),
+                                "rows": sum(committed.values()), "committed": committed,
                                 "msg": f"拆分为 {len(tables)} 表；" +
                                        ("仍未覆盖：" + "、".join(partial) if partial else "全部覆盖"),
                                 "tables": tables, "triggered_by": triggered,
