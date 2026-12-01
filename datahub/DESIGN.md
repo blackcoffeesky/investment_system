@@ -69,7 +69,12 @@ datahub/
 │   │   ├── guard.py       写库守卫 write_guard（"这个交易日能不能写"）
 │   │   ├── share_events.py 股本变动事件（巨潮）：代码映射 + 规范化 + 增量源
 │   │   └── other.py       FRED / CFTC / 黄金与地缘 JSON / 手工 CSV
-│   ├── check.py           完整性检查（缺口 / 新鲜度 / 主键）；日历在 shared
+│   ├── check/
+│   │   ├── __init__.py    数据检查与缺口确认的公开入口
+│   │   ├── coverage.py    覆盖与新鲜度、冻结判定、稀疏表年龄配置
+│   │   ├── integrity.py   历史缺口、非交易日、重复周期和 EAV 扫描
+│   │   ├── acknowledgements.py  缺口确认记录及周期匹配
+│   │   └── __main__.py    完整性检查和缺口确认 CLI
 │   ├── retry.py           失败分类 transient/structural + 临时故障重试
 │   ├── derive.py          派生量（市场宽度 / 年度股息率），**不落表**、不注册成源
 │   ├── write.py           单值 upsert（intake 用）
@@ -95,7 +100,9 @@ datahub/
 | `fin/sources/other.py` | FRED / CFTC / 黄金与地缘 JSON / 手工 CSV | `sources/__init__` |
 | `fin/sources/__init__.py` | `SOURCES` 注册表（唯一事实来源） | update / port |
 | `fin/update.py` | "怎么写"（四种 kind + 元数据 + 该不该跑 + 逐批落库的 `backfill`） | 人 / 服务层 / port |
-| `fin/check.py` | 查：`find_gaps`（洞 + 尾部 + 非交易日）/ `freshness`（stale/overdue）/ 主键重复 | 状态机 / 人 / port |
+| `fin/check/coverage.py` | `data_health` / `freshness` 读取覆盖与新鲜度 | DataPort |
+| `fin/check/integrity.py` | `run` 扫描完整性，`find_gaps` 提供原始缺口事实 | `fin.run_check` / Fuyao / CLI |
+| `fin/check/acknowledgements.py` | 查询、登记和匹配已确认的缺口 | `fin.missing` / 完整性扫描 / CLI |
 | `fin/retry.py` | `classify_error` / `call_with_retry`（transient 才重试） | `update` |
 | `fin/sources/share_events.py` | 股本变动事件：`to_prefixed` / `normalize_events` / `shares_history_events`（**口径只此一份**） | intake / `sources/__init__` |
 | `fin/intake/shares.py` | 首次回填：`data/股本数据/*.csv` → `shares_history` | 人 |
@@ -104,6 +111,10 @@ datahub/
 | `fin/intake/` | 手工源解析 + 一次性建库脚本 | `web/routes.py` / 人 |
 | `ops/store.py` | 运维状态持久化 | Manager |
 | `web/routes.py` | `/data` 页：清单 + 上传 + 录一个数 | `service.registry` |
+
+完整性扫描使用覆盖模块的连接构造、冻结规则、时间规范化和稀疏表年龄配置，
+并使用缺口确认模块的查询和周期匹配。缺口确认复用同一连接构造。交易日历位于
+`shared/utils/trading_calendar.py`。调用方从 `datahub.fin.check` 导入公开入口。
 
 **隔离原则**：`ops` 不 import `service`（消息以 dict 传入）；
 `fin.tables()` 只读 `metadata`，所以 `ops_*` 永远不会混进金融表清单。
@@ -213,7 +224,7 @@ d = read("csi_all")           # DataFrame
 | 新的 long/static 表 | `read.py` 的 `LONG_SCHEMAS` / `STATIC_SCHEMAS` 登记列与类型 |
 | 新手工源 | `intake/parsers/` 加解析函数 → `registry.py` 注册一行 |
 | 新元信息字段 | `schema.py` 的 `METADATA_DDL` + `update._ensure_meta` + `_apply_note` |
-| 新市场日历 | `check._MARKET_ALIAS` |
+| 新市场日历 | `shared/utils/trading_calendar.py` |
 
 **都不要改 `fin/read.py` 的公开函数签名**——读接口是稳定契约，改了所有消费方都要跟着动。
 
@@ -791,7 +802,7 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
 | `shares_history` | **180 天** | 巨潮正常季度内有新增；半年没动静一定是源坏了 |
 | 其它 SPARSE 表 | 90 天（兜底） | `SPARSE_MAX_AGE_DEFAULT` |
 
-实现：`check.SPARSE_MAX_AGE`（表级字典）+ `find_gaps` 的 SPARSE 分支；
+实现：`check.coverage.SPARSE_MAX_AGE`（表级字典）+ `find_gaps` 的 SPARSE 分支；
 `run()` 报 `最新停在 X，超过 180 天未更新`。**改阈值也改 `metadata.note`**（人看得到）。
 
 ### 18.4 首次回填 vs 增量

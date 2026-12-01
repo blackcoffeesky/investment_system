@@ -19,7 +19,7 @@ from pathlib import Path
 import pandas as pd
 
 from datahub.core.schema import DATA_DDL, EAV_TABLES
-from datahub.fin.check import _check_eav, _eav_expected_period
+from datahub.fin.check.integrity import _check_eav, _eav_expected_period
 
 
 def _fixture(dups: bool = False) -> sqlite3.Connection:

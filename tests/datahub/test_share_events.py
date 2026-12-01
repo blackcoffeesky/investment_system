@@ -110,12 +110,10 @@ def test_manual_cadence_is_not_frozen():
     `enabled=False` 的 `shares_history` 被当成冻结表跳过 → 它的"180 天过时"规则
     **永远不可能触发**（守卫形同虚设，比没有守卫更糟：你以为它在看着）。
     """
-    import importlib
-
-    C = importlib.import_module("datahub.fin.check")
+    from datahub.fin.check.coverage import _frozen_tables
     from datahub.fin.sources import SOURCES
 
-    frozen = C._frozen_tables()
+    frozen = _frozen_tables()
     # ① 手动节奏的表**不能**在冻结集里
     manual = {t for s in SOURCES if not s.enabled and not s.frozen
               for t in s.table.split("|")}

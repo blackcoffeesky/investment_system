@@ -1,4 +1,4 @@
-"""日更守卫 + 缺口检查（**源无关**，住在 `fin/check.py`）。
+"""日更守卫 + 缺口检查（**源无关**，住在 `fin/check/`）。
 
 2026-11-21 的事故链：
 - `stock_daily` **独缺 11-19**（11-18、11-20 都在）→ `MAX(date)` 看不出来；
@@ -18,10 +18,10 @@ from pathlib import Path
 import pandas as pd
 
 from datahub.core.schema import DATA_DDL
-from datahub.fin import check as C
-from datahub.fin.check import find_gaps, is_trading_day
+from datahub.fin.check import find_gaps
 from datahub.fin.sources.guard import write_guard
 from datahub.fin.sources import fuyao as F
+from shared.utils.trading_calendar import is_trading_day, trading_days
 
 
 def _now(s: str) -> pd.Timestamp:
@@ -57,7 +57,7 @@ def test_find_gaps_catches_hole_in_the_middle():
 
 def test_find_gaps_empty_when_table_complete():
     if True:
-        days = C.trading_days("2026-10-01", "2026-11-20")
+        days = trading_days("2026-10-01", "2026-11-20")
         db = _db_with(days)
         assert find_gaps("t", lookback=10, today="2026-11-21 16:00", path=db)["missing"] == []
         db.unlink()
@@ -98,19 +98,18 @@ def test_write_guard_allows_a_fresh_trading_day():
 def test_guard_and_calendar_have_single_home():
     """判定逻辑**只能有一份**（AGENTS §4）。fuyao 只许调用，不许自己实现。
 
-    2026-11-22 定下的家：日历 → `shared.utils.trading_calendar`；
-    `find_gaps` → `fin/check.py`；`write_guard` → `sources/guard.py`。
+    交易日历来自 `shared.utils.trading_calendar`，缺口检查和写入保护各有独立入口。
     """
     from datahub.fin import check as C2
+    from datahub.fin.check import coverage, integrity
     from datahub.fin.sources import guard as G
 
-    assert hasattr(C2, "find_gaps"), "find_gaps 应该在 fin/check.py"
+    assert hasattr(C2, "find_gaps"), "find_gaps 应该在 fin/check"
     assert hasattr(G, "write_guard"), "write_guard 应该在 sources/guard.py"
-    assert not hasattr(C2, "write_guard"), "write_guard 不该留在 check.py（那是写库概念）"
-    for name in ("trading_days", "expected_periods", "is_trading_day",
-                 "last_closed_trading_day"):
-        assert getattr(C2, name).__module__ == "shared.utils.trading_calendar", \
-            f"{name} 应该来自 shared.utils.trading_calendar"
+    assert not hasattr(C2, "write_guard"), "write_guard 不该放在 fin/check（那是写库概念）"
+    for calendar_fn in (coverage.trading_days, coverage.last_closed_trading_day,
+                        integrity.expected_periods, integrity.last_closed_trading_day):
+        assert calendar_fn.__module__ == "shared.utils.trading_calendar"
     for name in ("daily_write_guard", "_is_trading_day", "trading_days_between"):
         assert not hasattr(F, name), f"fuyao.py 里不该再有自己的 {name}（会漂）"
 
@@ -183,7 +182,7 @@ def test_find_gaps_agrees_with_check_run():
     db = Path(tempfile.gettempdir()) / "dh_gap_agree.sqlite"
     if db.exists():
         db.unlink()
-    days = [str(d.date()) for d in C.trading_days("2026-11-02", "2026-11-20")]
+    days = [str(d.date()) for d in trading_days("2026-11-02", "2026-11-20")]
     days = days[-10:]                    # 只看最近 10 个交易日，洞（11-11/12）在里面
     holes = [d for d in days if d in ("2026-11-11", "2026-11-12")]
     assert len(holes) == 2, "前提：11-11/11-12 是交易日"
@@ -221,7 +220,7 @@ def test_check_run_marks_calendar_failure_separately():
     from datahub.fin.check import run
 
     # 造一个洞（这样 run() 至少有一行输出；空报告没有 status 列）
-    days = [str(d.date()) for d in C.trading_days("2026-11-02", "2026-11-20")]
+    days = [str(d.date()) for d in trading_days("2026-11-02", "2026-11-20")]
     db = _db_with([d for d in days if d != "2026-11-19"])
     rows = run(path=db, today="2026-11-21 16:00")
     assert "status" in rows.columns, "check.run 必须带 status 列"
@@ -252,7 +251,7 @@ def test_find_gaps_quarterly_reports_missing_period():
 
 def test_find_gaps_reports_stale_tail():
     """**尾部**：表停在 11-13、应到 11-20 → `stale` 报出来（**不套 lag_days**）。"""
-    days = [d for d in C.trading_days("2026-10-01", "2026-11-20")
+    days = [d for d in trading_days("2026-10-01", "2026-11-20")
             if str(d.date()) <= "2026-11-13"]
     db = _db_with(days)
     g = find_gaps("t", lookback=10, today="2026-11-21 16:00", path=db)
@@ -284,7 +283,8 @@ def test_run_skips_frozen_tables():
     和 `cpi_yoy`（正常源，真缺数）→ `run()` **只报后者**。
     """
     from datahub.core.schema import DATA_DDL
-    from datahub.fin.check import _frozen_tables, run
+    from datahub.fin.check import run
+    from datahub.fin.check.coverage import _frozen_tables
 
     assert "industrial_yoy" in _frozen_tables(), "前提：industrial_yoy 是冻结源"
     assert "cpi_yoy" not in _frozen_tables(), "前提：cpi_yoy 不是冻结源"
@@ -317,7 +317,7 @@ def test_find_gaps_reports_non_trading_rows():
     背景：服务器上曾有 5,572 行 `2026-11-22`（周日）的 `stock_daily`，是守卫补上之前
     写进去的。**守卫是"写入前拦"，已入库的脏数据它不清也报不出来**，所以要有这条检查。
     """
-    days = [str(d.date()) for d in C.trading_days("2026-11-02", "2026-11-20")]
+    days = [str(d.date()) for d in trading_days("2026-11-02", "2026-11-20")]
     # 窗口 = [start, 最后一个已收盘交易日] = ...~11-20；塞一个窗口内的周六（11-14）
     db = _db_with(days + ["2026-11-14"])
     g = find_gaps("t", lookback=20, today="2026-11-21 16:00", path=db)
@@ -333,7 +333,7 @@ def test_non_trading_uses_exchange_calendar_not_weekday():
     # 只断言"日历判定的结论被采用"：把日历认为非交易日的日期塞进表，必须被抓
     day = "2026-11-14"                                        # 周六（非交易日）
     assert is_trading_day(day) is False
-    days = [str(d.date()) for d in C.trading_days("2026-11-02", "2026-11-20")]
+    days = [str(d.date()) for d in trading_days("2026-11-02", "2026-11-20")]
     db = _db_with(days + [day])
     g = find_gaps("t", lookback=20, today="2026-11-21 16:00", path=db)
     assert day in g["non_trading"], g["non_trading"]
@@ -383,8 +383,7 @@ def test_sparse_table_uses_its_own_max_age():
 
     `shares_history` 配 180 天（巨潮正常季度内有新增）；没登记的表用 90 天兜底。
     """
-    from datahub.fin.check import (SPARSE_MAX_AGE, SPARSE_MAX_AGE_DEFAULT,
-                                    find_gaps)
+    from datahub.fin.check.coverage import SPARSE_MAX_AGE, SPARSE_MAX_AGE_DEFAULT
 
     assert SPARSE_MAX_AGE.get("shares_history") == 180
     assert SPARSE_MAX_AGE_DEFAULT == 90
