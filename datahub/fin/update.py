@@ -341,8 +341,8 @@ def run(start: str = "2000-01-01", end: str | None = None,
             if s.frozen:
                 print(f"  [warn] {s.table} 标记为「有意停更」（frozen=True），仍按你的点名执行")
 
-    from datahub.core.conn import connect as _connect
-    con = None if dry_run else _connect()
+    # 用**模块级** `connect`（与 `backfill` 一致）：测试只需 patch 一个目标。
+    con = None if dry_run else connect()
     if con is not None:
         con.executescript(DATA_DDL)
         # **源跑之前先建表**：源可能要读"库里最新日期"做增量，干净库上表还不存在

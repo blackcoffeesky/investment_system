@@ -28,11 +28,26 @@ def _con():
 
 
 def test_write_functions_take_caller_connection_and_do_not_commit():
-    """写函数**不提交**：`rollback()` 后数据必须消失。"""
-    con = _con()
-    W.write_frame("t", pd.Series([1.0], index=pd.DatetimeIndex(["2026-11-20"])),
-                  db_path=None)  # 走自己的事务（服务层入口）——不受影响
-    con.close()
+    """写函数**不提交**：`rollback()` 后数据必须消失。
+
+    ⚠️ `write_frame(db_path=None)` 会连**生产库**（默认值就是它）——
+    这里必须显式给临时库，否则测试会往真库写（2026-12-01 发生过）。
+    """
+    import tempfile
+    import uuid
+    from pathlib import Path
+
+    tmp = Path(tempfile.gettempdir()) / f"wm_{uuid.uuid4().hex[:6]}.sqlite"
+    con0 = sqlite3.connect(str(tmp))
+    con0.executescript(DATA_DDL)
+    con0.execute("CREATE TABLE t (date TEXT PRIMARY KEY, value REAL)")
+    con0.commit()
+    con0.close()
+    try:
+        W.write_frame("t", pd.Series([1.0], index=pd.DatetimeIndex(["2026-11-20"])),
+                      db_path=tmp)          # 显式临时库
+    finally:
+        tmp.unlink(missing_ok=True)
 
     con2 = _con()
     W.write_multi(con2, "t", pd.Series([1.0], index=pd.DatetimeIndex(["2026-11-20"])),

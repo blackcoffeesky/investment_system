@@ -37,15 +37,14 @@ def _fresh_db() -> Path:
 
 
 def _run(db: Path, sources: list, *, only: list[str], today: str = "2026-11-20", force=True):
-    import datahub.core.conn as conn_mod
 
-    orig_connect, orig_sources = conn_mod.connect, U.SOURCES
+    orig_connect, orig_sources = U.connect, U.SOURCES
     try:
-        conn_mod.connect = lambda *a, **k: orig_connect(db)      # type: ignore[assignment]
+        U.connect = lambda *a, **k: orig_connect(db)      # type: ignore[assignment]
         U.SOURCES = sources
         return U.run(only=only, today=today, force=force)
     finally:
-        conn_mod.connect = orig_connect                          # type: ignore[assignment]
+        U.connect = orig_connect                          # type: ignore[assignment]
         U.SOURCES = orig_sources
 
 

@@ -94,7 +94,6 @@ def test_run_retries_transient_then_succeeds():
     连接入口是 `datahub.core.conn.connect()`——它不读 `update.DB_PATH`，
     所以测试必须接管 `connect`，否则会写进默认库（`retry_probe` 就是这么留下的）。
     """
-    import datahub.core.conn as conn_mod
 
     db = Path(tempfile.gettempdir()) / f"dh_retry_{uuid.uuid4().hex[:8]}.sqlite"
     con = sqlite3.connect(str(db))
@@ -110,14 +109,14 @@ def test_run_retries_transient_then_succeeds():
             raise requests.exceptions.ConnectionError("首次抖动")
         return pd.Series([1.0, 2.0], index=pd.DatetimeIndex(["2026-11-20", "2026-11-21"]))
 
-    orig_sources, orig_connect = U.SOURCES, conn_mod.connect
+    orig_sources, orig_connect = U.SOURCES, U.connect
     try:
         U.SOURCES = [U.Source("retry_probe", flaky_source, {}, note="测试用")]
-        conn_mod.connect = lambda *a, **k: orig_connect(db)   # type: ignore[assignment]
+        U.connect = lambda *a, **k: orig_connect(db)   # type: ignore[assignment]
         df = U.run(start="2026-11-20", end="2026-11-21", force=True)
     finally:
         U.SOURCES = orig_sources
-        conn_mod.connect = orig_connect                       # type: ignore[assignment]
+        U.connect = orig_connect                       # type: ignore[assignment]
 
     try:
         assert state["n"] == 2, f"应该重试一次，实际调用 {state['n']} 次"

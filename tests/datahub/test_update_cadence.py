@@ -55,12 +55,11 @@ def _seed(db: Path, rows: list[tuple[str, str, str, int, str]]) -> None:
 
 
 def _run(db: Path, sources: list, *, only: list[str], today: str, force: bool = False):
-    import datahub.core.conn as conn_mod
 
-    connect = conn_mod.connect
+    connect = U.connect
     with (
         tempfile.TemporaryDirectory() as directory,
-        patch.object(conn_mod, "connect", lambda: connect(db)),
+        patch.object(U, "connect", lambda *a, **k: connect(db)),
         patch.object(U, "SOURCES", sources),
         patch.object(U, "MISSING_DIR", Path(directory) / "missing"),
     ):
@@ -361,7 +360,6 @@ def test_multi_table_partial_commit_is_reported_honestly():
 
 
 def test_multi_table_commit_failure_reports_only_persisted_rows_through_port():
-    import datahub.core.conn as conn_mod
 
     class FailingCommit(sqlite3.Connection):
         fail_next_commit = False
@@ -403,7 +401,7 @@ def test_multi_table_commit_failure_reports_only_persisted_rows_through_port():
 
         sources = [U.Source("m1_yoy|m1_level", source, {}, shape="auto")]
         with (
-            patch.object(conn_mod, "connect", connect),
+            patch.object(U, "connect", connect),
             patch.object(U, "SOURCES", sources),
             patch.object(U, "MISSING_DIR", db.parent / "missing"),
         ):

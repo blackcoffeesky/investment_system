@@ -82,6 +82,9 @@ def test_run_update_survives_empty_report():
             con.execute('CREATE TABLE "empty_probe" (date TEXT PRIMARY KEY, value REAL)')
 
         with (patch.object(conn, "DB_PATH", db),
+              # ⚠️ 必须把 **update 的 connect** 也指到临时库：只 patch DB_PATH 时，
+              # 真实 `connect()` 仍会落到生产库（历史上这里就是在写生产库）。
+              patch.object(U, "connect", lambda *a, **k: sqlite3.connect(db)),
               patch.object(U, "MISSING_DIR", Path(tmp) / "missing"),
               patch.object(U, "SOURCES", [U.Source("empty_probe", source, {}, enabled=True)])):
             report = get_port().run_update(only=["empty_probe"])

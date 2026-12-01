@@ -59,9 +59,12 @@ def test_share_change_on_clean_db_treats_missing_table_as_empty():
     把 `_share_change_one` 换成桩（不联网），只验证"取增量起点"那一步不炸，
     且起点回落到 `start`（说明它认为"库里一条都没有"）。
     """
-    import datahub.core.conn as conn_mod
 
     db = _fresh_db()
+    import datahub.core.conn as conn_mod
+
+    # `akshare.share_change` 里是 `from datahub.core.conn import connect`（函数内 import）
+    # → 必须 patch **模块属性**，不是 `U.connect`
     orig_connect = conn_mod.connect
     orig_one = A._share_change_one
     calls: list[tuple[str, str]] = []
@@ -79,7 +82,7 @@ def test_share_change_on_clean_db_treats_missing_table_as_empty():
         A._share_change_one = fake_one                          # type: ignore[assignment]
         df = A.share_change(start="1990-01-01", end="2026-11-29")
     finally:
-        conn_mod.connect = orig_connect                         # type: ignore[assignment]
+        conn_mod.connect = orig_connect                     # type: ignore[assignment]
         A._share_change_one = orig_one                          # type: ignore[assignment]
 
     try:
@@ -108,18 +111,22 @@ def test_run_creates_table_before_source_reads_it():
 
     import datahub.core.conn as conn_mod
 
-    orig_connect = conn_mod.connect
+    orig_connect = U.connect
+    orig_conn_mod = conn_mod.connect
     orig_sources = U.SOURCES
     try:
-        # `run()` 里是 `from datahub.core.conn import connect as _connect`（函数内 import），
-        # 所以要补丁**模块属性**，不是 `U._connect`
-        conn_mod.connect = lambda *a, **k: orig_connect(db)     # type: ignore[assignment]
+        # 两个目标都要 patch：
+        # - `run()` 用 **update 模块级** `connect`
+        # - 替身源里是 `from datahub.core.conn import connect`（函数内 import）→ 模块属性
+        U.connect = lambda *a, **k: orig_connect(db)          # type: ignore[assignment]
+        conn_mod.connect = lambda *a, **k: orig_conn_mod(db)  # type: ignore[assignment]
         U.SOURCES = [U.Source("shares_history", probe_source, {}, shape="long",
                               enabled=False)]
         df = U.run(only=["shares_history"], force=True, start="2026-11-27",
                    end="2026-11-27")
     finally:
-        conn_mod.connect = orig_connect                         # type: ignore[assignment]
+        U.connect = orig_connect                              # type: ignore[assignment]
+        conn_mod.connect = orig_conn_mod                      # type: ignore[assignment]
         U.SOURCES = orig_sources
     try:
         assert seen.get("rows") == 0, seen      # 表存在且为空（不是"不存在"）

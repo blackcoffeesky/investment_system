@@ -28,15 +28,14 @@ def _db() -> Path:
 
 
 def _run(db: Path, src: U.Source, *, only: list[str], today: str = "2026-11-20"):
-    import datahub.core.conn as cm
 
-    oc, os_ = cm.connect, U.SOURCES
+    oc, os_ = U.connect, U.SOURCES
     try:
-        cm.connect = lambda *a, **k: oc(db)
+        U.connect = lambda *a, **k: oc(db)
         U.SOURCES = [src]
         return U.run(only=only, today=today, force=True)
     finally:
-        cm.connect = oc
+        U.connect = oc
         U.SOURCES = os_
 
 
@@ -63,9 +62,7 @@ def test_commit_failure_after_write_reports_zero():
     def src(**_):
         return pd.Series([1.0, 2.0], index=pd.DatetimeIndex(["2026-11-19", "2026-11-20"]))
 
-    import datahub.core.conn as cm
-
-    oc = cm.connect
+    oc = U.connect
     state = {"wrapped": False}
 
     def fake_connect(*a, **k):
@@ -76,11 +73,11 @@ def test_commit_failure_after_write_reports_zero():
         return con
 
     try:
-        cm.connect = fake_connect                    # type: ignore[assignment]
+        U.connect = fake_connect                    # type: ignore[assignment]
         U.SOURCES = [U.Source("a_tbl", src, {}, shape="auto")]
         df = U.run(only=["a_tbl"], today="2026-11-20", force=True)
     finally:
-        cm.connect = oc                              # type: ignore[assignment]
+        U.connect = oc                              # type: ignore[assignment]
         U.SOURCES = []
     try:
         row = df.iloc[0]

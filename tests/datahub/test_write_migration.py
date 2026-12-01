@@ -41,15 +41,14 @@ def _snapshot(db: Path, tables: list[str]) -> dict:
 
 
 def _run(db: Path, sources: list, only: list[str], today: str = "2026-11-20"):
-    import datahub.core.conn as cm
 
-    oc, os_ = cm.connect, U.SOURCES
+    oc, os_ = U.connect, U.SOURCES
     try:
-        cm.connect = lambda *a, **k: oc(db)
+        U.connect = lambda *a, **k: oc(db)
         U.SOURCES = sources
         return U.run(only=only, today=today, force=True)
     finally:
-        cm.connect = oc
+        U.connect = oc
         U.SOURCES = os_
 
 
