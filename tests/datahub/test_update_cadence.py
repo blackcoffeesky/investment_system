@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import importlib
+import sys
 import sqlite3
 import tempfile
 import uuid
@@ -28,6 +29,7 @@ from datahub.core.schema import DATA_DDL
 from datahub.port import DataPort
 
 U = importlib.import_module("datahub.fin.update")
+W = importlib.import_module("datahub.fin.write")
 
 
 def _fresh_db() -> Path:
@@ -42,7 +44,7 @@ def _fresh_db() -> Path:
 def _seed(db: Path, rows: list[tuple[str, str, str, int, str]]) -> None:
     """(name, freq, end_date, lag_days, note) → metadata + 空表。"""
     con = sqlite3.connect(str(db))
-    U.ensure_tables(con, ["company"])
+    W.ensure_tables(con, ["company"])
     for name, freq, end, lag, _ in rows:
         con.execute(f'CREATE TABLE IF NOT EXISTS "{name}" (date TEXT PRIMARY KEY, value REAL)')
         con.execute("INSERT OR REPLACE INTO metadata(name, kind, freq, market, start_date, "
@@ -316,7 +318,7 @@ def test_multi_table_partial_commit_is_reported_honestly():
         return pd.DataFrame({"m1_yoy": pd.Series([1.0], index=pd.DatetimeIndex(["2026-10-31"])),
                              "m1_level": pd.Series([2.0], index=pd.DatetimeIndex(["2026-10-31"]))})
 
-    orig_write = U._write
+    orig_write = W.write_multi
 
     def flaky_write(con, table, obj, end=None):
         if table == "m1_level":                 # 第二表：写入后、提交前失败
@@ -324,11 +326,11 @@ def test_multi_table_partial_commit_is_reported_honestly():
         return orig_write(con, table, obj, end)
 
     try:
-        U._write = flaky_write                  # type: ignore[assignment]
+        W.write_multi = flaky_write                  # type: ignore[assignment]
         df = _run(db, [U.Source("m1_yoy|m1_level", src, {}, shape="auto")],
                   only=["m1_yoy"], today="2026-11-20")
     finally:
-        U._write = orig_write                   # type: ignore[assignment]
+        W.write_multi = orig_write                   # type: ignore[assignment]
 
     row = df.iloc[0]
     con = sqlite3.connect(str(db))             # **另一条连接**看最终落库状态
@@ -377,7 +379,7 @@ def test_multi_table_commit_failure_reports_only_persisted_rows_through_port():
             index=pd.DatetimeIndex(["2026-10-31"]),
         )
 
-    write = U._write
+    write = W.write_multi
 
     def arm_after_write(con, table, obj, end=None):
         rows = write(con, table, obj, end)
@@ -406,7 +408,7 @@ def test_multi_table_commit_failure_reports_only_persisted_rows_through_port():
             patch.object(U, "MISSING_DIR", db.parent / "missing"),
         ):
             with patch.object(U, "run", partial(U.run, today="2026-11-20")):
-                with patch.object(U, "_write", arm_after_write):
+                with patch.object(W, "write_multi", arm_after_write):
                     report = DataPort().run_update(only=["m1_yoy"])
 
                 reader = sqlite3.connect(db)

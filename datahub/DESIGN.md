@@ -107,7 +107,7 @@ datahub/
 | `fin/sources/share_events.py` | 股本变动事件：`to_prefixed` / `normalize_events` / `shares_history_events`（**口径只此一份**） | intake / `sources/__init__` |
 | `fin/intake/shares.py` | 首次回填：`data/股本数据/*.csv` → `shares_history` | 人 |
 | `fin/derive.py` | 派生量现算（市场宽度 / 年度股息率），不建表、不注册成源 | port / 脚本 |
-| `fin/write.py` | 单值/整表写入（手工录入页用） | `web/routes.py` |
+| `fin/write.py` | **所有表写入的实现**：`write_multi` / `write_long` / `write_static` / `write_eav` / `ensure_tables`（**接收连接、不提交**）+ 服务层入口 `upsert_single` / `write_frame`（自有事务） | `update` / `intake` / `web/routes.py` |
 | `fin/intake/` | 手工源解析 + 一次性建库脚本 | `web/routes.py` / 人 |
 | `ops/store.py` | 运维状态持久化 | Manager |
 | `web/routes.py` | `/data` 页：清单 + 上传 + 录一个数 | `service.registry` |
@@ -704,8 +704,8 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
 
 ### 13.5.1 两个单元，一个提交者
 
-`run()` 是**唯一提交者**。写库函数本身**不提交**（有 `commit=` 关键字，默认 `True`
-供外部独立调用）：
+写入的**实现**在 `fin/write.py`（接收连接、**不提交**）；**提交者**是 `run()` / `backfill()` /
+`intake.cli` / 服务层写入口。`write.py` 里只有 `upsert_single` / `write_frame` 自带事务（它们被 service/intake 直接调用）：
 
 | 单元 | 内容 | 提交点 |
 |---|---|---|

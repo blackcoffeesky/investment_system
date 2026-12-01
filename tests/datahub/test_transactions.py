@@ -21,13 +21,14 @@ import pandas as pd
 from datahub.core.schema import DATA_DDL
 
 U = importlib.import_module("datahub.fin.update")
+W = importlib.import_module("datahub.fin.write")
 
 
 def _fresh_db() -> Path:
     db = Path(tempfile.gettempdir()) / f"dh_tx_{uuid.uuid4().hex[:8]}.sqlite"
     con = sqlite3.connect(str(db))
     con.executescript(DATA_DDL)
-    U.ensure_tables(con, ["company"])
+    W.ensure_tables(con, ["company"])
     for name in ("a_tbl", "b_tbl"):
         con.execute(f'CREATE TABLE IF NOT EXISTS "{name}" (date TEXT PRIMARY KEY, value REAL)')
     con.commit()
@@ -66,7 +67,7 @@ def test_failed_write_is_rolled_back_and_not_carried_by_next_source():
     def good(**_):
         return pd.Series([2.0], index=pd.DatetimeIndex(["2026-11-19"]))
 
-    orig_write = U._write
+    orig_write = W.write_multi
 
     def flaky(con, table, obj, end=None):
         if table == "a_tbl":
@@ -76,11 +77,11 @@ def test_failed_write_is_rolled_back_and_not_carried_by_next_source():
         return orig_write(con, table, obj, end)
 
     try:
-        U._write = flaky                                        # type: ignore[assignment]
+        W.write_multi = flaky                                        # type: ignore[assignment]
         df = _run(db, [U.Source("a_tbl", bad, {}, shape="auto"),
                        U.Source("b_tbl", good, {}, shape="auto")], only=["a_tbl", "b_tbl"])
     finally:
-        U._write = orig_write                                   # type: ignore[assignment]
+        W.write_multi = orig_write                                   # type: ignore[assignment]
     try:
         assert _count(db, "a_tbl") == 0, "失败源的写入被带进库了"
         assert _count(db, "b_tbl") == 1, "下一个源应正常提交"

@@ -18,13 +18,15 @@
 
 from __future__ import annotations
 
+import sys
+
 import contextlib
 import io
 import sqlite3
 
 import pandas as pd
 
-from datahub.fin.update import _write
+from datahub.fin.write import write_multi
 
 
 def _con() -> sqlite3.Connection:
@@ -46,9 +48,9 @@ def _dump(con: sqlite3.Connection) -> list[tuple]:
 def test_writing_twice_is_idempotent():
     df = _frame([("2026-11-10", 1.0, 10.0), ("2026-11-11", 2.0, 20.0)])
     con = _con()
-    n1 = _write(con, "t", df, "2099-01-01")
+    n1 = write_multi(con, "t", df, "2099-01-01")
     first = _dump(con)
-    n2 = _write(con, "t", df, "2099-01-01")
+    n2 = write_multi(con, "t", df, "2099-01-01")
     assert n1 == n2 == 2
     assert _dump(con) == first, "同一份数据写两次结果必须逐位相同"
     con.close()
@@ -57,10 +59,10 @@ def test_writing_twice_is_idempotent():
 def test_missing_columns_do_not_get_wiped():
     """本次修的 bug：只返回两列的一次写入，不能把没返回的列清空。"""
     con = _con()
-    _write(con, "t", _frame([("2026-11-10", 1.0, 10.0)]), "2099-01-01")
+    write_multi(con, "t", _frame([("2026-11-10", 1.0, 10.0)]), "2099-01-01")
     # 模拟 `index_tx`：只回 date + close
     partial = pd.DataFrame({"close": [1.5]}, index=pd.DatetimeIndex(["2026-11-10"]))
-    _write(con, "t", partial, "2099-01-01")
+    write_multi(con, "t", partial, "2099-01-01")
     row = _dump(con)
     assert len(row) == 1, "同一 date 不该新增一行"
     assert row[0][1] == 1.5, "返回了的列要被更新"
@@ -71,8 +73,8 @@ def test_missing_columns_do_not_get_wiped():
 def test_primary_key_semantics_unchanged():
     """同一 date 写两次：一行、值更新、不重复（`DO UPDATE` 与 `REPLACE` 在无触发器时等价）。"""
     con = _con()
-    _write(con, "t", _frame([("2026-11-10", 1.0, 10.0)]), "2099-01-01")
-    _write(con, "t", _frame([("2026-11-10", 9.0, 90.0)]), "2099-01-01")
+    write_multi(con, "t", _frame([("2026-11-10", 1.0, 10.0)]), "2099-01-01")
+    write_multi(con, "t", _frame([("2026-11-10", 9.0, 90.0)]), "2099-01-01")
     rows = con.execute("SELECT COUNT(*) FROM t").fetchone()[0]
     assert rows == 1
     assert _dump(con)[0] == ("2026-11-10", 9.0, 90.0)
@@ -82,12 +84,12 @@ def test_primary_key_semantics_unchanged():
 def test_column_loss_is_reported_loudly():
     """整列被清空时必须报警（2026-11-16 那次是静默的）。"""
     con = _con()
-    _write(con, "t", _frame([("2026-11-10", 1.0, 10.0), ("2026-11-11", 2.0, 20.0)]),
+    write_multi(con, "t", _frame([("2026-11-10", 1.0, 10.0), ("2026-11-11", 2.0, 20.0)]),
            "2099-01-01")
     # 只写 close，amount 不出现 → 不会被清空（这是 ② 修的）
     buf = io.StringIO()
     with contextlib.redirect_stderr(buf):
-        _write(con, "t", pd.DataFrame({"close": [1.1, 2.2]},
+        write_multi(con, "t", pd.DataFrame({"close": [1.1, 2.2]},
                                       index=pd.DatetimeIndex(["2026-11-10", "2026-11-11"])),
                "2099-01-01")
     assert "列熔断" not in buf.getvalue(), "没返回的列不该被清空，也就不该报警"
@@ -95,7 +97,7 @@ def test_column_loss_is_reported_loudly():
     # 显式传 amount 但整列是 NaN → 真的清空了，必须报警
     buf = io.StringIO()
     with contextlib.redirect_stderr(buf):
-        _write(con, "t", _frame([("2026-11-10", 1.2, float("nan")),
+        write_multi(con, "t", _frame([("2026-11-10", 1.2, float("nan")),
                                  ("2026-11-11", 2.3, float("nan"))]), "2099-01-01")
     assert "列熔断" in buf.getvalue(), f"整列清空必须报警，实际 stderr：{buf.getvalue()!r}"
     assert "amount" in buf.getvalue()

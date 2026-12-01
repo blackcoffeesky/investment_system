@@ -18,6 +18,7 @@ import pandas as pd
 from datahub.core.schema import DATA_DDL
 
 U = importlib.import_module("datahub.fin.update")
+W = importlib.import_module("datahub.fin.write")
 A = importlib.import_module("datahub.fin.sources.akshare")
 
 
@@ -27,7 +28,7 @@ def _fresh_db(with_company: bool = True) -> Path:
     con = sqlite3.connect(str(path))
     con.executescript(DATA_DDL)
     if with_company:
-        U.ensure_tables(con, ["company"])          # static 表也是按需建的
+        W.ensure_tables(con, ["company"])          # static 表也是按需建的
         for c in ("bj920000", "sz000001", "sh600519"):
             con.execute("INSERT INTO company(code, name) VALUES (?, ?)", (c, c))
     con.commit()
@@ -41,7 +42,7 @@ def test_ensure_tables_creates_long_table():
     try:
         con = sqlite3.connect(str(db))
         try:
-            U.ensure_tables(con, ["shares_history"])
+            W.ensure_tables(con, ["shares_history"])
             cols = [r[1] for r in con.execute("PRAGMA table_info(shares_history)")]
         finally:
             con.close()

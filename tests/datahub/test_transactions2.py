@@ -12,13 +12,14 @@ import pandas as pd
 from datahub.core.schema import DATA_DDL
 
 U = importlib.import_module("datahub.fin.update")
+W = importlib.import_module("datahub.fin.write")
 
 
 def _db() -> Path:
     db = Path(tempfile.gettempdir()) / f"dh_tx1_{uuid.uuid4().hex[:8]}.sqlite"
     con = sqlite3.connect(str(db))
     con.executescript(DATA_DDL)
-    U.ensure_tables(con, ["company"])
+    W.ensure_tables(con, ["company"])
     for n in ("a_tbl", "b_tbl"):
         con.execute(f'CREATE TABLE IF NOT EXISTS "{n}" (date TEXT PRIMARY KEY, value REAL)')
     con.commit()
@@ -156,9 +157,9 @@ def test_alter_column_and_insert_are_same_transaction():
         con.execute('CREATE TABLE "shares_history" (code TEXT, date TEXT, PRIMARY KEY(code, date))')
         con.commit()
         # 事务内：补列 + 插入
-        U.write_long(con, "shares_history",
+        W.write_long(con, "shares_history",
                      pd.DataFrame({"code": ["sh600519"], "date": ["2026-11-20"],
-                                   "total_after": [1.0e9]}), commit=False)
+                                   "total_after": [1.0e9]}))
         other = sqlite3.connect(str(db))          # 独立连接：提交前
         cols_before = [r[1] for r in other.execute('PRAGMA table_info("shares_history")')]
         rows_before = other.execute('SELECT COUNT(*) FROM "shares_history"').fetchone()[0]

@@ -27,6 +27,7 @@ from datahub import DB_PATH, ROOT
 from datahub.core.conn import connect
 from datahub.core.schema import (DATA_DDL, EAV_TABLES, migrate_data_tables,
                                 migrate_metadata)
+from datahub.fin import write
 from datahub.fin.read import (LONG_SCHEMAS, STATIC_SCHEMAS,
                               _long_columns, _static_columns)
 from datahub.fin.sources import SOURCES, Source
@@ -63,101 +64,6 @@ FREQ_HINT = {
     # "别太久没更新"（`find_gaps` 的 stale，>90 天）。
     "shares_history": ("SPARSE", "CN", 0),   # 股本快照，季度刷
 }
-
-
-def _write(con: sqlite3.Connection, table: str, obj, end: str) -> int:
-    if isinstance(obj, pd.Series):
-        s = obj.dropna()
-        s.index = pd.to_datetime(s.index)
-        s = s[s.index <= pd.Timestamp(end)]
-        con.execute(f'CREATE TABLE IF NOT EXISTS "{table}" (date TEXT PRIMARY KEY, value REAL)')
-        rows = [(str(i.date()), float(v)) for i, v in s.items()]
-        con.executemany(f'INSERT OR REPLACE INTO "{table}"(date, value) VALUES (?,?)', rows)
-        return len(rows)
-
-    df = obj.copy()
-    df.index = pd.to_datetime(df.index)
-    df = df[df.index <= pd.Timestamp(end)].dropna(how="all")
-    cols = [str(c) for c in df.columns]
-    ddl = ", ".join(f'"{c}" REAL' for c in cols)
-    con.execute(f'CREATE TABLE IF NOT EXISTS "{table}" (date TEXT PRIMARY KEY, {ddl})')
-
-    # 源返回的列可能变多或变少（ETF 名单会增删）——补齐缺列，按显式列名插入。
-    existing = [r[1] for r in con.execute(f'PRAGMA table_info("{table}")')]
-    for c in cols:
-        if c not in existing:
-            con.execute(f'ALTER TABLE "{table}" ADD COLUMN "{c}" REAL')
-    col_sql = ", ".join(f'"{c}"' for c in cols)
-    ph = ",".join("?" * (len(cols) + 1))
-    rows = [(str(i.date()), *[None if pd.isna(v) else float(v) for v in r])
-            for i, r in df.iterrows()]
-    # ⚠️ **不能**用 `INSERT OR REPLACE`：REPLACE = 删旧行 + 插新行，**本次没返回的列会变成
-    # NULL**（`csi_all.amount` / `turnover` 就是这样从 3503 清成 0 的）
-    # （`index_tx` 只回 5 列）。改成 `ON CONFLICT(date) DO UPDATE SET`：只更新本次返回的列。
-    before = _column_counts(con, table, cols)
-    con.executemany(
-        f'INSERT INTO "{table}" (date, {col_sql}) VALUES ({ph}) '
-        f'ON CONFLICT(date) DO UPDATE SET '
-        + ", ".join(f'"{c}"=excluded."{c}"' for c in cols), rows)
-    _warn_column_loss(con, table, before)
-    return len(rows)
-
-
-def write_eav(con: sqlite3.Connection, table: str, df: pd.DataFrame, *,
-              commit: bool = True) -> int:
-    """写 **EAV** 表（如 `finances`）：主键 `(thscode, report, abilities, index_id)`。
-
-    为什么不复用 `write_long`：long 的主键是 `(code, date)`，而 EAV 没有日期轴、
-    主键是 4 列；`value` 是 **TEXT**（接口返回的是字符串 `"89.12000000"`，
-    保持原样入库，避免浮点往返丢精度）。
-    """
-    cols = ["thscode", "report", "abilities", "index_id", "value"]
-    use = [c for c in cols if c in df.columns]
-    if "value" in use:
-        df = df.copy()
-        df["value"] = df["value"].astype(str)
-    sql = (f'INSERT INTO "{table}" ({", ".join(use)}) '
-           f'VALUES ({", ".join("?" * len(use))}) '
-           f'ON CONFLICT(thscode, report, abilities, index_id) DO UPDATE SET '
-           + ", ".join(f"{c}=excluded.{c}" for c in use[3:]))
-    con.executemany(sql, df[use].itertuples(index=False, name=None))
-    if commit:
-        con.commit()
-    return len(df)
-
-
-def _column_counts(con: sqlite3.Connection, table: str,
-                   cols: list[str]) -> dict[str, int]:
-    """各列当前的非空行数（列不存在时记 0）。写前调用，用于"列熔断"。"""
-    out: dict[str, int] = {}
-    for c in cols:
-        try:
-            out[c] = int(con.execute(f'SELECT COUNT("{c}") FROM "{table}"').fetchone()[0])
-        except sqlite3.OperationalError:
-            out[c] = 0
-    return out
-
-
-def _warn_column_loss(con: sqlite3.Connection, table: str,
-                      before: dict[str, int]) -> list[str]:
-    """**列熔断**：本次写入把某列从"大量有值"变成"全空"时，大声报警。
-
-    整列从"大量有值"变成全空**不可能是正常业务**，只可能是源缺列 / 写路径错，
-    所以宁可吵（事后才发现是补不回历史的）。
-    """
-    n = int(con.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0])
-    if n == 0:
-        return []
-    lost: list[str] = []
-    for c, old in before.items():
-        if old <= 0 or old <= n * 0.5:
-            continue
-        now = _column_counts(con, table, [c])[c]
-        if now == 0:
-            lost.append(c)
-            print(f"[列熔断] {table}.{c} 非空 {old} → 0（本次写入把这一列清空了！"
-                  f"源是不是没返回这一列？）", file=sys.stderr)
-    return lost
 
 
 def _ensure_meta(con: sqlite3.Connection, *, commit: bool = True) -> int:
@@ -440,7 +346,7 @@ def run(start: str = "2000-01-01", end: str | None = None,
     if con is not None:
         con.executescript(DATA_DDL)
         # **源跑之前先建表**：源可能要读"库里最新日期"做增量，干净库上表还不存在
-        ensure_tables(con, sorted({t for s in picked for t in s.table.split("|")}))
+        write.ensure_tables(con, sorted({t for s in picked for t in s.table.split("|")}))
 
     results = []
     today = (pd.Timestamp(today).normalize() if today
@@ -518,7 +424,7 @@ def run(start: str = "2000-01-01", end: str | None = None,
                                   f"{s.func.__name__}#{t}")
                             committed[t] = int(len(obj[t].dropna()))
                         else:
-                            n = _write(con, t, obj[t], end)
+                            n = write.write_multi(con, t, obj[t], end)
                             con.commit()          # 逐表提交：后表失败时前表已落库
                             committed[t] = n
                             print(f"  {t:22s} single +{committed[t]:5d} 行  {s.func.__name__}#{t}")
@@ -567,8 +473,8 @@ def run(start: str = "2000-01-01", end: str | None = None,
                 continue
 
             if s.shape in ("long", "static", "eav"):
-                writer = (write_long if s.shape == "long"
-                          else write_eav if s.shape == "eav" else write_static)
+                writer = (write.write_long if s.shape == "long"
+                          else write.write_eav if s.shape == "eav" else write.write_static)
                 if dry_run:
                     print(f"  [dry] {tables[0]:22s} {s.shape:6s} {len(obj):5d} 行  {s.func.__name__}")
                     results.append({"table": s.table, "status": "dry", "rows": len(obj),
@@ -578,7 +484,7 @@ def run(start: str = "2000-01-01", end: str | None = None,
                     continue
                 # 数据单元：writer 不提交，由这里提交
                 stage = "data"
-                n = writer(con, tables[0], obj, commit=False)
+                n = writer(con, tables[0], obj)
                 con.commit()                  # 数据单元：**先提交，成功了才计数**
                 committed[tables[0]] = n
                 # 同步单元：sync_log + note 同一次提交
@@ -589,6 +495,7 @@ def run(start: str = "2000-01-01", end: str | None = None,
                 print(f"  {tables[0]:22s} {s.shape:6s} +{n:5d} 行  {s.func.__name__}")
                 partial = _still_behind(con, tables, today)
                 results.append({"table": s.table, "status": "ok", "rows": n,
+                                "committed": committed,
                                 "msg": (f"仍未覆盖：{'、'.join(partial)}" if partial else ""),
                                 "tables": tables, "triggered_by": triggered,
                                 "partial": partial, "_called": True})
@@ -604,7 +511,7 @@ def run(start: str = "2000-01-01", end: str | None = None,
             # 数据单元：`_write` 自己不提交，这里提交（立刻释放写锁：
             # 源函数内部可能还要读库）
             stage = "data"
-            n = _write(con, tables[0], obj, end)
+            n = write.write_multi(con, tables[0], obj, end)
             con.commit()                  # 数据单元：先提交，成功了才计数
             committed[tables[0]] = n
             # 同步单元
@@ -615,6 +522,7 @@ def run(start: str = "2000-01-01", end: str | None = None,
             print(f"  {tables[0]:22s} {kind:6s} +{n:5d} 行  {s.func.__name__}")
             partial = _still_behind(con, tables, today)
             results.append({"table": s.table, "status": "ok", "rows": n,
+                            "committed": committed,
                             "msg": (f"仍未覆盖：{'、'.join(partial)}" if partial else ""),
                             "tables": tables, "triggered_by": triggered,
                             "partial": partial, "_called": True})
@@ -700,7 +608,7 @@ def backfill(table: str, *, chunk_calls: int = 10, **kw) -> dict:
         # **一批 = 一个事务**：数据 + `sync_log` 一次提交（中断后"跑到哪了"是准的）；
         # metadata 的起止日/行数是**独立单元**，失败只 warn，不回滚已落库的数据。
         try:
-            n = write_long(con, table, df, commit=False)
+            n = write.write_long(con, table, df)
             _mark_synced(con, table, commit=False)
             con.commit()              # **一批 = 一个事务**；提交成功了才计数
         except Exception:  # noqa: BLE001
@@ -757,97 +665,6 @@ def backfill(table: str, *, chunk_calls: int = 10, **kw) -> dict:
             print(f"  [warn] 收尾刷新失败（数据已逐批提交）：{type(exc).__name__}: {exc}")
         con.close()
 
-
-# ======================================================================
-# 写库：long / static。表结构（列名+类型）在 read.py，那里是唯一出处。
-# ======================================================================
-def ensure_tables(con: sqlite3.Connection, tables: list[str]) -> list[str]:
-    """**建表**（幂等）：long / static 表按 schema 建好，再补新列。
-
-    为什么必须有这一步：源函数可能要读"库里已有的最新日期"来做增量，
-    而 `write_long` 里才建表就太晚了——`shares_history` 在**干净库**上就是这样
-    炸的（`OperationalError: no such table`）。
-    建表不该由人手动 `CREATE TABLE`，也不该等第一次写入。
-    """
-    made: list[str] = []
-    for t in tables:
-        if t in LONG_SCHEMAS:
-            con.executescript(_ddl_long(t))
-            _ensure_long_columns(con, t)
-            made.append(t)
-        elif t in STATIC_SCHEMAS:
-            con.executescript(_ddl_static(t))
-            made.append(t)
-    if made:
-        con.commit()
-    return made
-
-
-def _ensure_long_columns(con: sqlite3.Connection, table: str) -> list[str]:
-    """给**已存在**的 long 表补上 `LONG_SCHEMAS` 里新登记的列（幂等）。
-
-    `CREATE TABLE IF NOT EXISTS` 对老库什么都不做，所以加列必须显式 ALTER，
-    否则新列永远写不进去（`write_long` 按 schema 拼列名 → no such column）。
-    """
-    have = {r[1] for r in con.execute(f'PRAGMA table_info("{table}")')}
-    added: list[str] = []
-    for col, typ in LONG_SCHEMAS[table].items():
-        if col not in have:
-            con.execute(f'ALTER TABLE "{table}" ADD COLUMN "{col}" {typ}')
-            added.append(col)
-    return added
-
-
-def _ddl_long(table: str) -> str:
-    cols = ", ".join(f"{c} {t}" for c, t in LONG_SCHEMAS[table].items())
-    return (f'CREATE TABLE IF NOT EXISTS "{table}" (\n'
-            f'    code TEXT NOT NULL,\n    date TEXT NOT NULL,\n'
-            f'    {cols},\n    PRIMARY KEY (code, date))\n')
-
-
-def _ddl_static(table: str) -> str:
-    cols = ", ".join(f"{c} {t}" for c, t in STATIC_SCHEMAS[table].items())
-    return (f'CREATE TABLE IF NOT EXISTS "{table}" (\n'
-            f'    code TEXT PRIMARY KEY,\n    {cols}\n)')
-
-
-def write_long(con: sqlite3.Connection, table: str, df: pd.DataFrame, *,
-               commit: bool = True) -> int:
-    """写 long 表（upsert）。df 需含 code / date 及已登记字段。"""
-    con.executescript(_ddl_long(table))
-    # 补列与插入**同一事务**是合法的（实测：回滚会把 `ALTER TABLE` 加的列一起撤掉），
-    # 所以这里**不提交**——事务边界由调用方决定。
-    _ensure_long_columns(con, table)
-    con.execute(f'CREATE INDEX IF NOT EXISTS "idx_{table}_date" ON "{table}"(date)')
-    cols = _long_columns(table)
-    use = ["code", "date"] + [c for c in cols if c in df.columns]
-    frame = df[use].copy()
-    frame["date"] = pd.to_datetime(frame["date"]).dt.strftime("%Y-%m-%d")
-    sql = (f'INSERT INTO "{table}" ({", ".join(use)}) '
-           f'VALUES ({", ".join("?" * len(use))}) '
-           f'ON CONFLICT(code, date) DO UPDATE SET '
-           + ", ".join(f"{c}=excluded.{c}" for c in use[2:]))
-    con.executemany(sql, frame.itertuples(index=False, name=None))
-    if commit:
-        con.commit()
-    return len(frame)
-
-
-def write_static(con: sqlite3.Connection, table: str, df: pd.DataFrame, *,
-                 commit: bool = True) -> int:
-    """写 static 表（按 code upsert）。"""
-    con.executescript(_ddl_static(table))
-    cols = _static_columns(table)
-    use = ["code"] + [c for c in cols if c in df.columns]
-    frame = df[use].copy()
-    sql = (f'INSERT INTO "{table}" ({", ".join(use)}) '
-           f'VALUES ({", ".join("?" * len(use))}) '
-           f'ON CONFLICT(code) DO UPDATE SET '
-           + ", ".join(f"{c}=excluded.{c}" for c in use[1:]))
-    con.executemany(sql, frame.itertuples(index=False, name=None))
-    if commit:
-        con.commit()
-    return len(frame)
 
 
 # ======================================================================
