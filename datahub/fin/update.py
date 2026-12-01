@@ -103,7 +103,8 @@ def _write(con: sqlite3.Connection, table: str, obj, end: str) -> int:
     return len(rows)
 
 
-def write_eav(con: sqlite3.Connection, table: str, df: pd.DataFrame) -> int:
+def write_eav(con: sqlite3.Connection, table: str, df: pd.DataFrame, *,
+              commit: bool = True) -> int:
     """写 **EAV** 表（如 `finances`）：主键 `(thscode, report, abilities, index_id)`。
 
     为什么不复用 `write_long`：long 的主键是 `(code, date)`，而 EAV 没有日期轴、
@@ -120,7 +121,8 @@ def write_eav(con: sqlite3.Connection, table: str, df: pd.DataFrame) -> int:
            f'ON CONFLICT(thscode, report, abilities, index_id) DO UPDATE SET '
            + ", ".join(f"{c}=excluded.{c}" for c in use[3:]))
     con.executemany(sql, df[use].itertuples(index=False, name=None))
-    con.commit()
+    if commit:
+        con.commit()
     return len(df)
 
 
@@ -158,7 +160,7 @@ def _warn_column_loss(con: sqlite3.Connection, table: str,
     return lost
 
 
-def _ensure_meta(con: sqlite3.Connection) -> int:
+def _ensure_meta(con: sqlite3.Connection, *, commit: bool = True) -> int:
     """给"有表但没有 metadata 行"的表补一条最小元数据。
 
     顺手两件事：老库补列（`migrate_metadata`）、把误登进 metadata 的基础设施表清掉。
@@ -209,7 +211,8 @@ def _ensure_meta(con: sqlite3.Connection) -> int:
             (name, name, freq, "", "", "", 0, "自动创建", kind,
              ",".join(c for c in cols if c != "date"), market, lag))
         n += 1
-    con.commit()
+    if commit:
+        con.commit()
     return n
 
 
@@ -315,7 +318,8 @@ def _still_behind(con: sqlite3.Connection, tables: list[str],
     for t in tables:
         row = con.execute("SELECT freq, lag_days FROM metadata WHERE name=?", (t,)).fetchone()
         if row is None:
-            behind.append(t)
+            # 还没有 metadata（首次）→ 不知道"应到"是什么，**不算落后**
+            # （`_ensure_meta` 会在本轮收尾补上）
             continue
         freq = str(row[0] or "D").upper()
         if freq in ("D", "SPARSE", "EVENT"):
@@ -335,10 +339,11 @@ def _still_behind(con: sqlite3.Connection, tables: list[str],
     return behind
 
 
-def _mark_synced(con: sqlite3.Connection, table: str) -> None:
+def _mark_synced(con: sqlite3.Connection, table: str, *, commit: bool = True) -> None:
     con.execute("INSERT OR REPLACE INTO sync_log(name, last_at) VALUES (?,?)",
                 (table, pd.Timestamp.now().isoformat(timespec="seconds")))
-    con.commit()
+    if commit:
+        con.commit()
 
 
 def _apply_note(con: sqlite3.Connection, s: Source, tables: list[str]) -> None:
@@ -353,7 +358,7 @@ def _apply_note(con: sqlite3.Connection, s: Source, tables: list[str]) -> None:
         con.execute("UPDATE metadata SET note=? WHERE name=?", (note, t))
 
 
-def refresh_metadata(con: sqlite3.Connection) -> int:
+def refresh_metadata(con: sqlite3.Connection, *, commit: bool = True) -> int:
     """按实际表内容重写 metadata 的起止日期与行数。
 
     `static` 表（如 `company`）没有日期轴：只统计行数，起止日期留空。
@@ -383,7 +388,8 @@ def refresh_metadata(con: sqlite3.Connection) -> int:
         except sqlite3.OperationalError:
             continue
         n += 1
-    con.commit()
+    if commit:
+        con.commit()
     return n
 
 
@@ -454,6 +460,9 @@ def run(start: str = "2000-01-01", end: str | None = None,
                                 "_called": False})
                 continue
 
+        # 失败时如实报"卡在哪一步"：source（还没拿到数据）→ data（写入）→ sync（同步记录）
+        committed: dict[str, int] = {}     # 本次**真正 commit 成功**的表 → 行数
+        stage = "source"
         try:
             # transient 失败（网络抖动）**先重试 2 次**（1s/3s）再判失败
             from datahub.fin.retry import call_with_retry
@@ -491,7 +500,6 @@ def run(start: str = "2000-01-01", end: str | None = None,
                 if lack:
                     raise KeyError(f"{s.func.__name__} 返回的列里没有 {lack}；"
                                    f"实际列 {list(obj.columns)}")
-                committed: dict[str, int] = {}     # 本次**真正 commit 成功**的表 → 行数
                 try:
                     for t in tables:
                         if dry_run:
@@ -530,9 +538,14 @@ def run(start: str = "2000-01-01", end: str | None = None,
                             f.write(f"[{pd.Timestamp.now():%Y-%m-%d %H:%M}] {s.table}\t{msg}\n")
                     continue
                 if not dry_run:
-                    _apply_note(con, s, tables)
+                    # **同步单元**：`_mark_synced` / `_apply_note` 都不各自提交，
+                    # 由这里一次提交——否则会把别的源的挂起写入顺手带进去。
+                    stage = "sync"
                     for t in tables:
-                        _mark_synced(con, t)
+                        _mark_synced(con, t, commit=False)
+                    _apply_note(con, s, tables)
+                    con.commit()
+                    stage = "done"
                 partial = [] if dry_run else _still_behind(con, tables, today)
                 results.append({"table": s.table, "status": "dry" if dry_run else "ok",
                                 "rows": sum(committed.values()), "committed": committed,
@@ -552,10 +565,16 @@ def run(start: str = "2000-01-01", end: str | None = None,
                                     "triggered_by": triggered, "partial": [],
                                     "_called": True})
                     continue
-                n = writer(con, tables[0], obj)
+                # 数据单元：writer 不提交，由这里提交
+                stage = "data"
+                n = writer(con, tables[0], obj, commit=False)
+                committed[tables[0]] = n
                 con.commit()
-                _mark_synced(con, tables[0])
+                # 同步单元：sync_log + note 同一次提交
+                stage = "sync"
+                _mark_synced(con, tables[0], commit=False)
                 _apply_note(con, s, tables)
+                con.commit()
                 print(f"  {tables[0]:22s} {s.shape:6s} +{n:5d} 行  {s.func.__name__}")
                 partial = _still_behind(con, tables, today)
                 results.append({"table": s.table, "status": "ok", "rows": n,
@@ -571,10 +590,17 @@ def run(start: str = "2000-01-01", end: str | None = None,
                                 "tables": tables, "triggered_by": triggered,
                                 "partial": [], "_called": True})
                 continue
+            # 数据单元：`_write` 自己不提交，这里提交（立刻释放写锁：
+            # 源函数内部可能还要读库）
+            stage = "data"
             n = _write(con, tables[0], obj, end)
-            con.commit()          # 立刻释放写锁：源函数内部可能还要读库
-            _mark_synced(con, tables[0])
+            committed[tables[0]] = n
+            con.commit()
+            # 同步单元
+            stage = "sync"
+            _mark_synced(con, tables[0], commit=False)
             _apply_note(con, s, tables)
+            con.commit()
             print(f"  {tables[0]:22s} {kind:6s} +{n:5d} 行  {s.func.__name__}")
             partial = _still_behind(con, tables, today)
             results.append({"table": s.table, "status": "ok", "rows": n,
@@ -584,12 +610,26 @@ def run(start: str = "2000-01-01", end: str | None = None,
         except Exception as e:  # noqa: BLE001
             from datahub.fin.retry import classify_error
 
-            msg = f"{type(e).__name__}: {str(e)[:120]}"
+            # **事务收尾**：回滚当前未提交单元；已提交的数据/同步记录保留
+            if con is not None:
+                try:
+                    con.rollback()
+                except Exception:  # noqa: BLE001
+                    pass
+            detail = f"{type(e).__name__}: {str(e)[:120]}"
+            done = sum(committed.values())
+            if stage == "data":
+                msg = f"写入失败（本次未提交部分已回滚）：{detail}"
+            elif stage == "sync":
+                msg = f"数据已提交；写同步记录失败：{detail}"
+            else:
+                msg = detail
             # `kind`：`transient`（网络/超时/5xx/限流）还是 `structural`（其余）。
             # 上层据此决定"降级成 warn"还是"报 error"——**拿不准归 structural**。
             partial = [] if con is None else _still_behind(con, tables, today)
-            results.append({"table": s.table, "status": "失败", "rows": 0, "msg": msg,
-                            "kind": classify_error(e), "tables": tables,
+            results.append({"table": s.table, "status": "失败", "rows": done, "msg": msg,
+                            "kind": classify_error(e), "stage": stage,
+                            "committed": dict(committed), "tables": tables,
                             "triggered_by": triggered, "partial": partial, "_called": True})
             print(f"  {s.table:22s} 失败  {msg}")
             if not dry_run:
@@ -598,10 +638,26 @@ def run(start: str = "2000-01-01", end: str | None = None,
                     f.write(f"[{pd.Timestamp.now():%Y-%m-%d %H:%M}] {s.table}\t{msg}\n")
 
     if con is not None:
-        _ensure_meta(con)
-        n = refresh_metadata(con)
-        con.close()
-        print(f"\n元数据刷新：{n} 张表")
+        # 收尾的元数据刷新是**独立单元**：数据早已提交，失败只影响"表清单/行数"的准确性。
+        # 用 `stage="meta"` 单独报出来，不与数据失败混为一谈。
+        try:
+            _ensure_meta(con)
+            n = refresh_metadata(con, commit=False)
+            con.commit()
+            print(f"\n元数据刷新：{n} 张表")
+        except Exception as exc:  # noqa: BLE001
+            try:
+                con.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            msg = f"元数据刷新失败（数据已提交）：{type(exc).__name__}: {str(exc)[:120]}"
+            results.append({"table": "<metadata>", "status": "失败", "rows": 0, "msg": msg,
+                            "kind": "structural", "stage": "meta", "committed": {},
+                            "tables": [], "triggered_by": [], "partial": [],
+                            "_called": True})
+            print(f"  [warn] {msg}")
+        finally:
+            con.close()
 
     return pd.DataFrame(results)
 
@@ -629,15 +685,33 @@ def backfill(table: str, *, chunk_calls: int = 10, **kw) -> dict:
     def flush(df: pd.DataFrame) -> None:
         if not isinstance(df, pd.DataFrame) or df.empty:
             return
-        written[0] += write_long(con, table, df)
-        chunks[0] += 1
-        # **每次落库都刷 sync_log + metadata**：中断后要能看出"跑到哪了"，
-        # /data 页的行数也不能停在旧值（曾显示 84、实际 900）。
+        # **一批 = 一个事务**：数据 + `sync_log` 一次提交（中断后"跑到哪了"是准的）；
+        # metadata 的起止日/行数是**独立单元**，失败只 warn，不回滚已落库的数据。
+        _mark_synced_done = False
         try:
-            _mark_synced(con, table)
-            refresh_metadata(con)
+            written[0] += write_long(con, table, df, commit=False)
+            _mark_synced(con, table, commit=False)
+            con.commit()
+            _mark_synced_done = True
         except Exception as exc:  # noqa: BLE001
-            print(f"  [warn] 落库后刷新元数据失败：{type(exc).__name__}: {exc}")
+            try:
+                con.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            raise
+        finally:
+            if not _mark_synced_done:
+                print(f"  [warn] 第 {chunks[0] + 1} 批未提交（已回滚）：数据与 sync_log 都不推进")
+        chunks[0] += 1
+        try:
+            refresh_metadata(con, commit=False)
+            con.commit()
+        except Exception as exc:  # noqa: BLE001
+            try:
+                con.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            print(f"  [warn] 落库后刷新元数据失败（数据已提交）：{type(exc).__name__}: {exc}")
         print(f"  落库第 {chunks[0]} 批：累计 {written[0]} 行")
 
     try:
@@ -660,12 +734,18 @@ def backfill(table: str, *, chunk_calls: int = 10, **kw) -> dict:
         # 而 `metadata.n_rows` 和 `sync_log.last_at` 留在旧值就是"看起来有、其实是旧的"
         # （否则 /data 页会显示 84 行、实际库里 900 行）。
         try:
-            _ensure_meta(con)
-            refresh_metadata(con)
+            # 此时没有挂起写入，`_ensure_meta` 自己提交是安全的
+            _ensure_meta(con, commit=True)
+            refresh_metadata(con, commit=False)
             if written[0]:
-                _mark_synced(con, table)
+                _mark_synced(con, table, commit=False)
+            con.commit()
         except Exception as exc:  # noqa: BLE001
-            print(f"  [warn] 收尾刷新失败：{type(exc).__name__}: {exc}")
+            try:
+                con.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            print(f"  [warn] 收尾刷新失败（数据已逐批提交）：{type(exc).__name__}: {exc}")
         con.close()
 
 
@@ -722,11 +802,12 @@ def _ddl_static(table: str) -> str:
             f'    code TEXT PRIMARY KEY,\n    {cols}\n)')
 
 
-def write_long(con: sqlite3.Connection, table: str, df: pd.DataFrame) -> int:
+def write_long(con: sqlite3.Connection, table: str, df: pd.DataFrame, *,
+               commit: bool = True) -> int:
     """写 long 表（upsert）。df 需含 code / date 及已登记字段。"""
     con.executescript(_ddl_long(table))
     if _ensure_long_columns(con, table):
-        con.commit()
+        con.commit()          # 补列必须先落，否则下面的 INSERT 用不到新列
     con.execute(f'CREATE INDEX IF NOT EXISTS "idx_{table}_date" ON "{table}"(date)')
     cols = _long_columns(table)
     use = ["code", "date"] + [c for c in cols if c in df.columns]
@@ -737,11 +818,13 @@ def write_long(con: sqlite3.Connection, table: str, df: pd.DataFrame) -> int:
            f'ON CONFLICT(code, date) DO UPDATE SET '
            + ", ".join(f"{c}=excluded.{c}" for c in use[2:]))
     con.executemany(sql, frame.itertuples(index=False, name=None))
-    con.commit()
+    if commit:
+        con.commit()
     return len(frame)
 
 
-def write_static(con: sqlite3.Connection, table: str, df: pd.DataFrame) -> int:
+def write_static(con: sqlite3.Connection, table: str, df: pd.DataFrame, *,
+                 commit: bool = True) -> int:
     """写 static 表（按 code upsert）。"""
     con.executescript(_ddl_static(table))
     cols = _static_columns(table)
@@ -752,7 +835,8 @@ def write_static(con: sqlite3.Connection, table: str, df: pd.DataFrame) -> int:
            f'ON CONFLICT(code) DO UPDATE SET '
            + ", ".join(f"{c}=excluded.{c}" for c in use[1:]))
     con.executemany(sql, frame.itertuples(index=False, name=None))
-    con.commit()
+    if commit:
+        con.commit()
     return len(frame)
 
 

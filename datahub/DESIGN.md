@@ -700,6 +700,50 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
 `--force` **只绕过到期判定**（`_source_due`），**不绕过选源**：`--only` 之外的源、
 `enabled=False` 的源、手工源（走 `intake`）都不受影响。
 
+## 13.5 事务边界：谁提交、何时可见、失败保留什么
+
+### 13.5.1 两个单元，一个提交者
+
+`run()` 是**唯一提交者**。写库函数本身**不提交**（有 `commit=` 关键字，默认 `True`
+供外部独立调用）：
+
+| 单元 | 内容 | 提交点 |
+|---|---|---|
+| **数据单元** | `_write` / `write_long` / `write_static` / `write_eav` 的写入 | `run()` 里 `con.commit()` |
+| **同步单元** | `sync_log`（`_mark_synced`）+ `metadata.note`（`_apply_note`） | 数据提交后**再一次** `con.commit()` |
+
+为什么要拆：`_mark_synced` / `_ensure_meta` / `refresh_metadata` / writer 原来各自
+`commit()`，会把**调用方尚未提交的其它修改**（最典型是 `_apply_note` 的 `UPDATE metadata`）
+顺手提交——跨源耦合、难排查。现在"数据先落、同步再落"两次提交，边界清楚。
+
+多表源是**逐表提交**（后表失败时前表已落库），全部成功后写同步单元并一次提交。
+
+### 13.5.2 失败保留什么 + `stage`
+
+失败明细新增 `stage`，说明**卡在哪一步**（只用于排查，不做告警分级）：
+
+| `stage` | 含义 | 库里保留 |
+|---|---|---|
+| `source` | 还没拿到数据（源函数抛错 / 超时） | 无写入 |
+| `data` | 写入阶段失败 | `rollback()` 本次未提交部分；**已提交的表保留** |
+| `sync` | **数据已提交**，写 `sync_log`/note 失败 | 数据保留；`rows` = **已提交行数** |
+| `meta` | 收尾的元数据刷新失败（数据早已提交） | 数据保留；单独一条 `table="<metadata>"` |
+
+失败行的 `rows` 是**已提交行数**（不再是 0），`committed` 列出表 → 行数；
+**任何失败都不推进 `sync_log`**（下次重试）。
+
+### 13.5.3 `backfill` 的批单元
+
+一批 = 一个事务：`write_long(commit=False)` + `_mark_synced(commit=False)` + `commit()`。
+`refresh_metadata` 是**独立单元**（失败只 warn，不回滚已落库的数据）。
+收尾在 `finally` 里 `_ensure_meta(commit=True)` + `refresh_metadata(commit=False)` + `commit()`
+（此时无挂起写入）。
+
+### 13.5.4 已知的残留
+
+`fin/write.py` 用 `transaction()`（成功提交、异常回滚）是干净用法，但 `_bump_meta`
+**另开一个事务** → 存在"数据已提交、metadata 未更新"的窗口。**仅记录，未改**。
+
 ## 14. 取数入口与缓存
 
 - **`get_data(panel)` 是全系统唯一取数入口**，只在装配点调（`*/cli.py`、`service/**`、
