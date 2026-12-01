@@ -23,7 +23,7 @@ class UpdateReport:
     - `failed` —— 失败次数
     - `skipped` —— 按策略**未调用**（已覆盖 / 事件源未到间隔）
     - `unchanged` —— 被调用、且源**明确确认无新增**（`Source.declares_unchanged`）
-    - `rows` —— 实际写入行数（只算成功）
+    - `rows` —— 已提交行数，含失败源已提交的部分
 
     ⚠️ "被调用但返回空、原因未确认"既不算 `skipped`（它被调用了）也不算 `unchanged`
     （没确认）——状态仍是 `跳过`，且**不推进 `sync_log`**（下次还会试）。
@@ -251,7 +251,7 @@ class DataPort:
             skipped = int(((df["status"] == "跳过") & (~called.astype(bool))).sum())
         else:
             skipped = int((df["status"] == "跳过").sum())
-        rows = int(df.loc[df["status"] == "ok", "rows"].sum()) if len(df) else 0
+        rows = int(df.loc[df["status"].isin(["ok", "失败"]), "rows"].sum())
         details = df.drop(columns=[c for c in ("_called",) if c in df.columns]).to_dict("records")
         return UpdateReport(ok=ok, failed=failed, skipped=skipped, unchanged=unchanged,
                             rows=rows, details=details)

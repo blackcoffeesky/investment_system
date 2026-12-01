@@ -18,11 +18,14 @@ import importlib
 import sqlite3
 import tempfile
 import uuid
+from functools import partial
 from pathlib import Path
+from unittest.mock import patch
 
 import pandas as pd
 
 from datahub.core.schema import DATA_DDL
+from datahub.port import DataPort
 
 U = importlib.import_module("datahub.fin.update")
 
@@ -353,3 +356,76 @@ def test_multi_table_partial_commit_is_reported_honestly():
         assert "m1_level" in (df2.iloc[0]["triggered_by"] or []), df2.iloc[0]
     finally:
         db2.unlink(missing_ok=True)
+
+
+def test_multi_table_commit_failure_reports_only_persisted_rows_through_port():
+    import datahub.core.conn as conn_mod
+
+    class FailingCommit(sqlite3.Connection):
+        fail_next_commit = False
+
+        def commit(self) -> None:
+            if self.fail_next_commit:
+                self.fail_next_commit = False
+                assert self.execute("SELECT COUNT(*) FROM m1_level").fetchone()[0] == 1
+                raise sqlite3.OperationalError("second table commit rejected")
+            super().commit()
+
+    def source(**_):
+        return pd.DataFrame(
+            {"m1_yoy": [1.0], "m1_level": [2.0]},
+            index=pd.DatetimeIndex(["2026-10-31"]),
+        )
+
+    write = U._write
+
+    def arm_after_write(con, table, obj, end=None):
+        rows = write(con, table, obj, end)
+        if table == "m1_level":
+            assert rows == 1
+            con.fail_next_commit = True
+        return rows
+
+    with tempfile.TemporaryDirectory() as directory:
+        db = Path(directory) / "update.sqlite"
+        with sqlite3.connect(db) as con:
+            con.executescript(DATA_DDL)
+        con.close()
+        _seed(db, [("m1_yoy", "M", "2026-09-30", 0, ""),
+                   ("m1_level", "M", "2026-09-30", 0, "")])
+
+        def connect():
+            writer = sqlite3.connect(db, factory=FailingCommit)
+            writer.row_factory = sqlite3.Row
+            return writer
+
+        sources = [U.Source("m1_yoy|m1_level", source, {}, shape="auto")]
+        with (
+            patch.object(conn_mod, "connect", connect),
+            patch.object(U, "SOURCES", sources),
+            patch.object(U, "MISSING_DIR", db.parent / "missing"),
+        ):
+            with patch.object(U, "run", partial(U.run, today="2026-11-20")):
+                with patch.object(U, "_write", arm_after_write):
+                    report = DataPort().run_update(only=["m1_yoy"])
+
+                reader = sqlite3.connect(db)
+                try:
+                    assert reader.execute("SELECT COUNT(*) FROM m1_yoy").fetchone()[0] == 1
+                    assert reader.execute("SELECT COUNT(*) FROM m1_level").fetchone()[0] == 0
+                    assert reader.execute("SELECT COUNT(*) FROM sync_log").fetchone()[0] == 0
+                finally:
+                    reader.close()
+
+                assert (report.ok, report.failed, report.rows) == (0, 1, 1)
+                assert len(report.details) == 1
+                detail = report.details[0]
+                assert detail["status"] == "失败"
+                assert detail["committed"] == {"m1_yoy": 1}
+                assert detail["rows"] == 1
+                assert detail["partial"] == ["m1_level"]
+                assert "second table commit rejected" in detail["msg"]
+
+                retry = DataPort().run_update(only=["m1_yoy"])
+                assert retry.success
+                assert retry.details[0]["triggered_by"] == ["m1_level"]

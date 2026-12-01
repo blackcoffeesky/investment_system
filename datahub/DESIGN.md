@@ -656,7 +656,7 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
 | `failed` | 失败次数 |
 | `skipped` | 按策略**未调用**（已覆盖 / 事件源未到间隔） |
 | `unchanged` | 被调用、且源**明确确认无新增** |
-| `rows` | 实际写入行数（只算成功） |
+| `rows` | 已提交行数，含失败源已提交的部分 |
 
 `details` **每源一条**：`table`（保持 `s.table` 原样）/ `status`（`ok`/`跳过`/`无新增`/`失败`/`dry`）
 / `rows` / `msg` / `tables` / `triggered_by` / `partial` / `kind`。

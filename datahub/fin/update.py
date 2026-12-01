@@ -521,8 +521,9 @@ def run(start: str = "2000-01-01", end: str | None = None,
                                   f"{s.func.__name__}#{t}")
                             committed[t] = int(len(obj[t].dropna()))
                         else:
-                            committed[t] = _write(con, t, obj[t], end)
+                            n = _write(con, t, obj[t], end)
                             con.commit()          # 逐表提交：后表失败时前表已落库
+                            committed[t] = n
                             print(f"  {t:22s} single +{committed[t]:5d} 行  {s.func.__name__}#{t}")
                 except Exception as exc:  # noqa: BLE001
                     # **部分提交**：已 commit 的表留着，回滚当前未提交的写入，
