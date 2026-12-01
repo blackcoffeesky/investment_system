@@ -11,6 +11,35 @@ import pandas as pd
 from datahub import DB_PATH
 from shared.utils.trading_calendar import last_closed_trading_day, trading_days
 
+def _txt(v: object) -> str:
+    """NULL / NaN → `""`，其余转成字符串。
+
+    ⚠️ **不能用 `v or ""`**：`numpy.nan` 是**真值**，`nan or ""` 还是 nan，
+    `str(nan)` 得到 `'nan'`，下游 `pd.Timestamp('nan')` → `NaT` →
+    `trading_days('NaT', …)` 抛 `'NaTType' object has no attribute 'unit'`
+    （2026-12-01 在真实库上就是被一张 `end_date=NULL` 的表搞崩的）。
+    """
+    if v is None:
+        return ""
+    try:
+        if pd.isna(v):
+            return ""
+    except (TypeError, ValueError):     # 数组类/不可比较的对象
+        pass
+    return str(v)
+
+
+def _int(v: object, default: int = 0) -> int:
+    """NULL / NaN / 非数字 → `default`（`int(nan)` 会 ValueError）。"""
+    txt = _txt(v)
+    if not txt:
+        return default
+    try:
+        return int(float(txt))
+    except (TypeError, ValueError):
+        return default
+
+
 
 def _conn(path: Path | None = None) -> sqlite3.Connection:
     con = sqlite3.connect(str(path or DB_PATH))
@@ -120,15 +149,15 @@ def freshness(tables=None, *, today: str | pd.Timestamp | None = None,
             skipped_frozen.append(t)
             continue
         # static / eav 没有日期轴：不是"过期"，是"没有期"这个维度
-        if str(idx.loc[t].get("kind") or "") in ("static", "eav"):
+        if _txt(idx.loc[t].get("kind")) in ("static", "eav"):
             continue
         row = idx.loc[t]
-        freq = str(row.get("freq") or "D")
-        lag = int(row.get("lag_days") or 0)
+        freq = _txt(row.get("freq")) or "D"
+        lag = _int(row.get("lag_days"))
         expect = _period_end(freq, now)
         if expect is None:                      # W / SPARSE：有意不判
             continue
-        actual_s = row.get("end_date")
+        actual_s = _txt(row.get("end_date"))
         if not actual_s:
             continue
         actual = pd.Timestamp(str(actual_s))
@@ -239,10 +268,10 @@ def data_health(today: "str | pd.Timestamp | None" = None,
     out: list[dict] = []
     for name in names:
         row = idx.loc[name] if name in idx.index else None
-        kind = str(row.get("kind") or "") if row is not None else ""
-        freq = str(row.get("freq") or "") if row is not None else ""
-        lag = int(row.get("lag_days") or 0) if row is not None else 0
-        actual_s = str(row.get("end_date") or "") if row is not None else ""
+        kind = _txt(row.get("kind")) if row is not None else ""
+        freq = _txt(row.get("freq")) if row is not None else ""
+        lag = _int(row.get("lag_days")) if row is not None else 0
+        actual_s = _txt(row.get("end_date")) if row is not None else ""
 
         if name in frozen:
             category = "frozen"
