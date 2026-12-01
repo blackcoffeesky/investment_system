@@ -55,14 +55,14 @@ def _seed(db: Path, rows: list[tuple[str, str, str, int, str]]) -> None:
 def _run(db: Path, sources: list, *, only: list[str], today: str, force: bool = False):
     import datahub.core.conn as conn_mod
 
-    orig_connect, orig_sources = conn_mod.connect, U.SOURCES
-    try:
-        conn_mod.connect = lambda *a, **k: orig_connect(db)      # type: ignore[assignment]
-        U.SOURCES = sources
+    connect = conn_mod.connect
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        patch.object(conn_mod, "connect", lambda: connect(db)),
+        patch.object(U, "SOURCES", sources),
+        patch.object(U, "MISSING_DIR", Path(directory) / "missing"),
+    ):
         return U.run(only=only, today=today, force=force)
-    finally:
-        conn_mod.connect = orig_connect                          # type: ignore[assignment]
-        U.SOURCES = orig_sources
 
 
 def test_multi_table_source_triggered_by_only_the_stale_table():

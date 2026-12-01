@@ -59,7 +59,8 @@ datahub/
 ├── fin/
 │   ├── __init__.py        对外：read / read_many / read_long / metadata / tables / run_check / missing
 │   ├── read.py            读接口 + **四种表结构**（single/multi/long/static）+ pivot
-│   ├── update.py          写库（四种 kind 各一个 writer）+ 按频率跳过 + 元数据 + `backfill`
+│   ├── update.py          更新调度、写库、同步记录、元数据与 `backfill`
+│   ├── cadence.py         抓取到期和写后覆盖判定
 │   ├── sources/           取数（按来源分包：ashare / akshare / fuyao / other）
 │   │   ├── __init__.py    SOURCES 注册表（汇总各组）；只导出 SOURCES / Source
 │   │   ├── base.py        Source 契约 + 共享工具（_clip/_num/_with_prefix/_read_cached/_existing_keys）
@@ -99,7 +100,8 @@ datahub/
 | `fin/sources/guard.py` | `write_guard()`：四条写库闸（今天 / 已收盘 / 是交易日 / 库里没有更新） | `fuyao` / 将来的快照源 |
 | `fin/sources/other.py` | FRED / CFTC / 黄金与地缘 JSON / 手工 CSV | `sources/__init__` |
 | `fin/sources/__init__.py` | `SOURCES` 注册表（唯一事实来源） | update / port |
-| `fin/update.py` | "怎么写"（四种 kind + 元数据 + 该不该跑 + 逐批落库的 `backfill`） | 人 / 服务层 / port |
+| `fin/update.py` | 选源、调用、写入及提交、同步记录、报告和逐批 `backfill` | 人 / 服务层 / port |
+| `fin/cadence.py` | 按源判断是否到期，按实际表日期核对写后覆盖 | `fin/update.py` |
 | `fin/check/coverage.py` | `data_health` / `freshness` 读取覆盖与新鲜度 | DataPort |
 | `fin/check/integrity.py` | `run` 扫描完整性，`find_gaps` 提供原始缺口事实 | `fin.run_check` / Fuyao / CLI |
 | `fin/check/acknowledgements.py` | 查询、登记和匹配已确认的缺口 | `fin.missing` / 完整性扫描 / CLI |
@@ -651,6 +653,14 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
 多表源（`table="a|b|c"`）以前只看 `tables[0]`——首表覆盖了就整源跳过，后表永远补不上。
 现在：**任一张表"应到而未到" → 调一次**，`details.triggered_by` 记落后的表；
 全部已覆盖才跳过（`msg` 写明哪张表覆盖到哪天）。
+
+`fin/update.py` 负责选源、`--force` 和 `--dry-run` 的控制、调用与写入，
+并维护 `sync_log`。`fin/cadence.py` 通过同一连接进行两次读取：
+抓取前读 `metadata.end_date`，事件型表读取 `sync_log.last_at`。
+写入后从 metadata 读取频率和发布滞后，再查询周期表的实际 `MAX(date)`。
+更新器在轮末刷新 metadata。
+两次读取共用应到期和观测期计算。`fin/check/coverage.py` 负责消费端的新鲜度，
+使用它自己的判定口径。
 
 ### 13.4.3 比较**观测期**，不是原始日期
 
