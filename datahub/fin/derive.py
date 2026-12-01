@@ -194,6 +194,26 @@ def breadth(start: str | None = None, end: str | None = None, *,
 _YIELD_COLUMNS = ["yield_mcap_weighted", "yield_median", "n_stocks"]
 
 
+def _annual_closes(con: sqlite3.Connection) -> pd.DataFrame:
+    """每只股票各自然年的最后一条收盘记录。"""
+    # 让 SQLite 按 (code, date) 主键顺序分组，避免先按日期索引筛选再排序。
+    con.execute("DROP TABLE IF EXISTS temp._ye")
+    con.execute("CREATE TEMP TABLE _ye(code TEXT, y TEXT, d TEXT, PRIMARY KEY(code, y))")
+    con.execute("INSERT INTO _ye(code, y, d) "
+                "SELECT code, substr(date, 1, 4), MAX(date) FROM stock_daily "
+                "GROUP BY code, substr(date, 1, 4)")
+    return cast(pd.DataFrame, pd.read_sql(
+        "SELECT s.code AS code, CAST(y.y AS INTEGER) AS year, s.close AS close, "
+        "       s.date AS asof_date "
+        "FROM stock_daily s JOIN _ye y ON s.code = y.code AND s.date = y.d", con))
+
+
+def _positive_share_events(con: sqlite3.Connection) -> pd.DataFrame:
+    """读取变动后总股本为正数的事件。"""
+    return cast(pd.DataFrame, pd.read_sql(
+        "SELECT code, date, total_after FROM shares_history "
+        "WHERE total_after IS NOT NULL AND total_after > 0", con))
+
 
 def _asof_shares(px: pd.DataFrame, sh: pd.DataFrame) -> pd.DataFrame:
     """给每行 `(code, 年末日)` 取**该日之前（含）最后一笔**股本（as-of join）。
@@ -230,6 +250,13 @@ def _asof_shares(px: pd.DataFrame, sh: pd.DataFrame) -> pd.DataFrame:
         out.append(float(vals[k - 1]) if k else float(vals[0]))
     px["shares"] = out
     return px.drop(columns=["_d"])
+
+
+def _market_cap_at_closes(px: pd.DataFrame, sh: pd.DataFrame) -> pd.DataFrame:
+    """为收盘记录补充观测日股本和市值。"""
+    df = _asof_shares(px, sh)
+    df["mcap"] = df["close"] * df["shares"]
+    return df
 
 
 def dividend_yield(year: int | None = None, *, start: str | None = None,
@@ -275,22 +302,9 @@ def dividend_yield(year: int | None = None, *, start: str | None = None,
     """
     con = _conn(path)
     try:
-        # 每年每只股票的最后一个交易日（停牌就取该年最后一条记录）。
-        # 不加年份过滤：不带 WHERE 时 SQLite 沿 PK(code,date) 顺序流式分组，10M 行只要
-        # 3.4s；加了 `date BETWEEN` 反而会走 idx_date、拿不到 code 顺序，要额外排序 → 更慢。
-        con.execute("DROP TABLE IF EXISTS temp._ye")
-        con.execute("CREATE TEMP TABLE _ye(code TEXT, y TEXT, d TEXT, PRIMARY KEY(code, y))")
-        con.execute("INSERT INTO _ye(code, y, d) "
-                    "SELECT code, substr(date, 1, 4), MAX(date) FROM stock_daily "
-                    "GROUP BY code, substr(date, 1, 4)")
-        px = pd.read_sql(
-            "SELECT s.code AS code, CAST(y.y AS INTEGER) AS year, s.close AS close, "
-            "       s.date AS asof_date "
-            "FROM stock_daily s JOIN _ye y ON s.code = y.code AND s.date = y.d", con)
+        px = _annual_closes(con)
         ev = pd.read_sql("SELECT code, date, dividend, bonus FROM adj_factor", con)
-        sh = pd.read_sql(
-            "SELECT code, date, total_after FROM shares_history "
-            "WHERE total_after IS NOT NULL AND total_after > 0", con)
+        sh = _positive_share_events(con)
     finally:
         con.close()
 
@@ -310,8 +324,7 @@ def dividend_yield(year: int | None = None, *, start: str | None = None,
     per = cast(pd.DataFrame, ev.groupby(["code", "year"], as_index=False)
                                 .agg(cash=("cash_end", "sum")))
 
-    df = _asof_shares(px, sh)
-    df["mcap"] = df["close"] * df["shares"]
+    df = _market_cap_at_closes(px, sh)
     df = df.merge(per, on=["code", "year"], how="left")
     df["cash"] = df["cash"].fillna(0.0)
     df["y"] = df["cash"] / df["close"] * 100.0
