@@ -44,26 +44,54 @@ def test_intake_table_raises_with_executable_hint():
 
 
 def test_run_update_survives_empty_report():
-    """源返回空表时，`run_update` 不能 KeyError（曾因 `df["status"]` 炸过）。
-
-    ⚠️ 不能用 `only=["adj_factor"]` 来造"空报告"了：2026-11-29 起
-    **显式点名 = 现在就跑，不受 `enabled` 限制**，那样会真去抓 fuyao 的全市场。
-    改成桩源：注册一个"返回空表"的源，断言报告为空且不抛。
-    """
-    import importlib
+    """显式更新的源返回空表时，报告应记为跳过且不推进同步记录。"""
+    import hashlib
+    import sqlite3
+    from contextlib import closing
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
 
     import pandas as pd
 
+    from datahub.core import conn
     from datahub.port import get_port
 
-    U = importlib.import_module("datahub.fin.update")
-    orig = U.SOURCES
-    try:
-        U.SOURCES = [U.Source("empty_probe", lambda **_: pd.DataFrame(), {},
-                              enabled=True)]
-        r = get_port().run_update(only=["empty_probe"])
-    finally:
-        U.SOURCES = orig
-    assert r.ok == 0 and r.failed == 0 and r.rows == 0
-    # 空表会被记成「跳过」（不是失败）：关键是不崩、不进 failed
-    assert all(d.get("status") != "失败" for d in r.details), r.details
+    default_db = conn.DB_PATH
+
+    def default_fingerprints():
+        fingerprints = []
+        for suffix in ("", "-wal", "-journal"):
+            try:
+                with default_db.with_name(default_db.name + suffix).open("rb") as file:
+                    fingerprints.append(hashlib.file_digest(file, "sha256").hexdigest())
+            except FileNotFoundError:
+                fingerprints.append(None)
+        return fingerprints
+
+    before = default_fingerprints()
+    calls = []
+
+    def source(*, table, **_):
+        calls.append(table)
+        return pd.DataFrame()
+
+    with TemporaryDirectory() as tmp:
+        db = Path(tmp) / "probe.sqlite"
+        with closing(sqlite3.connect(db)) as con:
+            con.execute('CREATE TABLE "empty_probe" (date TEXT PRIMARY KEY, value REAL)')
+
+        with (patch.object(conn, "DB_PATH", db),
+              patch.object(U, "MISSING_DIR", Path(tmp) / "missing"),
+              patch.object(U, "SOURCES", [U.Source("empty_probe", source, {}, enabled=True)])):
+            report = get_port().run_update(only=["empty_probe"])
+
+        assert calls == ["empty_probe"]
+        assert report.ok == 0 and report.failed == 0 and report.rows == 0
+        assert [(d["table"], d["status"]) for d in report.details] == [("empty_probe", "跳过")]
+        with closing(sqlite3.connect(db)) as con:
+            assert con.execute("SELECT name FROM metadata WHERE name = 'empty_probe'").fetchone() == ("empty_probe",)
+            assert con.execute('SELECT COUNT(*) FROM "empty_probe"').fetchone() == (0,)
+            assert con.execute("SELECT COUNT(*) FROM sync_log").fetchone() == (0,)
+
+    assert default_fingerprints() == before
