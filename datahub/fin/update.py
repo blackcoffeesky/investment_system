@@ -478,8 +478,19 @@ def run(start: str = "2000-01-01", end: str | None = None,
             #  否则 → `跳过` + **不推进**（盘中空、盘后重跑要能真抓）。
             if obj is None or (hasattr(obj, "__len__") and len(obj) == 0):
                 if s.declares_unchanged and not dry_run:
-                    for t in tables:
-                        _mark_synced(con, t)
+                    # **一个同步单元**：全部 `sync_log` 写完后一次提交，
+                    # 否则第二张表失败时第一张已经推进（跨表不一致）。
+                    stage = "sync"
+                    try:
+                        for t in tables:
+                            _mark_synced(con, t, commit=False)
+                        con.commit()
+                    except Exception:  # noqa: BLE001
+                        try:
+                            con.rollback()
+                        except Exception:  # noqa: BLE001
+                            pass
+                        raise
                     msg = "源确认无新增"
                     print(f"  {tables[0]:22s} 无新增  {s.func.__name__}")
                     results.append({"table": s.table, "status": "无新增", "rows": 0,
@@ -568,8 +579,8 @@ def run(start: str = "2000-01-01", end: str | None = None,
                 # 数据单元：writer 不提交，由这里提交
                 stage = "data"
                 n = writer(con, tables[0], obj, commit=False)
+                con.commit()                  # 数据单元：**先提交，成功了才计数**
                 committed[tables[0]] = n
-                con.commit()
                 # 同步单元：sync_log + note 同一次提交
                 stage = "sync"
                 _mark_synced(con, tables[0], commit=False)
@@ -594,8 +605,8 @@ def run(start: str = "2000-01-01", end: str | None = None,
             # 源函数内部可能还要读库）
             stage = "data"
             n = _write(con, tables[0], obj, end)
+            con.commit()                  # 数据单元：先提交，成功了才计数
             committed[tables[0]] = n
-            con.commit()
             # 同步单元
             stage = "sync"
             _mark_synced(con, tables[0], commit=False)
@@ -641,7 +652,8 @@ def run(start: str = "2000-01-01", end: str | None = None,
         # 收尾的元数据刷新是**独立单元**：数据早已提交，失败只影响"表清单/行数"的准确性。
         # 用 `stage="meta"` 单独报出来，不与数据失败混为一谈。
         try:
-            _ensure_meta(con)
+            # **同一个事务**：建/补 metadata 行 + 刷新起止日期，要么都生效要么都不生效
+            _ensure_meta(con, commit=False)
             n = refresh_metadata(con, commit=False)
             con.commit()
             print(f"\n元数据刷新：{n} 张表")
@@ -687,21 +699,18 @@ def backfill(table: str, *, chunk_calls: int = 10, **kw) -> dict:
             return
         # **一批 = 一个事务**：数据 + `sync_log` 一次提交（中断后"跑到哪了"是准的）；
         # metadata 的起止日/行数是**独立单元**，失败只 warn，不回滚已落库的数据。
-        _mark_synced_done = False
         try:
-            written[0] += write_long(con, table, df, commit=False)
+            n = write_long(con, table, df, commit=False)
             _mark_synced(con, table, commit=False)
-            con.commit()
-            _mark_synced_done = True
-        except Exception as exc:  # noqa: BLE001
+            con.commit()              # **一批 = 一个事务**；提交成功了才计数
+        except Exception:  # noqa: BLE001
             try:
                 con.rollback()
             except Exception:  # noqa: BLE001
                 pass
+            print(f"  [warn] 第 {chunks[0] + 1} 批提交失败（已回滚）：本批行数不计、sync_log 不推进")
             raise
-        finally:
-            if not _mark_synced_done:
-                print(f"  [warn] 第 {chunks[0] + 1} 批未提交（已回滚）：数据与 sync_log 都不推进")
+        written[0] += n
         chunks[0] += 1
         try:
             refresh_metadata(con, commit=False)
@@ -806,8 +815,9 @@ def write_long(con: sqlite3.Connection, table: str, df: pd.DataFrame, *,
                commit: bool = True) -> int:
     """写 long 表（upsert）。df 需含 code / date 及已登记字段。"""
     con.executescript(_ddl_long(table))
-    if _ensure_long_columns(con, table):
-        con.commit()          # 补列必须先落，否则下面的 INSERT 用不到新列
+    # 补列与插入**同一事务**是合法的（实测：回滚会把 `ALTER TABLE` 加的列一起撤掉），
+    # 所以这里**不提交**——事务边界由调用方决定。
+    _ensure_long_columns(con, table)
     con.execute(f'CREATE INDEX IF NOT EXISTS "idx_{table}_date" ON "{table}"(date)')
     cols = _long_columns(table)
     use = ["code", "date"] + [c for c in cols if c in df.columns]

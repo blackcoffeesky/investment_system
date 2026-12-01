@@ -718,24 +718,27 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
 
 多表源是**逐表提交**（后表失败时前表已落库），全部成功后写同步单元并一次提交。
 
-### 13.5.2 失败保留什么 + `stage`
+### 13.5.2 失败保留什么 + `stage`（按阶段说，不要一概而论）
 
-失败明细新增 `stage`，说明**卡在哪一步**（只用于排查，不做告警分级）：
+| `stage` | 含义 | 库里保留 | 下次会不会重试 |
+|---|---|---|---|
+| `source` | 还没拿到数据（源函数抛错 / 超时） | 无写入 | 会 |
+| `data` | 写入阶段失败 | `rollback()` 本次未提交部分；**已提交的表保留** | 会 |
+| `sync` | **数据已提交**，写 `sync_log`/note 失败 | 数据保留；同步记录**未提交** | 会（`sync_log` 没推进） |
+| `meta` | 收尾的元数据刷新失败（数据与同步记录都早已提交） | 全部保留 | **视情况**：周期源可能因"已覆盖"而跳过 |
 
-| `stage` | 含义 | 库里保留 |
-|---|---|---|
-| `source` | 还没拿到数据（源函数抛错 / 超时） | 无写入 |
-| `data` | 写入阶段失败 | `rollback()` 本次未提交部分；**已提交的表保留** |
-| `sync` | **数据已提交**，写 `sync_log`/note 失败 | 数据保留；`rows` = **已提交行数** |
-| `meta` | 收尾的元数据刷新失败（数据早已提交） | 数据保留；单独一条 `table="<metadata>"` |
+计数一律**提交成功之后**才累加：数据 `commit()` 成功才进 `committed`/`rows`；
+回填每批 `commit()` 成功才 `written += n`。
 
-失败行的 `rows` 是**已提交行数**（不再是 0），`committed` 列出表 → 行数；
-**任何失败都不推进 `sync_log`**（下次重试）。
+**`sync` 之后的失败不撤销同步记录**：`meta` 阶段失败时 `sync_log` 已在库里，
+周期源下次可能按"已覆盖"跳过——所以 `meta` 失败单独报一行（`table="<metadata>"`），
+**不要**用"任何失败都不推进 sync_log"来理解它。
 
 ### 13.5.3 `backfill` 的批单元
 
 一批 = 一个事务：`write_long(commit=False)` + `_mark_synced(commit=False)` + `commit()`。
 `refresh_metadata` 是**独立单元**（失败只 warn，不回滚已落库的数据）。
+开头的 `_ensure_meta(commit=True)` 在任何写入之前，此时无挂起事务（提交是 no-op）；
 收尾在 `finally` 里 `_ensure_meta(commit=True)` + `refresh_metadata(commit=False)` + `commit()`
 （此时无挂起写入）。
 

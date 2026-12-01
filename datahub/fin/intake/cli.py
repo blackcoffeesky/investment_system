@@ -113,9 +113,11 @@ def run(key: str, raw: str, load: bool = False, dry_run: bool = False) -> int:
         (src.table, src.table, src.freq, "吨", "", "", 0, src.note, "single", "", "NONE", 45))
     con.execute("UPDATE metadata SET freq=?, note=? WHERE name=?",
                 (src.freq, src.note, src.table))
+    con.commit()                      # 数据单元（语义不变：INSERT OR REPLACE）
+    # 元数据是**独立单元**：数据已提交，这里失败不应回滚数据
+    _ensure_meta(con, commit=False)
+    refresh_metadata(con, commit=False)
     con.commit()
-    _ensure_meta(con)
-    refresh_metadata(con)
     con.close()
     print(f"  已写入 {src.table}（{len(to_write)} 行）")
     return 0
