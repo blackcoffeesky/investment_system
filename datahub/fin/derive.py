@@ -56,6 +56,7 @@ from bisect import bisect_right
 import pandas as pd
 
 from datahub import DB_PATH
+from datahub.core.conn import connection
 
 # 算前收要多取的日历天数。
 # **不是"长假够用"那种 40 天**：停牌可能长达数月（重组/立案），窗口起点那天如果某只
@@ -206,6 +207,20 @@ _HISTORICAL_YIELD_DTYPES = {
 }
 
 
+_VALID_CLOSE = "typeof(p.close) IN ('real', 'integer') AND p.close > 0 AND p.close <= ?"
+_MARKET_CAP_COLUMNS = ["code", "price_date", "close", "shares_date", "shares", "mcap"]
+
+
+def _cutoff_date(asof: str) -> date:
+    try:
+        cutoff = date.fromisoformat(asof)
+    except ValueError as exc:
+        raise ValueError("asof 必须为有效的 YYYY-MM-DD 日期") from exc
+    if cutoff.isoformat() != asof:
+        raise ValueError("asof 必须为有效的 YYYY-MM-DD 日期")
+    return cutoff
+
+
 def _annual_closes(con: sqlite3.Connection, asof: date | None = None) -> pd.DataFrame:
     """每只股票各自然年的最后一条收盘记录。"""
     # 让 SQLite 按 (code, date) 主键顺序分组，避免先按日期索引筛选再排序。
@@ -226,7 +241,7 @@ def _annual_closes(con: sqlite3.Connection, asof: date | None = None) -> pd.Data
             "       s.date AS asof_date FROM _ye y JOIN stock_daily s ON s.code = y.code "
             "AND s.date = (SELECT p.date FROM stock_daily p WHERE p.code = y.code "
             "AND p.date BETWEEN (y.y || '-01-01') AND y.d "
-            "AND typeof(p.close) IN ('real', 'integer') AND p.close > 0 AND p.close <= ? "
+            f"AND {_VALID_CLOSE} "
             "ORDER BY p.date DESC LIMIT 1)", con, params=(float(np.finfo(float).max),)))
     return cast(pd.DataFrame, pd.read_sql(
         "SELECT s.code AS code, CAST(y.y AS INTEGER) AS year, s.close AS close, "
@@ -269,18 +284,24 @@ def _asof_shares(px: pd.DataFrame, sh: pd.DataFrame, *, allow_future: bool = Tru
         by_code[str(c)] = (list(g["_d"]), list(g["shares"]))
 
     out: list[float] = []
+    matched_dates: list[pd.Timestamp | None] = []
     for c, d in zip(px["code"], px["_d"]):
         pair = by_code.get(str(c))
         if not pair:
             out.append(float("nan"))
+            matched_dates.append(None)
             continue
         dates, vals = pair
         k = bisect_right(dates, d)
         if k or allow_future:
-            out.append(float(vals[k - 1] if k else vals[0]))
+            position = k - 1 if k else 0
+            out.append(float(vals[position]))
+            matched_dates.append(dates[position])
         else:
             out.append(float("nan"))
+            matched_dates.append(None)
     px["shares"] = out
+    px["shares_date"] = pd.to_datetime(matched_dates)
     return px.drop(columns=["_d"])
 
 
@@ -289,6 +310,27 @@ def _market_cap_at_closes(px: pd.DataFrame, sh: pd.DataFrame, *, allow_future: b
     df = _asof_shares(px, sh, allow_future=allow_future)
     df["mcap"] = df["close"] * df["shares"]
     return df
+
+
+def market_cap(*, asof: str, path: Path | None = None) -> pd.DataFrame:
+    """返回截止当日的个股市值截面。价格和股本使用实际成交日匹配，市值单位为元。"""
+    cutoff = _cutoff_date(asof)
+    with connection(path, timeout=60.0, readonly=True) as con:
+        con.execute("BEGIN")
+        closes = pd.read_sql(
+            "SELECT s.code, s.date AS asof_date, s.close "
+            "FROM (SELECT DISTINCT code FROM stock_daily) codes "
+            "JOIN stock_daily s ON s.code = codes.code AND s.date = ("
+            "SELECT p.date FROM stock_daily p WHERE p.code = codes.code AND p.date <= ? "
+            f"AND {_VALID_CLOSE} ORDER BY p.date DESC LIMIT 1) ORDER BY s.code",
+            con, params=(cutoff.isoformat(), float(np.finfo(float).max)),
+        )
+        shares = _positive_share_events(con, cutoff)
+
+    cap = _market_cap_at_closes(closes, shares, allow_future=False)
+    cap["price_date"] = pd.to_datetime(cap["asof_date"])
+    cap["close"] = cap["close"].astype(float)
+    return cast(pd.DataFrame, cap.loc[:, _MARKET_CAP_COLUMNS])
 
 
 def _annual_cash(ev: pd.DataFrame, closes: pd.DataFrame | None) -> pd.DataFrame:
@@ -339,12 +381,7 @@ def dividend_yield(year: int | None = None, *, start: str | None = None,
 
     `start` 和 `end` 按所属自然年筛选结果，`year` 可进一步指定单年。
     """
-    try:
-        cutoff = date.fromisoformat(asof) if asof is not None else None
-    except ValueError as exc:
-        raise ValueError("asof 必须为有效的 YYYY-MM-DD 日期") from exc
-    if cutoff is not None and cutoff.isoformat() != asof:
-        raise ValueError("asof 必须为有效的 YYYY-MM-DD 日期")
+    cutoff = _cutoff_date(asof) if asof is not None else None
     con = _conn(path)
     try:
         px = _annual_closes(con, cutoff)

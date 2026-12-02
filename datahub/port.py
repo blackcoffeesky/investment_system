@@ -91,6 +91,12 @@ class DataPort:
 
         return fin.read_many(names, start=start, end=end)
 
+    def market_cap(self, *, asof: str) -> pd.DataFrame:
+        """返回绑定数据库的个股市值截面。"""
+        from datahub.fin.derive import market_cap
+
+        return market_cap(asof=asof, path=Path(self.db_path))
+
     def series_map(self, names: list[str], *,
                    start: str | None = None, end: str | None = None,
                    codes: list[str] | None = None) -> dict[str, pd.Series]:

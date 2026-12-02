@@ -153,6 +153,7 @@ port.data_health(today=None)  # 运维视角：每张表 ok/watch/alarm + 分类
                               #   空表、缺元数据、周频、SPARSE、冻结表都有结论，不静默跳过
 port.series_map(["breadth"], start, end)          # 派生量：市场宽度
 port.series_map(["dividend_yield"])               # 派生量：年度股息率（3.7s，别按年循环）
+port.market_cap(asof="2025-06-30")                # 个股市值截面，含实际取价日、股本日和市值（元）
 # ⚠️ `port.breadth()` / `port.dividend_yield()` / `port.catalog()` **均已移除**，
 #    派生量一律走 `series_map`（清单见 `fin/derive.py` 的 `DERIVED`）
 port.tables()                 # 表名列表
