@@ -5,7 +5,10 @@ import importlib
 import sqlite3
 import tempfile
 import uuid
+from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pandas as pd
 
@@ -146,34 +149,43 @@ def test_backfill_batch_commit_failure_keeps_previous_batch():
         db.unlink(missing_ok=True)
 
 
-def test_alter_column_and_insert_are_same_transaction():
-    """补列 + 插入在同一事务：提交前**独立连接**看不到新列/新行；回滚后都没了。"""
-    db = _db()
-    con = sqlite3.connect(str(db))
-    try:
-        con.execute('CREATE TABLE "shares_history" (code TEXT, date TEXT, PRIMARY KEY(code, date))')
-        con.commit()
-        # 事务内：补列 + 插入
-        W.write_long(con, "shares_history",
-                     pd.DataFrame({"code": ["sh600519"], "date": ["2026-11-20"],
-                                   "total_after": [1.0e9]}))
-        other = sqlite3.connect(str(db))          # 独立连接：提交前
-        cols_before = [r[1] for r in other.execute('PRAGMA table_info("shares_history")')]
-        rows_before = other.execute('SELECT COUNT(*) FROM "shares_history"').fetchone()[0]
-        other.close()
-        assert "total_after" in cols_before, f"同事务内 ALTER 应当可见（本连接）：{cols_before}"
-        assert rows_before == 0, f"提交前独立连接不该看到新行：{rows_before}"
-        con.rollback()
-        cols_after = [r[1] for r in con.execute('PRAGMA table_info("shares_history")')]
-        rows_after = con.execute('SELECT COUNT(*) FROM "shares_history"').fetchone()[0]
-        # **数据**必须回滚；**补列**在"ALTER 是事务第一条语句"时会自动提交（DDL 不进隐式事务），
-        # 所以这里允许列留着 —— 结论是"写库函数不再自行提交 INSERT"，而不是"连 ALTER 也回滚"。
-        assert rows_after == 0, f"数据必须回滚：{rows_after}"
-        assert "total_after" in cols_after or cols_after == ["code", "date"], \
-            f"列状态异常：{cols_after}"
-    finally:
-        con.close()
-        db.unlink(missing_ok=True)
+def test_long_writer_rolls_back_probe_row_data_and_added_columns():
+    with tempfile.TemporaryDirectory() as directory:
+        db = Path(directory) / "long.sqlite"
+        with closing(sqlite3.connect(db)) as con:
+            con.execute("CREATE TABLE probe (value TEXT)")
+            con.execute("CREATE TABLE shares_history (code TEXT, date TEXT, PRIMARY KEY(code, date))")
+            con.execute("BEGIN")
+            con.execute("INSERT INTO probe VALUES ('pending')")
+            assert W.write_long(con, "shares_history", pd.DataFrame({
+                "code": ["sh600519"], "date": ["2026-11-20"], "total_after": [1.0e9],
+            })) == 1
+            assert "total_after" in [r[1] for r in con.execute("PRAGMA table_info(shares_history)")]
+            assert con.execute("SELECT COUNT(*) FROM shares_history").fetchone() == (1,)
+            con.rollback()
+        with closing(sqlite3.connect(db)) as reader:
+            assert reader.execute("SELECT COUNT(*) FROM probe").fetchone() == (0,)
+            assert reader.execute("SELECT COUNT(*) FROM shares_history").fetchone() == (0,)
+            assert [r[1] for r in reader.execute("PRAGMA table_info(shares_history)")] == ["code", "date"]
+            assert all(row[1] != "idx_shares_history_date"
+                       for row in reader.execute("PRAGMA index_list(shares_history)"))
+
+
+def test_static_writer_rolls_back_probe_row_and_created_table():
+    with tempfile.TemporaryDirectory() as directory:
+        db = Path(directory) / "static.sqlite"
+        with closing(sqlite3.connect(db)) as con:
+            con.execute("CREATE TABLE probe (value TEXT)")
+            con.execute("BEGIN")
+            con.execute("INSERT INTO probe VALUES ('pending')")
+            assert W.write_static(con, "company", pd.DataFrame({
+                "code": ["sh600519"], "name": ["Example"],
+            })) == 1
+            assert con.execute("SELECT name FROM company").fetchone() == ("Example",)
+            con.rollback()
+        with closing(sqlite3.connect(db)) as reader:
+            assert reader.execute("SELECT COUNT(*) FROM probe").fetchone() == (0,)
+            assert reader.execute("SELECT name FROM sqlite_master WHERE name='company'").fetchone() is None
 
 
 def test_unchanged_path_sync_is_one_transaction():
@@ -250,3 +262,45 @@ def test_meta_failure_after_sync_keeps_data_and_sync_log():
             con.close()
     finally:
         db.unlink(missing_ok=True)
+
+
+def test_intake_load_rolls_back_rows_when_metadata_refresh_fails():
+    cli = importlib.import_module("datahub.fin.intake.cli")
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        db, raw = root / "intake.sqlite", root / "input.csv"
+        raw.touch()
+        with closing(sqlite3.connect(db)) as con, con:
+            con.executescript(DATA_DDL)
+            con.execute("CREATE TABLE sample (date TEXT PRIMARY KEY, value REAL)")
+            con.execute("INSERT INTO sample VALUES ('2026-11-19', 1)")
+            con.execute("INSERT INTO metadata(name,start_date,end_date) VALUES "
+                        "('sample','2026-11-19','2026-11-19')")
+
+        rows = pd.Series([2.0], index=pd.DatetimeIndex(["2026-11-20"]))
+        src = SimpleNamespace(table="sample", freq="D", note="", parser=lambda _: rows)
+        def fail_refresh(con, *, commit):
+            assert not commit
+            assert con.execute("SELECT COUNT(*) FROM sample").fetchone() == (2,)
+            raise sqlite3.OperationalError("simulated metadata failure")
+
+        with (
+            patch.object(cli, "SOURCES", {"fixture": src}),
+            patch.object(cli, "_existing", return_value=pd.Series(dtype=float)),
+            patch.object(cli, "_connect", side_effect=lambda: sqlite3.connect(db)),
+            patch.object(cli, "CLEAN_DIR", root / "clean"),
+        ):
+            with patch.object(cli, "refresh_metadata", side_effect=fail_refresh):
+                try:
+                    cli.run("fixture", str(raw), load=True)
+                except sqlite3.OperationalError as exc:
+                    assert str(exc) == "simulated metadata failure"
+                else:
+                    raise AssertionError("metadata refresh should fail")
+            with closing(sqlite3.connect(db)) as reader:
+                assert reader.execute("SELECT date, value FROM sample").fetchall() == [("2026-11-19", 1.0)]
+                assert reader.execute("SELECT end_date FROM metadata WHERE name='sample'").fetchone() == ("2026-11-19",)
+            assert cli.run("fixture", str(raw), load=True) == 0
+        with closing(sqlite3.connect(db)) as reader:
+            assert reader.execute("SELECT COUNT(*) FROM sample").fetchone() == (2,)
+            assert reader.execute("SELECT end_date FROM metadata WHERE name='sample'").fetchone() == ("2026-11-20",)

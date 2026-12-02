@@ -107,7 +107,7 @@ datahub/
 | `fin/sources/share_events.py` | 股本变动事件：`to_prefixed` / `normalize_events` / `shares_history_events`（**口径只此一份**） | intake / `sources/__init__` |
 | `fin/intake/shares.py` | 首次回填：`data/股本数据/*.csv` → `shares_history` | 人 |
 | `fin/derive.py` | 派生量现算，年度股息率复用按取价日匹配股本的市值计算 | port / 脚本 |
-| `fin/write.py` | **所有表写入的实现**：`write_multi` / `write_long` / `write_static` / `write_eav` / `ensure_tables`（**接收连接、不提交**）+ 服务层入口 `upsert_single` / `write_frame`（自有事务） | `update` / `intake` / `web/routes.py` |
+| `fin/write.py` | **所有表写入的实现**：`write_multi` / `write_long` / `write_static` / `write_eav`（**接收连接、不提交**）+ 抓取前独立初始化 `ensure_tables`+ 服务层入口 `upsert_single` / `write_frame`（自有事务） | `update` / `intake` / `web/routes.py` |
 | `fin/intake/` | 手工源解析 + 一次性建库脚本 | `web/routes.py` / 人 |
 | `ops/store.py` | 运维状态持久化 | Manager |
 | `web/routes.py` | `/data` 页：清单 + 上传 + 录一个数 | `service.registry` |
@@ -728,12 +728,13 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
 
 | 单元 | 内容 | 提交点 |
 |---|---|---|
-| **数据单元** | `_write` / `write_long` / `write_static` / `write_eav` 的写入 | `run()` 里 `con.commit()` |
+| **数据单元** | `write_multi` / `write_long` / `write_static` / `write_eav` 的写入 | `run()` 里 `con.commit()` |
 | **同步单元** | `sync_log`（`_mark_synced`）+ `metadata.note`（`_apply_note`） | 数据提交后**再一次** `con.commit()` |
 
-为什么要拆：`_mark_synced` / `_ensure_meta` / `refresh_metadata` / writer 原来各自
-`commit()`，会把**调用方尚未提交的其它修改**（最典型是 `_apply_note` 的 `UPDATE metadata`）
-顺手提交——跨源耦合、难排查。现在"数据先落、同步再落"两次提交，边界清楚。
+long/static writer 使用单条 DDL 语句，建表、补列、索引与行写入参与调用方的事务。
+`run()` 的结构化写入和 `backfill()` 的每个批次在调用 writer 前显式开启事务。
+`ensure_tables()` 在抓取前使用没有挂起事务的连接，独立提交准备阶段的表结构，
+让源函数可以从另一条连接读取初始结构。
 
 多表源是**逐表提交**（后表失败时前表已落库），全部成功后写同步单元并一次提交。
 
@@ -755,16 +756,17 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
 
 ### 13.5.3 `backfill` 的批单元
 
-一批 = 一个事务：`write_long(commit=False)` + `_mark_synced(commit=False)` + `commit()`。
+一批 = 一个事务：`write_long()` + `_mark_synced(commit=False)` + `commit()`。
 `refresh_metadata` 是**独立单元**（失败只 warn，不回滚已落库的数据）。
 开头的 `_ensure_meta(commit=True)` 在任何写入之前，此时无挂起事务（提交是 no-op）；
 收尾在 `finally` 里 `_ensure_meta(commit=True)` + `refresh_metadata(commit=False)` + `commit()`
 （此时无挂起写入）。
 
-### 13.5.4 已知的残留
+### 13.5.4 手工写入
 
-`fin/write.py` 用 `transaction()`（成功提交、异常回滚）是干净用法，但 `_bump_meta`
-**另开一个事务** → 存在"数据已提交、metadata 未更新"的窗口。**仅记录，未改**。
+`upsert_single()` 和 `write_frame()` 自行打开连接和事务。数据写入与
+`_bump_meta()` 更新的元数据起止日在同一事务中提交，任何一步失败都会回滚。
+`intake --load` 在初始化基础表结构后，将导入行与元数据刷新纳入同一个事务。
 
 ## 14. 取数入口与缓存
 

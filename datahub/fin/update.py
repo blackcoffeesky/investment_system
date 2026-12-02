@@ -484,6 +484,7 @@ def run(start: str = "2000-01-01", end: str | None = None,
                     continue
                 # 数据单元：writer 不提交，由这里提交
                 stage = "data"
+                con.execute("BEGIN")
                 n = writer(con, tables[0], obj)
                 con.commit()                  # 数据单元：**先提交，成功了才计数**
                 committed[tables[0]] = n
@@ -608,6 +609,7 @@ def backfill(table: str, *, chunk_calls: int = 10, **kw) -> dict:
         # **一批 = 一个事务**：数据 + `sync_log` 一次提交（中断后"跑到哪了"是准的）；
         # metadata 的起止日/行数是**独立单元**，失败只 warn，不回滚已落库的数据。
         try:
+            con.execute("BEGIN")
             n = write.write_long(con, table, df)
             _mark_synced(con, table, commit=False)
             con.commit()              # **一批 = 一个事务**；提交成功了才计数

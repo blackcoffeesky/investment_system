@@ -1,6 +1,6 @@
 """datahub 的写入口：**所有表写入的实现**都在这里。
 
-职责边界（2026-12-01 从 `fin/update.py` 迁来）：
+职责边界：
 
 - 这些函数**接收连接、不提交**——事务边界由调用方（`update.run` / `backfill` /
   `intake.cli` / 服务层写入口）决定；
@@ -210,7 +210,7 @@ def write_multi(con: sqlite3.Connection, table: str, obj, end: str) -> int:
 
 def write_long(con: sqlite3.Connection, table: str, df: pd.DataFrame) -> int:
     """写 long 表（upsert）。df 需含 code / date 及已登记字段。"""
-    con.executescript(_ddl_long(table))
+    con.execute(_ddl_long(table))
     # 补列与插入**同一事务**是合法的（实测：回滚会把 `ALTER TABLE` 加的列一起撤掉），
     # 所以这里**不提交**——事务边界由调用方决定。
     _ensure_long_columns(con, table)
@@ -229,7 +229,7 @@ def write_long(con: sqlite3.Connection, table: str, df: pd.DataFrame) -> int:
 
 def write_static(con: sqlite3.Connection, table: str, df: pd.DataFrame) -> int:
     """写 static 表（按 code upsert）。"""
-    con.executescript(_ddl_static(table))
+    con.execute(_ddl_static(table))
     cols = _static_columns(table)
     use = ["code"] + [c for c in cols if c in df.columns]
     frame = df[use].copy()
@@ -262,24 +262,24 @@ def write_eav(con: sqlite3.Connection, table: str, df: pd.DataFrame) -> int:
 
 
 def ensure_tables(con: sqlite3.Connection, tables: list[str]) -> list[str]:
-    """**建表**（幂等）：long / static 表按 schema 建好，再补新列。
-
-    为什么必须有这一步：源函数可能要读"库里已有的最新日期"来做增量，
-    而 `write_long` 里才建表就太晚了——`shares_history` 在**干净库**上就是这样
-    炸的（`OperationalError: no such table`）。
-    建表不该由人手动 `CREATE TABLE`，也不该等第一次写入。
-    """
-    made: list[str] = []
-    for t in tables:
-        if t in LONG_SCHEMAS:
-            con.executescript(_ddl_long(t))
-            _ensure_long_columns(con, t)
-            made.append(t)
-        elif t in STATIC_SCHEMAS:
-            con.executescript(_ddl_static(t))
-            made.append(t)
-    if made:
+    """抓取前初始化已登记的表结构，提交独立的初始化事务。"""
+    if con.in_transaction:
+        raise sqlite3.ProgrammingError("ensure_tables 需要没有挂起事务的连接")
+    made = [table for table in tables if table in LONG_SCHEMAS or table in STATIC_SCHEMAS]
+    if not made:
+        return made
+    con.execute("BEGIN")
+    try:
+        for table in made:
+            if table in LONG_SCHEMAS:
+                con.execute(_ddl_long(table))
+                _ensure_long_columns(con, table)
+            else:
+                con.execute(_ddl_static(table))
         con.commit()
+    except Exception:
+        con.rollback()
+        raise
     return made
 
 

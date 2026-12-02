@@ -17,13 +17,12 @@
 from __future__ import annotations
 
 import argparse
-import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pandas as pd
 
-from datahub import DB_PATH
 from datahub.core.conn import connect as _connect
 from datahub.fin.intake.registry import SOURCES
 from datahub.core.schema import DATA_DDL
@@ -101,24 +100,22 @@ def run(key: str, raw: str, load: bool = False, dry_run: bool = False) -> int:
         print("  （未入库；加 --load 写入数据库）")
         return 0
 
-    con = _connect()
-    con.executescript(DATA_DDL)
-    con.execute(f'CREATE TABLE IF NOT EXISTS "{src.table}" (date TEXT PRIMARY KEY, value REAL)')
-    con.executemany(f'INSERT OR REPLACE INTO "{src.table}"(date, value) VALUES (?,?)',
-                    [(str(d.date()), float(v)) for d, v in to_write.items()])
-    con.execute(
-        "INSERT OR IGNORE INTO metadata(name, display, freq, unit, start_date, end_date,"
-        " n_rows, note, kind, columns, market, lag_days)"
-        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-        (src.table, src.table, src.freq, "吨", "", "", 0, src.note, "single", "", "NONE", 45))
-    con.execute("UPDATE metadata SET freq=?, note=? WHERE name=?",
-                (src.freq, src.note, src.table))
-    con.commit()                      # 数据单元（语义不变：INSERT OR REPLACE）
-    # 元数据是**独立单元**：数据已提交，这里失败不应回滚数据
-    _ensure_meta(con, commit=False)
-    refresh_metadata(con, commit=False)
-    con.commit()
-    con.close()
+    with closing(_connect()) as con:
+        con.executescript(DATA_DDL)
+        with con:
+            con.execute("BEGIN")
+            con.execute(f'CREATE TABLE IF NOT EXISTS "{src.table}" (date TEXT PRIMARY KEY, value REAL)')
+            con.executemany(f'INSERT OR REPLACE INTO "{src.table}"(date, value) VALUES (?,?)',
+                            [(str(d.date()), float(v)) for d, v in to_write.items()])
+            con.execute(
+                "INSERT OR IGNORE INTO metadata(name, display, freq, unit, start_date, end_date,"
+                " n_rows, note, kind, columns, market, lag_days)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (src.table, src.table, src.freq, "吨", "", "", 0, src.note, "single", "", "NONE", 45))
+            con.execute("UPDATE metadata SET freq=?, note=? WHERE name=?",
+                        (src.freq, src.note, src.table))
+            _ensure_meta(con, commit=False)
+            refresh_metadata(con, commit=False)
     print(f"  已写入 {src.table}（{len(to_write)} 行）")
     return 0
 
