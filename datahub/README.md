@@ -139,7 +139,11 @@ breadth("2026-11-10", "2026-11-10")   # 市场宽度：adv/dec/flat/limit_up/lim
 
 from datahub.fin.derive import dividend_yield
 dividend_yield()   # 年度股息率（%）：yield_mcap_weighted / yield_median / n_stocks
+dividend_yield(year=2025, asof="2025-06-30")  # 年中截止，包含当日
 ```
+
+`dividend_yield()` 的 `start/end` 仅筛结果年份。直接调用时可用 `asof` 截断输入，
+结果另带计算日期、部分年度和股本覆盖字段。截止依据是现存记录的事件日期，历史修订仍可能影响结果。
 
 **跨模块**不要直接 import `fin.derive`，走 `DataPort`：
 
@@ -181,7 +185,6 @@ port.series_map(["dividend_yield"])   # → {"dividend_yield:yield_mcap_weighted
 
 派生量注册在 `datahub/fin/derive.py` 的 `DERIVED`（不落表、不进 metadata），
 **传窗口 == 全量切片**（自带 warmup，见 DESIGN §10.2）。
-`DataPort.breadth()` / `dividend_yield()` 是过渡期保留的旧入口，迁完就该删。
 
 现有 9 个派生量：`breadth` / `dividend_yield` / `etf_group_shares` /
 `etf_dispersion` / `size_flow` / `national_etf` / `national_etf_event` /

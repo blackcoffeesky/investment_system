@@ -106,7 +106,7 @@ datahub/
 | `fin/retry.py` | `classify_error` / `call_with_retry`（transient 才重试） | `update` |
 | `fin/sources/share_events.py` | 股本变动事件：`to_prefixed` / `normalize_events` / `shares_history_events`（**口径只此一份**） | intake / `sources/__init__` |
 | `fin/intake/shares.py` | 首次回填：`data/股本数据/*.csv` → `shares_history` | 人 |
-| `fin/derive.py` | 派生量现算（市场宽度 / 年度股息率），不建表、不注册成源 | port / 脚本 |
+| `fin/derive.py` | 派生量现算，年度股息率复用按取价日匹配股本的市值计算 | port / 脚本 |
 | `fin/write.py` | **所有表写入的实现**：`write_multi` / `write_long` / `write_static` / `write_eav` / `ensure_tables`（**接收连接、不提交**）+ 服务层入口 `upsert_single` / `write_frame`（自有事务） | `update` / `intake` / `web/routes.py` |
 | `fin/intake/` | 手工源解析 + 一次性建库脚本 | `web/routes.py` / 人 |
 | `ops/store.py` | 运维状态持久化 | Manager |
@@ -474,14 +474,28 @@ INSERT INTO t (date, c1, c2) … ON CONFLICT(date) DO UPDATE SET c1=excluded.c1,
 
 **全市场分红数据只能从 Fuyao / 交易所公告来，不能用 ashareapi**（`/v1/dividend` 已停用）。
 
-**兜底行为（务必知道）**：某股在该年末**之前没有任何 `shares_history` 记录**时，用它的**第一条**
-记录近似——相当于假设"上市后到第一条记录之间股本没变"。
-2026-11-29 实测：2016-2026 的 **47,764 个 (股票, 年) 对里兜底用了 0 次**
-（事件覆盖到 1990-12，早于所有年末日），所以它是**安全网**，不是当前误差来源。
-真正会用到它的场景：新股（上市当年尚无变动记录）或源端某只历史的起始晚于其上市日。
+默认模式返回整数自然年索引与上述三个业务字段。`year` 选择单年，年份不存在时抛 `KeyError`。
+`start/end` 只筛结果年份，年中的 `end` 仍可能读入该日之后的记录。
+取价日及以前缺少有效股本时，默认模式可用个股首条有效记录兜底。
 
-⚠️ **旧"当前股本快照"口径已被时点股本取代**（见 `history/archive/events/` 的同日记录），
-**不要按当时的数字做跨年比较**——旧口径早年系统性低估（2016 年偏低 25.7%）。
+直接调用 `dividend_yield(asof="YYYY-MM-DD")` 可指定计算截止日，包含当日。价格、除权事件和股本记录均按
+各自的 `date` 截断。每股每年取截止内最后一条有限且为正的收盘价，匹配该取价日及以前的有效股本。
+停牌股沿用最后有效收盘，截至当日的本年现金分红按同年送转折算到该收盘价的每股口径。
+无分红股票的现金按 0 计，有有效价格和股本的股票进入加权分母。缺少适用股本的股票仍可计入分红股中位数和数量。
+整年没有可用加权分母时，加权收益率为缺失。
+
+显式模式沿用自然年索引，新增以下字段。
+
+| 字段 | 含义 |
+|---|---|
+| `calculation_end` | 截止日与该年 12 月 31 日中较早的一日 |
+| `is_partial` | 截止所在年尚未到 12 月 31 日。该标记表示截断边界 |
+| `n_priced` | 有有效收盘价的标的数 |
+| `n_with_shares` / `n_missing_shares` | 有价标的中可匹配有效股本的数量和缺失数量 |
+
+只返回有有效价格的年份。表中没有公告时间或历史版本，`asof` 按现存记录的事件日期计算，
+事后修订仍可能改变历史结果。注册表、DataPort 和 adapter 继续使用默认模式，年度对齐规则保持原样。
+市值只对年度候选收盘计算，当前作为内部复用路径。
 
 ### 12.3 已知欠账：`etf_group_shares` 的 `0.0`
 

@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Callable, cast
 
@@ -192,38 +193,66 @@ def breadth(start: str | None = None, end: str | None = None, *,
 # 股息率
 # ======================================================================
 _YIELD_COLUMNS = ["yield_mcap_weighted", "yield_median", "n_stocks"]
+_HISTORICAL_YIELD_DTYPES = {
+    "year": "int64",
+    "yield_mcap_weighted": "float64",
+    "yield_median": "float64",
+    "n_stocks": "int64",
+    "calculation_end": "datetime64[ns]",
+    "is_partial": "bool",
+    "n_priced": "int64",
+    "n_with_shares": "int64",
+    "n_missing_shares": "int64",
+}
 
 
-def _annual_closes(con: sqlite3.Connection) -> pd.DataFrame:
+def _annual_closes(con: sqlite3.Connection, asof: date | None = None) -> pd.DataFrame:
     """每只股票各自然年的最后一条收盘记录。"""
     # 让 SQLite 按 (code, date) 主键顺序分组，避免先按日期索引筛选再排序。
     con.execute("DROP TABLE IF EXISTS temp._ye")
     con.execute("CREATE TEMP TABLE _ye(code TEXT, y TEXT, d TEXT, PRIMARY KEY(code, y))")
+    where, args = "", ()
+    if asof is not None:
+        # 典型截止日覆盖大部分历史。提示 SQLite 优先扫描可直接读取 code/date 的索引。
+        where = "WHERE likelihood(date <= ?, 0.99) "
+        args = (asof.isoformat(),)
     con.execute("INSERT INTO _ye(code, y, d) "
                 "SELECT code, substr(date, 1, 4), MAX(date) FROM stock_daily "
-                "GROUP BY code, substr(date, 1, 4)")
+                + where + "GROUP BY code, substr(date, 1, 4)", args)
+    if asof is not None:
+        # 只为各股票的年度候选向前找有效收盘，避免逐日查询 close。
+        return cast(pd.DataFrame, pd.read_sql(
+            "SELECT s.code AS code, CAST(y.y AS INTEGER) AS year, s.close AS close, "
+            "       s.date AS asof_date FROM _ye y JOIN stock_daily s ON s.code = y.code "
+            "AND s.date = (SELECT p.date FROM stock_daily p WHERE p.code = y.code "
+            "AND p.date BETWEEN (y.y || '-01-01') AND y.d "
+            "AND typeof(p.close) IN ('real', 'integer') AND p.close > 0 AND p.close <= ? "
+            "ORDER BY p.date DESC LIMIT 1)", con, params=(float(np.finfo(float).max),)))
     return cast(pd.DataFrame, pd.read_sql(
         "SELECT s.code AS code, CAST(y.y AS INTEGER) AS year, s.close AS close, "
         "       s.date AS asof_date "
         "FROM stock_daily s JOIN _ye y ON s.code = y.code AND s.date = y.d", con))
 
 
-def _positive_share_events(con: sqlite3.Connection) -> pd.DataFrame:
+def _positive_share_events(con: sqlite3.Connection, asof: date | None = None) -> pd.DataFrame:
     """读取变动后总股本为正数的事件。"""
-    return cast(pd.DataFrame, pd.read_sql(
-        "SELECT code, date, total_after FROM shares_history "
-        "WHERE total_after IS NOT NULL AND total_after > 0", con))
+    sql = ("SELECT code, date, total_after FROM shares_history "
+           "WHERE total_after IS NOT NULL AND total_after > 0")
+    args = ()
+    if asof is not None:
+        sql += " AND date <= ? AND typeof(total_after) IN ('real', 'integer') AND total_after <= ?"
+        args = (asof.isoformat(), float(np.finfo(float).max))
+    return cast(pd.DataFrame, pd.read_sql(sql, con, params=args))
 
 
-def _asof_shares(px: pd.DataFrame, sh: pd.DataFrame) -> pd.DataFrame:
+def _asof_shares(px: pd.DataFrame, sh: pd.DataFrame, *, allow_future: bool = True) -> pd.DataFrame:
     """给每行 `(code, 年末日)` 取**该日之前（含）最后一笔**股本（as-of join）。
 
     为什么不用 `merge_asof(by=)`：它要求两边严格按 `(by, on)` 排序，pandas 在分组
     边界上会误判"未排序"直接抛 `ValueError`（同一份数据两种排序都能触发）。
     按代码 `searchsorted` 简单可靠，5,600 只 × 11 年 ≈ 6 万行只要约 0.3 秒。
 
-    第一笔事件之前（早年）→ 用该股**最早**一期股本兜底：比"丢掉这些年"或
-    "退回当前股本"都更接近真相（上市初期股本变化最小）。
+    `allow_future` 启用时，第一笔事件之前以该股最早的股本记录兜底。
     """
     sh = sh.copy()
     if "shares" not in sh.columns:          # 调用方给的是原始 total_after
@@ -247,84 +276,92 @@ def _asof_shares(px: pd.DataFrame, sh: pd.DataFrame) -> pd.DataFrame:
             continue
         dates, vals = pair
         k = bisect_right(dates, d)
-        out.append(float(vals[k - 1]) if k else float(vals[0]))
+        if k or allow_future:
+            out.append(float(vals[k - 1] if k else vals[0]))
+        else:
+            out.append(float("nan"))
     px["shares"] = out
     return px.drop(columns=["_d"])
 
 
-def _market_cap_at_closes(px: pd.DataFrame, sh: pd.DataFrame) -> pd.DataFrame:
+def _market_cap_at_closes(px: pd.DataFrame, sh: pd.DataFrame, *, allow_future: bool = True) -> pd.DataFrame:
     """为收盘记录补充观测日股本和市值。"""
-    df = _asof_shares(px, sh)
+    df = _asof_shares(px, sh, allow_future=allow_future)
     df["mcap"] = df["close"] * df["shares"]
     return df
 
 
-def dividend_yield(year: int | None = None, *, start: str | None = None,
-                   end: str | None = None,
-                   path: Path | None = None) -> pd.DataFrame:
-    """全市场年度股息率。`index = year`（int），列固定为 `_YIELD_COLUMNS`。
-
-    | 列 | 含义 | 单位 |
-    |---|---|---|
-    | `yield_mcap_weighted` | 市值加权股息率（**主口径**） | **百分数**（2.5 = 2.5%） |
-    | `yield_median` | 当年**分红股**的股息率中位数 | 百分数 |
-    | `n_stocks` | 参与计算的**分红股**数（覆盖率的分母见下） | 只 |
-
-    口径
-    ----
-    1. **分子**：该年（按**除权日**落在这一自然年）每股现金分红**合计**，来自
-       `adj_factor.dividend`。注意这与**已删除的** `dividend_annual`（按报告期口径）不同——
-       年报分红多数在次年除权，两套口径天然错位一年。
-    2. **分母**：该年每只股票**最后一个交易日**的收盘价（停牌取该年最后一条），
-       来自 `stock_daily`。
-    3. **送转折算**：送转会让"每股"的基数变。第 i 笔分红按
-       `cash_i / Π_{j≥i}(1+bonus_j)` 折算到"该年最后一次送转之后"的股本口径，
-       与年末收盘价（已是送转后）对齐。
-    4. **`yield_mcap_weighted` 的分母是"全市场"**：所有"有年末价 + 有股本"的股票
-       都进权重，**不分红的股票分子记 0、分母照算**——这才是"投 1 元到全市场拿多少
-       现金"的含义（与指数公司口径一致）。
-    5. **`yield_median` 只在分红股内算**：把不分红股（yield=0）掺进来，中位数会被
-       直接拉到 0，失去意义。
-    6. **`n_stocks` 是分红股数**；覆盖率 = `n_stocks / 当年有年末价的股票数`
-       （2025 年约 3785 / 5432）。
-
-    ⚠️ 已知近似 / 边界
-    - **权重用"该年最后一个交易日时点的股本"**（as-of join `shares_history`）。
-      早期版本用的是**当前股本快照**（只有单日一份），早年偏差最大；
-      现在 `shares_history` 有巨潮的 10.7 万条**变动事件**（1990 起），权重按时点取。
-      第一笔事件之前的年份用"该股最早一期股本"兜底。
-    - **`stock_daily` 不含退市股**（元信息自己写了）→ 存量幸存者偏差：早年只统计
-      "活到今天"的股票，股息率可能偏高。
-    - **2016 年不完整**（`stock_daily` 从 2016-11-14 起），只作参考。
-    - **当年（2026）是 YTD**：用的是"截至最新交易日"，不是年末价，会随后续数据变。
-
-    ⚠️ 全历史一次调用约 2~4 秒，绝大部分在读 `stock_daily`（千万行）。
-    """
-    con = _conn(path)
-    try:
-        px = _annual_closes(con)
-        ev = pd.read_sql("SELECT code, date, dividend, bonus FROM adj_factor", con)
-        sh = _positive_share_events(con)
-    finally:
-        con.close()
-
-    if px.empty or ev.empty or sh.empty:
-        raise RuntimeError("股息率缺数据：需要 stock_daily + adj_factor + shares_history")
-
-    # 分红事件：按除权日归年，送转折算到"年末股本口径"。
-    # 折算系数 = Π_{j≥i}(1+bonus_j)：按日期**降序**做组内累乘即可（Cython 实现，别用
-    # transform + lambda —— 5 万个组的 Python 回调要 20 多秒）。
+def _annual_cash(ev: pd.DataFrame, closes: pd.DataFrame | None) -> pd.DataFrame:
+    """汇总年度每股现金，显式历史模式下折算到所选收盘日。"""
     ev["year"] = pd.to_datetime(ev["date"]).dt.year
     ev["cash"] = pd.to_numeric(ev["dividend"], errors="coerce").fillna(0.0)
     ev["bonus"] = pd.to_numeric(ev["bonus"], errors="coerce").fillna(0.0)
     ev["one_plus_bonus"] = 1.0 + ev["bonus"]
     ev = ev.sort_values(["code", "year", "date"], ascending=[True, True, False])
-    ev["factor"] = ev.groupby(["code", "year"], sort=False)["one_plus_bonus"].cumprod()
+    keys = ["code", "year"]
+    # 从每年最后一笔事件向前累乘，将各笔现金归到年内最后一次送转后的股本。
+    ev["factor"] = ev.groupby(keys, sort=False)["one_plus_bonus"].cumprod()
     ev["cash_end"] = ev["cash"] / ev["factor"].replace(0.0, np.nan)
-    per = cast(pd.DataFrame, ev.groupby(["code", "year"], as_index=False)
-                                .agg(cash=("cash_end", "sum")))
+    per = cast(pd.DataFrame, ev.groupby(keys, as_index=False).agg(cash=("cash_end", "sum")))
+    if closes is not None:
+        # 所选收盘后发生的送转尚未反映在价格和股本中，乘回这段因子。
+        close_dates = ev.merge(closes[["code", "year", "asof_date"]], on=keys, how="inner")
+        after_close = close_dates.loc[close_dates["date"] > close_dates["asof_date"]]
+        ratio = after_close.groupby(keys, as_index=False).agg(ratio=("one_plus_bonus", "prod"))
+        per = per.merge(ratio, on=keys, how="left")
+        per["cash"] *= per.pop("ratio").fillna(1.0)
+    return per
 
-    df = _market_cap_at_closes(px, sh)
+
+def dividend_yield(year: int | None = None, *, start: str | None = None,
+                   end: str | None = None,
+                   path: Path | None = None,
+                   asof: str | None = None) -> pd.DataFrame:
+    """全市场年度股息率，按自然年返回结果。
+
+    默认返回三列。`yield_mcap_weighted` 是有收盘价和股本的股票合计现金分红
+    除以合计市值，未分红股票照计市值。`yield_median` 是分红股股息率的中位数，
+    `n_stocks` 是分红股数。两个股息率均以百分数表示。
+
+    分红按除权日归年，送转调整限于当年。默认使用每只股票各年最后一条收盘，
+    股本取截至收盘日的最近一期，所选收盘日早于该股首笔股本时用最早一期兜底。
+
+    `asof` 为包含当日的 ISO 日期 `YYYY-MM-DD`。指定后，价格、分红和股本均只
+    读取日期不晚于截止日的记录。各股各年选择最后一个有限正收盘价，股本取截至
+    所选收盘日的最近有效记录。年度现金折算到所选收盘日的每股口径，无分红事件
+    的股票现金计 0。缺股本时该股仍参与分红股中位数和计数，加权股息率按可得股本
+    估算。全无有效股本时加权股息率为缺失值。
+
+    指定 `asof` 后，`calculation_end` 为各年计算截止日，`is_partial` 标记未到
+    年底的截止年。`n_priced`、`n_with_shares`、`n_missing_shares` 分别统计有效
+    价格、匹配股本和缺股本的股票。表中的日期为记录的有效日期，公告日和修订时间
+    缺少对应字段。价格样本存在幸存者偏差。
+
+    `start` 和 `end` 按所属自然年筛选结果，`year` 可进一步指定单年。
+    """
+    try:
+        cutoff = date.fromisoformat(asof) if asof is not None else None
+    except ValueError as exc:
+        raise ValueError("asof 必须为有效的 YYYY-MM-DD 日期") from exc
+    if cutoff is not None and cutoff.isoformat() != asof:
+        raise ValueError("asof 必须为有效的 YYYY-MM-DD 日期")
+    con = _conn(path)
+    try:
+        px = _annual_closes(con, cutoff)
+        event_sql = "SELECT code, date, dividend, bonus FROM adj_factor"
+        if cutoff is None:
+            ev = pd.read_sql(event_sql, con)
+        else:
+            ev = pd.read_sql(event_sql + " WHERE date <= ?", con, params=(cutoff.isoformat(),))
+        sh = _positive_share_events(con, cutoff)
+    finally:
+        con.close()
+
+    if cutoff is None and (px.empty or ev.empty or sh.empty):
+        raise RuntimeError("股息率缺数据：需要 stock_daily + adj_factor + shares_history")
+
+    per = _annual_cash(ev, px if cutoff is not None else None)
+    df = _market_cap_at_closes(px, sh, allow_future=cutoff is None)
     df = df.merge(per, on=["code", "year"], how="left")
     df["cash"] = df["cash"].fillna(0.0)
     df["y"] = df["cash"] / df["close"] * 100.0
@@ -338,14 +375,27 @@ def dividend_yield(year: int | None = None, *, start: str | None = None,
         payers = g[g["cash"] > 0]
         w = float(mcap.sum())
         div_amt = float(cash.mul(shares).sum())
-        rows.append({
-            "year": int(str(y)),
+        row_year = int(str(y))
+        row: dict = {
+            "year": row_year,
             "yield_mcap_weighted": (div_amt / w * 100.0) if w else np.nan,
             "yield_median": (float(cast(pd.Series, payers["y"]).median())
                              if len(payers) else np.nan),
             "n_stocks": int(len(payers)),
-        })
-    res = cast(pd.DataFrame, pd.DataFrame(rows).set_index("year")[_YIELD_COLUMNS].round(4))
+        }
+        if cutoff is not None:
+            year_end = date(row_year, 12, 31)
+            n_with_shares = int(shares.notna().sum())
+            row.update(calculation_end=pd.Timestamp(min(cutoff, year_end)),
+                       is_partial=cutoff < year_end, n_priced=len(g),
+                       n_with_shares=n_with_shares, n_missing_shares=len(g) - n_with_shares)
+        rows.append(row)
+    if cutoff is None:
+        res = cast(pd.DataFrame, pd.DataFrame(rows).set_index("year")[_YIELD_COLUMNS].round(4))
+    else:
+        res = pd.DataFrame(rows, columns=list(_HISTORICAL_YIELD_DTYPES))
+        res = res.astype(_HISTORICAL_YIELD_DTYPES).set_index("year")
+        res = res.round({"yield_mcap_weighted": 4, "yield_median": 4})
 
     # `start` / `end` 是**结果区间**：年度口径每年独立（分红按除权日归年、股本用当年年末价），
     # 不存在跨年依赖，所以**不需要 warmup**，切年份即可。
@@ -727,13 +777,12 @@ DERIVED: dict[str, Derived] = {
         depends=("adj_factor", "stock_daily", "shares_history"),
         period="Y",
         columns=tuple(_YIELD_COLUMNS),
-        doc="年度股息率（市值加权 + 中位数，用当前股本近似）",
+        doc="年度股息率（市值加权与分红股中位数）",
         # 年度口径**每年独立**（分红按除权日归年、分母用当年年末价），没有跨年依赖
         warmup_years=0,
         depends_note=(
-            "依赖 `adj_factor` 的**除权日**口径（不是报告期）＋ `shares_history` 的"
-            "**当前股本快照**（不是当年股本 → 越往前越不准）＋ `stock_daily` 的年末价。"
-            "股东回报口径/股本源一变，这个数就不可比。"
+            "用 `adj_factor` 的除权日归年，取 `stock_daily` 各股当年最后一条收盘，"
+            "按该收盘日在 `shares_history` 查询股本。默认模式允许最早一期股本兜底。"
         ),
     ),
     "etf_group_shares": Derived(
