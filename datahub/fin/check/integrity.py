@@ -8,6 +8,7 @@ from typing import cast
 
 import pandas as pd
 
+from datahub.core.conn import connect, connection
 from datahub.core.schema import EAV_TABLES
 from datahub.fin.check.acknowledgements import _confirmed_dates, unacked
 from datahub.fin.check.coverage import (
@@ -15,7 +16,6 @@ from datahub.fin.check.coverage import (
     SPARSE_MAX_AGE_DEFAULT,
     _announce_frozen,
     _as_now,
-    _conn,
     _frozen_tables,
 )
 from shared.utils.trading_calendar import expected_periods, last_closed_trading_day
@@ -77,10 +77,9 @@ def run(path: Path | None = None, recent_days: int = 90,
     `today`：**可指定"今天是哪天"**（默认现在）。不传的话整个结果随真实日期变，
     测试与回归都不复现。
     """
-    con = _conn(path)
-    meta = cast(pd.DataFrame, pd.read_sql("SELECT * FROM metadata", con))
-    acked = _confirmed_dates(con)
-    con.close()
+    with connection(path, timeout=5.0, readonly=True) as con:
+        meta = cast(pd.DataFrame, pd.read_sql("SELECT * FROM metadata", con))
+        acked = _confirmed_dates(con)
 
     ack_map: dict[str, set[str]] = {}
     for r in acked.to_dict("records"):
@@ -104,7 +103,7 @@ def run(path: Path | None = None, recent_days: int = 90,
                 rows.append({"name": name, "freq": "EAV",
                              "issues": "eav 表没在 schema.EAV_TABLES 里登记"})
                 continue
-            con2 = _conn(path)
+            con2 = connect(path, timeout=5.0, readonly=True)
             try:
                 info, issues = _check_eav(con2, name, spec)
             finally:
@@ -250,7 +249,7 @@ def find_gaps(table: str, *, lookback: int | None = None,
     """
     from datahub.fin.read import kind_of
 
-    con = _conn(path)
+    con = connect(path, timeout=5.0, readonly=True)
     try:
         row = con.execute("SELECT freq, market FROM metadata WHERE name=?",
                           (table,)).fetchone()
@@ -269,7 +268,7 @@ def find_gaps(table: str, *, lookback: int | None = None,
     out: dict = {"table": table, "freq": freq, "missing": [],
                  "stale": None, "expected_latest": "", "non_trading": []}
 
-    con = _conn(path)
+    con = connect(path, timeout=5.0, readonly=True)
     try:
         bounds = con.execute(f'SELECT MIN(date), MAX(date) FROM "{table}"').fetchone()
         latest_any = str(bounds[1])[:10] if bounds and bounds[1] else None

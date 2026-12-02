@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import sqlite3
 import sys
 from pathlib import Path
 
 import pandas as pd
 
-from datahub import DB_PATH
+from datahub.core.conn import connect
 from shared.utils.trading_calendar import last_closed_trading_day, trading_days
 
 def _txt(v: object) -> str:
@@ -38,13 +37,6 @@ def _int(v: object, default: int = 0) -> int:
         return int(float(txt))
     except (TypeError, ValueError):
         return default
-
-
-
-def _conn(path: Path | None = None) -> sqlite3.Connection:
-    con = sqlite3.connect(str(path or DB_PATH))
-    con.row_factory = sqlite3.Row
-    return con
 
 
 #: 本进程里"跳过冻结表"的通知只打一次（每次调用都打会淹掉真正的告警）
@@ -125,7 +117,7 @@ def freshness(tables=None, *, today: str | pd.Timestamp | None = None,
     """
     from datahub.fin.read import kind_of
 
-    con = _conn(path)
+    con = connect(path, timeout=5.0, readonly=True)
     try:
         meta = pd.read_sql("SELECT name, freq, lag_days, end_date, kind FROM metadata", con)
     finally:
@@ -227,7 +219,7 @@ def data_health(today: "str | pd.Timestamp | None" = None,
     """
     from datahub.fin.read import kind_of  # noqa: F401  （保留给调用方一致性）
 
-    con = _conn(path)
+    con = connect(path, timeout=5.0, readonly=True)
     try:
         meta = pd.read_sql(
             "SELECT name, freq, lag_days, end_date, kind FROM metadata", con)

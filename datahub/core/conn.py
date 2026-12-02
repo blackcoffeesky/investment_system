@@ -16,22 +16,23 @@ from pathlib import Path
 from datahub import DB_PATH
 
 
-def connect(path: Path | None = None, timeout: float = 30.0) -> sqlite3.Connection:
+def connect(path: Path | None = None, timeout: float = 30.0, *,
+            readonly: bool = False) -> sqlite3.Connection:
     """连接 + 统一 PRAGMA。
 
     WAL：让"一个写、多个读"能并存（后台抓数时页面仍可打开）。
     busy_timeout：拿不到锁时等待，而不是立刻抛 database is locked。
 
-    ⚠️ **测试模式只读**（`DATAHUB_TEST=1`）：不传 `path` 就等于"想连生产库"，
-    这时给**只读连接**——任何写入立刻 `attempt to write a readonly database`。
-    根因是"默认值就是生产库"，漏传一次路径就往真库写（2026-12-01 发生过）。
+    测试模式（DATAHUB_TEST=1）下，默认库只读，显式指定其他库可写。
     """
-    if path is None and os.environ.get("DATAHUB_TEST") == "1":
-        con = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=timeout)
+    default = Path(DB_PATH).resolve()
+    target = Path(path).resolve() if path is not None else default
+    if readonly or (os.environ.get("DATAHUB_TEST") == "1" and target == default):
+        con = sqlite3.connect(target.as_uri() + "?mode=ro", uri=True, timeout=timeout)
         con.row_factory = sqlite3.Row
         con.execute("PRAGMA busy_timeout=30000")
         return con
-    con = sqlite3.connect(str(path or DB_PATH), timeout=timeout)
+    con = sqlite3.connect(target, timeout=timeout)
     con.row_factory = sqlite3.Row
     # busy_timeout 先设：后面所有语句（包括切 journal_mode）都要等锁
     con.execute("PRAGMA busy_timeout=30000")
@@ -66,9 +67,10 @@ def transaction(path: Path | None = None, timeout: float = 15.0):
 
 
 @contextmanager
-def connection(path: Path | None = None, timeout: float = 15.0):
-    """只读/单语句用。不自动开事务。"""
-    con = connect(path, timeout)
+def connection(path: Path | None = None, timeout: float = 15.0, *,
+               readonly: bool = False):
+    """单语句连接，不自动开事务。"""
+    con = connect(path, timeout, readonly=readonly)
     try:
         yield con
     finally:

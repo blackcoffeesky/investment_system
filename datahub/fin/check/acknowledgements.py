@@ -8,30 +8,33 @@ from typing import cast
 
 import pandas as pd
 
-from datahub.core.schema import DATA_DDL
-from datahub.fin.check.coverage import _conn
+from datahub.core.conn import connection, transaction
+from datahub.core.schema import DATA_SCHEMA_STATEMENTS, _table_exists
 
 
 def _confirmed_dates(con: sqlite3.Connection) -> pd.DataFrame:
-    con.executescript(DATA_DDL)
+    if not _table_exists(con, "missing"):
+        return pd.DataFrame(columns=["name", "date"])
     return cast(pd.DataFrame, pd.read_sql("SELECT name, date FROM missing", con))
 
 
 def missing_table(path: Path | None = None) -> pd.DataFrame:
-    with _conn(path) as con:
-        con.executescript(DATA_DDL)
+    with connection(path, timeout=5.0, readonly=True) as con:
+        if not _table_exists(con, "missing"):
+            return pd.DataFrame(columns=["name", "date", "reason", "noted_at"])
         return pd.read_sql("SELECT * FROM missing ORDER BY name, date", con)
 
 
 def ack(name: str, dates: list[str], reason: str = "", path: Path | None = None) -> int:
-    """登记"这些缺口是已知的、正常的"。"""
-    con = _conn(path)
-    con.executescript(DATA_DDL)
+    """登记已确认的缺口。"""
     now = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M")
     rows = [(name, str(pd.Timestamp(d).date()), reason, now) for d in dates]
-    con.executemany("INSERT OR REPLACE INTO missing(name, date, reason, noted_at) VALUES (?,?,?,?)", rows)
-    con.commit()
-    con.close()
+    with transaction(path, timeout=5.0) as con:
+        for ddl in DATA_SCHEMA_STATEMENTS:
+            con.execute(ddl)
+        con.executemany(
+            "INSERT OR REPLACE INTO missing(name, date, reason, noted_at) VALUES (?,?,?,?)", rows
+        )
     return len(rows)
 
 

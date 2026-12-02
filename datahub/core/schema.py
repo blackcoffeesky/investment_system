@@ -38,7 +38,17 @@ METADATA_MIGRATIONS: dict[str, str] = {}
 METADATA_DROPS: tuple[str, ...] = ("source", "depends")
 
 
-DATA_DDL = """
+MISSING_DDL = """
+CREATE TABLE IF NOT EXISTS missing (
+    name      TEXT NOT NULL,
+    date      TEXT NOT NULL,
+    reason    TEXT,
+    noted_at  TEXT,
+    PRIMARY KEY (name, date)
+);
+"""
+
+METADATA_DDL = """
 CREATE TABLE IF NOT EXISTS metadata (
     name        TEXT PRIMARY KEY,
     display     TEXT,
@@ -55,21 +65,19 @@ CREATE TABLE IF NOT EXISTS metadata (
     -- 派生量**不进** metadata（不落表、没有 sync_log）；依赖写在 `fin/derive.DERIVED` 的
     -- depends / depends_note 里。
 );
+"""
 
+SYNC_LOG_DDL = """
 -- 上次成功抓取时间：事件型表（分红/股本）没有"当期"概念，只能按时间间隔节流
 CREATE TABLE IF NOT EXISTS sync_log (
     name     TEXT PRIMARY KEY,
     last_at  TEXT
 );
 
-CREATE TABLE IF NOT EXISTS missing (
-    name      TEXT NOT NULL,
-    date      TEXT NOT NULL,
-    reason    TEXT,
-    noted_at  TEXT,
-    PRIMARY KEY (name, date)
-);
 """
+
+DATA_SCHEMA_STATEMENTS = (METADATA_DDL, SYNC_LOG_DDL, MISSING_DDL)
+DATA_DDL = "\n".join(DATA_SCHEMA_STATEMENTS)
 
 SERIES_DDL = """
 CREATE TABLE IF NOT EXISTS "{name}" (
