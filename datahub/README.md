@@ -153,7 +153,7 @@ port.data_health(today=None)  # 运维视角：每张表 ok/watch/alarm + 分类
                               #   空表、缺元数据、周频、SPARSE、冻结表都有结论，不静默跳过
 port.series_map(["breadth"], start, end)          # 派生量：市场宽度
 port.series_map(["dividend_yield"])               # 派生量：年度股息率（3.7s，别按年循环）
-port.market_cap(asof="2025-06-30")                # 个股市值截面，含实际取价日、股本日和市值（元）
+port.series_map(["market_cap"], end="2025-06-30", codes=["sh600519"])  # 单日市值截面（元）
 # ⚠️ `port.breadth()` / `port.dividend_yield()` / `port.catalog()` **均已移除**，
 #    派生量一律走 `series_map`（清单见 `fin/derive.py` 的 `DERIVED`）
 port.tables()                 # 表名列表
@@ -185,11 +185,11 @@ port.series_map(["dividend_yield"])   # → {"dividend_yield:yield_mcap_weighted
 ```
 
 派生量注册在 `datahub/fin/derive.py` 的 `DERIVED`（不落表、不进 metadata），
-**传窗口 == 全量切片**（自带 warmup，见 DESIGN §10.2）。
+区间型派生量遵守窗口切片规则。市值截面要求 `end`，`start` 可省略或等于 `end`。
 
-现有 9 个派生量：`breadth` / `dividend_yield` / `etf_group_shares` /
+现有 10 个派生量：`market_cap` / `breadth` / `dividend_yield` / `etf_group_shares` /
 `etf_dispersion` / `size_flow` / `national_etf` / `national_etf_event` /
-`cb_gold_buy` / `etf_flow`。前三个是"数据集"，后六个是**通用业务特征**
+`cb_gold_buy` / `etf_flow`。前四个是"数据集"，后六个是**通用业务特征**
 （派生量自己读库；`shared/utils/features.py` **已删**，不要再往那儿加特征）；
 A 股面板直接多出 `etf_dispersion` 等 4 列，黄金面板多出 `cb_gold_buy` / `etf_flow`。
 

@@ -47,6 +47,12 @@ def test_derived_window_invariance():
     """
 
     for name, d in DERIVED.items():
+        if d.snapshot:
+            got = d.func(end=END)
+            assert not got.empty, name
+            assert got["date"].eq(pd.Timestamp(END)).all(), name
+            pd.testing.assert_frame_equal(got, d.func(start=END, end=END), check_exact=True)
+            continue
         full = d.func()
         got = d.func(start=START, end=END)
         assert not full.empty, f"{name} 全量是空的，测试前提不成立"

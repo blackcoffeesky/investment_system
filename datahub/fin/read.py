@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pandas as pd
@@ -37,13 +38,13 @@ def tables(path: Path | None = None) -> list[str]:
     不再扫 sqlite_master：ops_* 不进 metadata，自然不在这里出现，
     调用方（check / update）也不用维护排除名单。
     """
-    with _conn(path) as con:
+    with closing(_conn(path)) as con:
         rows = con.execute("SELECT name FROM metadata ORDER BY name").fetchall()
     return [r["name"] for r in rows]
 
 
 def metadata(path: Path | None = None) -> pd.DataFrame:
-    with _conn(path) as con:
+    with closing(_conn(path)) as con:
         return pd.read_sql("SELECT * FROM metadata ORDER BY name", con)
 
 
@@ -60,7 +61,7 @@ def kind_of(name: str, path: Path | None = None) -> str:
     spec = EAV_TABLES.get(name)
     if spec is not None:
         return "eav"
-    with _conn(path) as con:
+    with closing(_conn(path)) as con:
         row = con.execute("SELECT kind FROM metadata WHERE name=?", (name,)).fetchone()
     return (row["kind"] if row else None) or "single"
 
@@ -100,7 +101,7 @@ def read(name: str, *, column: str | None = None,
         args.append(str(end))
     where = (" WHERE " + " AND ".join(cond)) if cond else ""
 
-    with _conn(path) as con:
+    with closing(_conn(path)) as con:
         df = pd.read_sql(f'SELECT * FROM "{name}"{where} ORDER BY date', con, params=args)
 
     if df.empty:
@@ -218,7 +219,7 @@ def read_long(table: str, *, start: str | None = None, end: str | None = None,
     where = (" WHERE " + " AND ".join(cond)) if cond else ""
 
     cols = ["code", "date"] + list(columns or _long_columns(table))
-    with sqlite3.connect(str(p), timeout=30) as con:
+    with closing(sqlite3.connect(str(p), timeout=30)) as con:
         df = pd.read_sql(
             f'SELECT {", ".join(cols)} FROM "{table}"{where} ORDER BY date, code',
             con, params=args)
@@ -235,17 +236,18 @@ def read_static(table: str, codes: list[str] | None = None,
     if codes:
         cond = f" WHERE code IN ({','.join('?' * len(codes))})"
         args = list(codes)
-    with sqlite3.connect(str(p), timeout=30) as con:
+    with closing(sqlite3.connect(str(p), timeout=30)) as con:
         return pd.read_sql(f'SELECT * FROM "{table}"{cond} ORDER BY code', con,
                            params=args)
 
 
-def pivot(df: pd.DataFrame, value: str = "close") -> pd.DataFrame:
+def pivot(df: pd.DataFrame, value: str = "close", *, keep_missing: bool = False) -> pd.DataFrame:
     """long → 宽表（日期 × 代码）。五千只全量 pivot 很占内存，先 codes= 过滤。"""
     if df.empty:
         return pd.DataFrame()
-    return df.pivot_table(index="date", columns="code", values=value,
-                          aggfunc="last").sort_index()
+    wide = df.pivot_table(index="date", columns="code", values=value,
+                          aggfunc="last", dropna=not keep_missing)
+    return wide.sort_index()
 
 
 def long_stats(table: str, path: Path | None = None) -> dict:

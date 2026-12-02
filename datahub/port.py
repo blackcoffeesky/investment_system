@@ -91,12 +91,6 @@ class DataPort:
 
         return fin.read_many(names, start=start, end=end)
 
-    def market_cap(self, *, asof: str) -> pd.DataFrame:
-        """返回绑定数据库的个股市值截面。"""
-        from datahub.fin.derive import market_cap
-
-        return market_cap(asof=asof, path=Path(self.db_path))
-
     def series_map(self, names: list[str], *,
                    start: str | None = None, end: str | None = None,
                    codes: list[str] | None = None) -> dict[str, pd.Series]:
@@ -135,19 +129,28 @@ class DataPort:
         from datahub.fin.read import _long_columns, kind_of
         from datahub.fin.read import pivot as pivot_long
 
+        path = Path(self.db_path)
         out: dict[str, pd.Series] = {}
+
+        def add_long(name: str, frame: pd.DataFrame, value: str, *, keep_missing: bool = False) -> None:
+            wide = pivot_long(frame, value, keep_missing=keep_missing)
+            for code in wide.columns:
+                out[f"{name}:{code}"] = cast(pd.Series, wide[code]).astype(float)
+
         for t in names:
-            # 派生量：**先于表**判，因为它不在 metadata 里，`kind_of` 认不出来。
-            # 形态与表完全同构（`{名:列: Series}`），调用方分不出哪个是算出来的。
             if t in DERIVED:
                 d = DERIVED[t]
-                got = d.func(start=start, end=end)
-                if got is None or len(got) == 0:
-                    continue
-                for c in got.columns:
-                    out[f"{t}:{c}"] = cast(pd.Series, got[c]).astype(float)
+                if d.shape == "long":
+                    got = d.func(start=start, end=end, codes=codes, path=path)
+                    add_long(t, got, d.columns[0], keep_missing=True)
+                else:
+                    got = d.func(start=start, end=end, path=path)
+                    if got is None or got.empty:
+                        continue
+                    for c in got.columns:
+                        out[f"{t}:{c}"] = cast(pd.Series, got[c]).astype(float)
                 continue
-            kind = kind_of(t)
+            kind = kind_of(t, path=path)
             if kind == "eav":
                 # EAV（如 `finances`）：没有 code/date 轴，不是时间序列。
                 # 和 static 一样**跳过并告警**，不把整个面板带崩；要取请按
@@ -160,18 +163,16 @@ class DataPort:
                       f"不是时间序列", file=sys.stderr)
                 continue
             if kind == "long":
-                df = fin.read_long(t, start=start, end=end, codes=codes)
+                df = fin.read_long(t, start=start, end=end, codes=codes, path=path)
                 if df.empty:
                     continue
                 value = "close" if "close" in df.columns else _long_columns(t)[0]
-                wide = cast(pd.DataFrame, pivot_long(df, value))
-                for code in wide.columns:
-                    out[f"{t}:{code}"] = cast(pd.Series, wide[code]).astype(float)
+                add_long(t, df, value)
             else:
                 if codes:
                     print(f"[datahub] series_map：{t!r} 是 {kind} 表，不支持 codes 过滤"
                           f"（已忽略，返回全量）", file=sys.stderr)
-                s = fin.read(t, start=start, end=end)
+                s = fin.read(t, start=start, end=end, path=path)
                 if s is None:
                     continue
                 if isinstance(s, pd.DataFrame):

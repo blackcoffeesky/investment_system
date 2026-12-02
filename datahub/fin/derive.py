@@ -49,7 +49,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Callable, cast
+from typing import Callable, Literal, cast
 
 import numpy as np
 from bisect import bisect_right
@@ -249,14 +249,18 @@ def _annual_closes(con: sqlite3.Connection, asof: date | None = None) -> pd.Data
         "FROM stock_daily s JOIN _ye y ON s.code = y.code AND s.date = y.d", con))
 
 
-def _positive_share_events(con: sqlite3.Connection, asof: date | None = None) -> pd.DataFrame:
+def _positive_share_events(con: sqlite3.Connection, asof: date | None = None, *,
+                           codes: list[str] | None = None) -> pd.DataFrame:
     """读取变动后总股本为正数的事件。"""
     sql = ("SELECT code, date, total_after FROM shares_history "
            "WHERE total_after IS NOT NULL AND total_after > 0")
-    args = ()
+    args: list[str | float] = []
     if asof is not None:
         sql += " AND date <= ? AND typeof(total_after) IN ('real', 'integer') AND total_after <= ?"
-        args = (asof.isoformat(), float(np.finfo(float).max))
+        args.extend((asof.isoformat(), float(np.finfo(float).max)))
+    if codes:
+        sql += " AND code IN (" + ",".join("?" for _ in codes) + ")"
+        args.extend(codes)
     return cast(pd.DataFrame, pd.read_sql(sql, con, params=args))
 
 
@@ -312,25 +316,39 @@ def _market_cap_at_closes(px: pd.DataFrame, sh: pd.DataFrame, *, allow_future: b
     return df
 
 
-def market_cap(*, asof: str, path: Path | None = None) -> pd.DataFrame:
+def market_cap(*, asof: str, path: Path | None = None,
+               codes: list[str] | None = None) -> pd.DataFrame:
     """返回截止当日的个股市值截面。价格和股本使用实际成交日匹配，市值单位为元。"""
     cutoff = _cutoff_date(asof)
+    code_filter = " WHERE code IN (" + ",".join("?" for _ in codes) + ")" if codes else ""
     with connection(path, timeout=60.0, readonly=True) as con:
         con.execute("BEGIN")
         closes = pd.read_sql(
             "SELECT s.code, s.date AS asof_date, s.close "
-            "FROM (SELECT DISTINCT code FROM stock_daily) codes "
+            f"FROM (SELECT DISTINCT code FROM stock_daily{code_filter}) codes "
             "JOIN stock_daily s ON s.code = codes.code AND s.date = ("
             "SELECT p.date FROM stock_daily p WHERE p.code = codes.code AND p.date <= ? "
             f"AND {_VALID_CLOSE} ORDER BY p.date DESC LIMIT 1) ORDER BY s.code",
-            con, params=(cutoff.isoformat(), float(np.finfo(float).max)),
+            con, params=(*codes, cutoff.isoformat(), float(np.finfo(float).max)) if codes
+            else (cutoff.isoformat(), float(np.finfo(float).max)),
         )
-        shares = _positive_share_events(con, cutoff)
+        shares = _positive_share_events(con, cutoff, codes=codes)
 
     cap = _market_cap_at_closes(closes, shares, allow_future=False)
     cap["price_date"] = pd.to_datetime(cap["asof_date"])
     cap["close"] = cap["close"].astype(float)
     return cast(pd.DataFrame, cap.loc[:, _MARKET_CAP_COLUMNS])
+
+
+def _market_cap_snapshot(*, end: str | None = None, start: str | None = None,
+                         codes: list[str] | None = None, path: Path | None = None) -> pd.DataFrame:
+    if end is None:
+        raise ValueError("market_cap 截面必须指定 end（YYYY-MM-DD）")
+    cutoff = _cutoff_date(end)
+    if start is not None and _cutoff_date(start) != cutoff:
+        raise ValueError("market_cap 仅支持单日截面，start 必须省略或等于 end")
+    snapshot = market_cap(asof=end, path=path, codes=codes)
+    return snapshot[["code", "mcap"]].assign(date=pd.Timestamp(cutoff))[["code", "date", "mcap"]]
 
 
 def _annual_cash(ev: pd.DataFrame, closes: pd.DataFrame | None) -> pd.DataFrame:
@@ -777,7 +795,7 @@ class Derived:
     - `warmup_days`：日频派生（按日历天）
     - `warmup_years`：年度派生
     - `warmup_obs`：按"上一次观测"（低频序列做 pct_change/diff 时）
-    **不变量**：`func(start, end)` 恒等于 `func()` 再 `.loc[start:end]`。
+    区间派生量遵守窗口切片不变量。截面派生量必须提供截面日期。
     """
 
     func: Callable
@@ -788,11 +806,23 @@ class Derived:
     warmup_days: int = 0
     warmup_years: int = 0
     warmup_obs: int = 0
+    shape: Literal["wide", "long"] = "wide"
+    snapshot: bool = False
     depends_note: str = ""      # 依赖的**语义边界**：换源/补数会让结果变的地方
 
 
 #: 派生量注册表：`series_map` 见到这些名字就调 `func(start, end)`，不当表读。
 DERIVED: dict[str, Derived] = {
+    "market_cap": Derived(
+        func=_market_cap_snapshot,
+        depends=("stock_daily", "shares_history"),
+        period="D",
+        columns=("mcap",),
+        doc="个股市值单日截面（元），缺股本保留 NaN",
+        shape="long",
+        snapshot=True,
+        depends_note="截止日内最近有效收盘价，乘实际取价日对应的有效股本。",
+    ),
     "breadth": Derived(
         func=breadth,
         depends=("stock_daily",),

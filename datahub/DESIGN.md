@@ -435,11 +435,12 @@ INSERT INTO t (date, c1, c2) … ON CONFLICT(date) DO UPDATE SET c1=excluded.c1,
 
 ## 12. 派生量
 
-### 12.1 注册表（`fin/derive.DERIVED`，9 条）
+### 12.1 注册表（`fin/derive.DERIVED`，10 条）
 
 | 派生量 | 列 | 依赖 | warmup | 落位 |
 |---|---|---|---|---|
 | `breadth` | `adv/dec/…` | `stock_daily` | `warmup_days=400` | 交易日 |
+| `market_cap` | 按标的的单日截面（元） | `stock_daily` / `shares_history` | 必须显式指定 `end` | 截面索引为请求日 |
 | `dividend_yield` | 3 列 | `adj_factor`/`stock_daily`/`shares_history` | `warmup_years=0` | 年 Y → Y+1-01-01 → ffill |
 | `etf_group_shares` | `sse50/csi300/csi1000` | `etf_shares` | `warmup_obs=2` | 观测日（不 ffill） |
 | `etf_dispersion` | `dispersion` | `etf_shares` | `warmup_obs=2` | 观测日 → `daily` |
@@ -504,19 +505,13 @@ INSERT INTO t (date, c1, c2) … ON CONFLICT(date) DO UPDATE SET c1=excluded.c1,
 
 ### 个股市值截面
 
-`DataPort.market_cap(asof="YYYY-MM-DD")` 使用端口绑定的数据库，返回按 `code` 排序的 DataFrame。
-每个有有效收盘价的标的一行，取截止当日及以前最近的有限正收盘价。停牌和未交易日通过
-`price_date` 保留实际取价日。股本取该日及以前最近的有限正股本，沿用显式截止模式股息率的
-匹配和市值计算。缺适用股本时保留标的和价格，`shares_date`、`shares`、`mcap` 记缺失。
+从 `DataPort.series_map(["market_cap"], end="YYYY-MM-DD", codes=[...])` 查询绑定数据库，
+每个标的返回一条 `market_cap:<代码>` Series。索引为请求的截面日期。
+`end` 必填，`start` 可省略或等于 `end`，日期范围请求会报错。
+标的筛选下推到价格和股本读取，缺股本时仍返回该代码，市值为 NaN。
 
-| 字段 | 含义 |
-|---|---|
-| `code` | 带市场前缀的标的代码 |
-| `price_date` / `shares_date` | 实际取价日与股本匹配日，日期列 |
-| `close` / `shares` | 未复权收盘价（元/股）和总股本（股） |
-| `mcap` | 收盘价乘总股本（元） |
-
-截面直接从 DataPort 获取，按单个截止日查询。年度股息率继续按自然年分别取价。
+内部截面保存实际取价日与股本匹配日。停牌或未交易日取最近的有限正收盘价（元/股），
+乘以实际取价日能匹配的有限正总股本（股），市值单位为元。年度股息率继续按自然年分别取价。
 
 ### 12.3 已知欠账：`etf_group_shares` 的 `0.0`
 
