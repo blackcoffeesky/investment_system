@@ -1,4 +1,4 @@
-"""提交 1 的 5 条故障测试（真从 commit() 抛错 + 独立连接核对）。"""
+"""提交失败与事务回滚回归。"""
 from __future__ import annotations
 
 import importlib
@@ -32,14 +32,14 @@ def _db() -> Path:
 
 def _run(db: Path, src: U.Source, *, only: list[str], today: str = "2026-11-20"):
 
-    oc, os_ = U.connect, U.SOURCES
-    try:
-        U.connect = lambda *a, **k: oc(db)
-        U.SOURCES = [src]
+    connect = U.connect
+    with (
+        tempfile.TemporaryDirectory() as logs,
+        patch.object(U, "connect", side_effect=lambda: connect(db)),
+        patch.object(U, "SOURCES", [src]),
+        patch.object(U, "MISSING_DIR", Path(logs)),
+    ):
         return U.run(only=only, today=today, force=True)
-    finally:
-        U.connect = oc
-        U.SOURCES = os_
 
 
 class _FailCommit:
@@ -47,6 +47,7 @@ class _FailCommit:
 
     def __init__(self, con, fail_at: int):
         self._con, self._fail_at, self._n = con, fail_at, 0
+        self.rejected = False
 
     def __getattr__(self, name):
         return getattr(self._con, name)
@@ -54,6 +55,7 @@ class _FailCommit:
     def commit(self):
         self._n += 1
         if self._n == self._fail_at:
+            self.rejected = True
             raise sqlite3.OperationalError(f"commit #{self._n} rejected")
         return self._con.commit()
 
@@ -65,35 +67,32 @@ def test_commit_failure_after_write_reports_zero():
     def src(**_):
         return pd.Series([1.0, 2.0], index=pd.DatetimeIndex(["2026-11-19", "2026-11-20"]))
 
-    oc = U.connect
-    state = {"wrapped": False}
+    connect = U.connect
+    wrapped = None
 
-    def fake_connect(*a, **k):
-        con = oc(*a, **k)
-        if not state["wrapped"]:
-            state["wrapped"] = True
-            return _FailCommit(con, fail_at=1)   # 第一次 commit（数据单元）就失败
-        return con
+    def fake_connect():
+        nonlocal wrapped
+        wrapped = _FailCommit(connect(db), fail_at=1)
+        return wrapped
 
     try:
-        U.connect = fake_connect                    # type: ignore[assignment]
-        U.SOURCES = [U.Source("a_tbl", src, {}, shape="auto")]
-        df = U.run(only=["a_tbl"], today="2026-11-20", force=True)
-    finally:
-        U.connect = oc                              # type: ignore[assignment]
-        U.SOURCES = []
-    try:
+        with (
+            tempfile.TemporaryDirectory() as logs,
+            patch.object(U, "connect", side_effect=fake_connect),
+            patch.object(U, "SOURCES", [U.Source("a_tbl", src, {}, shape="auto")]),
+            patch.object(U, "MISSING_DIR", Path(logs)),
+        ):
+            df = U.run(only=["a_tbl"], today="2026-11-20", force=True)
+            assert "commit #1 rejected" in (Path(logs) / "update_failures.log").read_text(encoding="utf-8")
+
+        assert wrapped is not None and wrapped.rejected
         row = df.iloc[0]
-        assert row["status"] == "失败", row
-        assert int(row["rows"]) == 0, f"提交失败不能算行数：{row['rows']}"
-        assert row["committed"] == {}, row["committed"]
-        assert row["stage"] == "data", row.get("stage")
-        con = sqlite3.connect(str(db))
-        try:
-            assert con.execute("SELECT COUNT(*) FROM a_tbl").fetchone()[0] == 0
-            assert con.execute("SELECT COUNT(*) FROM sync_log").fetchone()[0] == 0
-        finally:
-            con.close()
+        assert row["status"] == "失败" and row["stage"] == "data", row
+        assert "commit #1 rejected" in row["msg"], row
+        assert int(row["rows"]) == 0 and row["committed"] == {}, row
+        with closing(sqlite3.connect(db)) as reader:
+            assert reader.execute("SELECT COUNT(*) FROM a_tbl").fetchone() == (0,)
+            assert reader.execute("SELECT COUNT(*) FROM sync_log").fetchone() == (0,)
     finally:
         db.unlink(missing_ok=True)
 
@@ -131,8 +130,10 @@ def test_backfill_batch_commit_failure_keeps_previous_batch():
         U.SOURCES = [U.Source("stock_daily", func, {}, shape="long")]
         try:
             U.backfill("stock_daily", chunk_calls=1)
-        except Exception:  # noqa: BLE001
-            pass
+        except sqlite3.OperationalError as exc:
+            assert str(exc) == "commit #4 rejected"
+        else:
+            raise AssertionError("batch commit should fail")
     finally:
         U.connect = orig_connect                     # type: ignore[assignment]
         U.SOURCES = orig_sources
