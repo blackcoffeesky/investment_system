@@ -9,7 +9,6 @@ import tempfile
 import uuid
 from contextlib import closing
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pandas as pd
@@ -265,45 +264,3 @@ def test_meta_failure_after_sync_keeps_data_and_sync_log():
             con.close()
     finally:
         db.unlink(missing_ok=True)
-
-
-def test_intake_load_rolls_back_rows_when_metadata_refresh_fails():
-    cli = importlib.import_module("datahub.fin.intake.cli")
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        db, raw = root / "intake.sqlite", root / "input.csv"
-        raw.touch()
-        with closing(sqlite3.connect(db)) as con, con:
-            con.executescript(DATA_DDL)
-            con.execute("CREATE TABLE sample (date TEXT PRIMARY KEY, value REAL)")
-            con.execute("INSERT INTO sample VALUES ('2026-11-19', 1)")
-            con.execute("INSERT INTO metadata(name,start_date,end_date) VALUES "
-                        "('sample','2026-11-19','2026-11-19')")
-
-        rows = pd.Series([2.0], index=pd.DatetimeIndex(["2026-11-20"]))
-        src = SimpleNamespace(table="sample", freq="D", note="", parser=lambda _: rows)
-        def fail_refresh(con, *, commit):
-            assert not commit
-            assert con.execute("SELECT COUNT(*) FROM sample").fetchone() == (2,)
-            raise sqlite3.OperationalError("simulated metadata failure")
-
-        with (
-            patch.object(cli, "SOURCES", {"fixture": src}),
-            patch.object(cli, "_existing", return_value=pd.Series(dtype=float)),
-            patch.object(cli, "_connect", side_effect=lambda: sqlite3.connect(db)),
-            patch.object(cli, "CLEAN_DIR", root / "clean"),
-        ):
-            with patch.object(cli, "refresh_metadata", side_effect=fail_refresh):
-                try:
-                    cli.run("fixture", str(raw), load=True)
-                except sqlite3.OperationalError as exc:
-                    assert str(exc) == "simulated metadata failure"
-                else:
-                    raise AssertionError("metadata refresh should fail")
-            with closing(sqlite3.connect(db)) as reader:
-                assert reader.execute("SELECT date, value FROM sample").fetchall() == [("2026-11-19", 1.0)]
-                assert reader.execute("SELECT end_date FROM metadata WHERE name='sample'").fetchone() == ("2026-11-19",)
-            assert cli.run("fixture", str(raw), load=True) == 0
-        with closing(sqlite3.connect(db)) as reader:
-            assert reader.execute("SELECT COUNT(*) FROM sample").fetchone() == (2,)
-            assert reader.execute("SELECT end_date FROM metadata WHERE name='sample'").fetchone() == ("2026-11-20",)

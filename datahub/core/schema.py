@@ -147,7 +147,7 @@ def _drop_columns(con: sqlite3.Connection, table: str,
     return done
 
 
-def migrate_metadata(con: sqlite3.Connection) -> list[str]:
+def migrate_metadata(con: sqlite3.Connection, *, commit: bool = True) -> list[str]:
     """给已有库补 metadata 的新列、删掉废弃列、并把空串日期统一成 NULL。幂等。
 
     为什么空串要转 NULL：`''` 会让下游的 `isna()` 漏过去（static 表的
@@ -163,17 +163,17 @@ def migrate_metadata(con: sqlite3.Connection) -> list[str]:
         cur = con.execute(f"UPDATE metadata SET {col}=NULL WHERE {col}=''")
         if cur.rowcount:
             done.append(f"{col}: '' → NULL（{cur.rowcount} 行）")
-    if done:
+    if done and commit:
         con.commit()
     return done
 
 
-def migrate_data_tables(con: sqlite3.Connection) -> list[str]:
+def migrate_data_tables(con: sqlite3.Connection, *, commit: bool = True) -> list[str]:
     """给已有的**数据表**补列（`DATA_MIGRATIONS`）。幂等。"""
     done: list[str] = []
     for table, wanted in DATA_MIGRATIONS.items():
         done += _add_columns(con, table, wanted)
-    if done:
+    if done and commit:
         con.commit()
     return done
 

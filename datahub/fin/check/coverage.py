@@ -241,7 +241,7 @@ def data_health(today: "str | pd.Timestamp | None" = None,
 
     manual: dict[str, str] = {}
     try:
-        from datahub.fin.intake.registry import TABLE_TO_KEY, hint_for  # noqa: F401
+        from datahub.imports.catalog import TABLE_TO_KEY, hint_for  # noqa: F401
 
         for t in TABLE_TO_KEY:
             try:

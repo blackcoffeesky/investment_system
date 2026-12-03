@@ -210,13 +210,13 @@ def test_wgc_registry_and_processing_errors_identify_the_stage():
         else:
             raise AssertionError("duplicate parser ID accepted")
         try:
-            registration.load_registry(targets={TARGET: db}, parsers=())
+            registration.load_registry(targets={TARGET: db}, parsers=(registry.parsers["wgc_holdings_xlsx"],))
         except ValueError as exc:
             assert "wgc_etf" in str(exc)
         else:
             raise AssertionError("unresolved source parser accepted")
         ambiguous = registration.load_registry(
-            targets={TARGET: db}, parsers=(parser, replace(parser, id="extra_xlsx")),
+            targets={TARGET: db}, parsers=(*registry.parsers.values(), replace(parser, id="extra_xlsx")),
         )
         try:
             submit(DATASET, TARGET, kind="raw", content=raw, format="xlsx",

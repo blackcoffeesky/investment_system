@@ -13,21 +13,17 @@ from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
-from datahub.fin.intake.wgc_etf import KEY as WGC_ETF_KEY, LABEL as WGC_ETF_LABEL
+from datahub.imports.catalog import SOURCES
 
 from service.registry import Module, register
 
 router = APIRouter()
 
-# 允许上传的人工数据源（与 datahub.fin.intake.registry 对应）
-MANUAL_SOURCES = {
-    "wgc": "WGC 央行黄金储备（季报，xlsx）",
-    WGC_ETF_KEY: WGC_ETF_LABEL,
-}
+MANUAL_SOURCES = {key: source.label for key, source in SOURCES.items()}
 
 TEMPLATES = Path(__file__).parent / "templates"
 MAX_UPLOAD_MB = 20
-RAW_DIR = Path(__file__).resolve().parents[1] / "fin" / "intake" / "raw"
+RAW_DIR = Path(__file__).resolve().parents[1] / "imports" / "raw"
 
 
 def _tpl(request: Request):
@@ -94,8 +90,7 @@ async def upload(request: Request, source: str = Form(...),
     raw = (file.filename or "upload.xlsx").replace("\\", "_").replace("/", "_")
     if not raw.lower().endswith((".xlsx", ".xls", ".csv")):
         raise HTTPException(400, "只接受 .xlsx / .xls / .csv")
-    if kind not in ("raw", "standard") or (kind == "standard"
-            and (source != WGC_ETF_KEY or not raw.lower().endswith(".csv"))):
+    if kind not in SOURCES[source].inputs or (kind == "standard" and not raw.lower().endswith(".csv")):
         raise HTTPException(400, "标准输入只支持 WGC ETF 的 CSV 文件")
 
     blob = await file.read()
@@ -106,7 +101,7 @@ async def upload(request: Request, source: str = Form(...),
     target = RAW_DIR / raw
     target.write_bytes(blob)
 
-    from datahub.fin.intake.cli import COMMITTED_ARTIFACT_FAILED, main as intake_main
+    from datahub.imports.cli import COMMITTED_ARTIFACT_FAILED, main as intake_main
 
     argv = [source, str(target), "--kind", kind]
     if load == "1":

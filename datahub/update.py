@@ -181,7 +181,7 @@ def run(start: str = "2000-01-01", end: str | None = None,
                  for name in (*dataset.tables, "|".join(dataset.tables))}
         unknown = [table for table in only if table not in known]
         if unknown:
-            from datahub.fin.intake.registry import hint_for
+            from datahub.imports.catalog import hint_for
 
             lines = []
             for table in unknown:

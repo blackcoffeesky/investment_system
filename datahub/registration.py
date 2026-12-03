@@ -116,19 +116,22 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
                   sources: Iterable[Source] | None = None,
                   parsers: Iterable[Parser] | None = None) -> Registry:
     """装配并校验数据集、目标库、源与解析器之间的引用。"""
-    from datahub.fin.intake.wgc_etf import DATASET, PARSER, SOURCE
+    from datahub.imports import wgc_etf, wgc_holdings
 
     paths = {key: Path(path) for key, path in
              ({BUSINESS_TARGET: DB_PATH} if targets is None else targets).items()}
-    from datahub.fin.sources.other import CSV_DECLARATIONS
+    from datahub.sources.csv_files import CSV_DECLARATIONS
 
     declarations = api_declarations() + CSV_DECLARATIONS if datasets is None or sources is None else ()
-    ds = _index((DATASET, *(d for d, _ in declarations)) if datasets is None else datasets)
-    src = _index((SOURCE, *(s for _, s in declarations)) if sources is None else sources)
+    files = (wgc_holdings, wgc_etf)
+    ds = _index((*(file.DATASET for file in files), *(d for d, _ in declarations))
+                if datasets is None else datasets)
+    src = _index((*(file.SOURCE for file in files), *(s for _, s in declarations))
+                 if sources is None else sources)
     if sources is None:
         ordered = {key: src.pop(key) for key in _UPDATE_ORDER}
         src = {**ordered, **src}
-    ps = _index((PARSER,) if parsers is None else parsers)
+    ps = _index((file.PARSER for file in files) if parsers is None else parsers)
     for entry in ds.values():
         if not entry.targets or set(entry.targets) - paths.keys():
             raise ValueError(f"数据集 {entry.id} 引用了未知目标")

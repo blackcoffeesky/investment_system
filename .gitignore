@@ -14,8 +14,9 @@ env/
 datahub/datahub.sqlite
 datahub/datahub.sqlite-wal
 datahub/datahub.sqlite-shm
-# 手工源：raw 里的 xlsx 是大件，clean 里的 csv 是解析结果（保留，便于重建）
+# 手工导入的原始工作簿和上传文件（含旧路径）
 datahub/fin/intake/raw/
+datahub/imports/raw/
 
 # 模型产物（跑 fit 可再生）
 causual/data/

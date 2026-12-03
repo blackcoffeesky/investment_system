@@ -16,7 +16,7 @@ def test_all_scheduled_api_sources_project_without_opening_unconfigured_intake()
     ]
     assert all(registry.sources[key].method == "file" for key in ("equity_fin_monthly", "insider_net"))
     assert {entry.id for entry in registry.datasets.values() if entry.inputs} == {
-        "vix", "cn_money", "gold_etf_holdings",
+        "vix", "cn_money", "gold_etf_holdings", "cb_holdings",
     }
 
     fetch = Mock()

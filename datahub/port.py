@@ -262,24 +262,17 @@ class DataPort:
 
     def run_intake(self, source: str, path: str, load: bool = True) -> IntakeReport:
         from datahub import registration
-        from datahub.fin.intake.cli import COMMITTED_ARTIFACT_FAILED, run as _run, run_registered
-        from datahub.fin.intake.registry import SOURCES
-        from datahub.fin.intake.wgc_etf import SOURCE
+        from datahub.imports.cli import COMMITTED_ARTIFACT_FAILED, run_report
+        from datahub.imports.catalog import SOURCES
 
         src = SOURCES.get(source)
-        if source == SOURCE.id and src is not None and Path(path).exists():
-            registry = registration.load_registry(targets={registration.BUSINESS_TARGET: self.db_path})
-            code, written, parsed = run_registered(src, Path(path), load=load, dry_run=False,
-                                                   kind="raw", origin="script", registry=registry)
-            if code == COMMITTED_ARTIFACT_FAILED:
-                message = "数据库已提交，clean CSV 写出失败"
-            else:
-                message = "成功" if code == 0 else f"失败（code={code}）"
-            return IntakeReport(table=src.table, written=written, parsed=parsed, message=message)
-
-        code = _run(source, path, load=load, origin="script")
-        return IntakeReport(table=(src.table if src else ""),
-                            message="成功" if code == 0 else f"失败（code={code}）")
+        registry = registration.load_registry(targets={registration.BUSINESS_TARGET: self.db_path})
+        code, written, parsed = run_report(source, path, load=load, origin="script", registry=registry)
+        if code == COMMITTED_ARTIFACT_FAILED:
+            message = "数据库已提交，clean CSV 写出失败"
+        else:
+            message = "成功" if code == 0 else f"失败（code={code}）"
+        return IntakeReport(table=src.table if src else "", written=written, parsed=parsed, message=message)
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<DataPort {self.db_path}>"

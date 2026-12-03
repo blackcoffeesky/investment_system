@@ -150,7 +150,7 @@ data/snapshots/{asset}/edges_*.json + latest.json    # 边估计快照 + 指针�
 
 | 文件 | 用途 | 频率 |
 |---|---|---|
-| 无（全部走数据层） | 手工源由 `datahub/fin/intake/` 统一入库 | — |
+| 无（全部走数据层） | 手工源由 `datahub/imports/` 统一入库 | — |
 
 > 早年的 `causual/data/manual/*.csv`（`cb_gold_monthly`、`equity_supply_monthly`、
 > `ETF_Flows_*.xlsx`、`市场概况_*.xlsx`、`gold_Q1_*.xlsx`）已经迁进数据层，**本模块不再读任何文件**。
@@ -490,10 +490,10 @@ python -m causual.causual_core.cli audit  --asset ashare   # 方向一致性审�
 
 | 文件 | 内容 | 更新方式 |
 |---|---|---|
-| `raw/ETF_Flows_*.xlsx` | WGC ETF 月报 | `python -m datahub.fin.intake wgc_etf <file> --load` |
-| `raw/GDT / WGC 季报` | WGC 央行储备季报 | `python -m datahub.fin.intake wgc <file> --load` |
-| `clean/insider_net.csv` | 内部人净增持（东财导出） | 手工追加行 |
-| `clean/equity_fin_monthly.csv` | 人行社融表解析后导出 | 手工追加行 |
+| `datahub/imports/raw/ETF_Flows_*.xlsx` | WGC ETF 月报 | `python -m datahub.fin.intake wgc_etf <file> --load` |
+| `datahub/imports/raw/` 下的 WGC 季报 | WGC 央行储备季报 | `python -m datahub.fin.intake wgc <file> --load` |
+| `datahub/sources/manual/insider_net.csv` | 内部人净增持（东财导出） | 手工追加行 |
+| `datahub/sources/manual/equity_fin_monthly.csv` | 人行社融表解析后导出 | 手工追加行 |
 
 `data/manual/structural_state.csv` 是结构层的定性判断来源（文本、不入库），**当前未录入**；
 其余早年手工数据（`cb_gold_monthly.csv` 等）已迁进数据层 `datahub/fin/intake/`，本模块不再读文件。

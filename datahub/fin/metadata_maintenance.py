@@ -46,8 +46,8 @@ def ensure_metadata(con: sqlite3.Connection, *, commit: bool = True) -> int:
     后者是自愈：上一次的 bug 把 `sync_log` 登记成了一张数据表，光改排除名单不够，
     已经落库的那一行得删掉，否则 `fin.tables()` / `check` 会一直带着它。
     """
-    migrate_metadata(con)
-    migrate_data_tables(con)
+    migrate_metadata(con, commit=False)
+    migrate_data_tables(con, commit=False)
     ph = ",".join("?" * len(INFRA_TABLES))
     con.execute(f"DELETE FROM metadata WHERE name IN ({ph})", INFRA_TABLES)
 

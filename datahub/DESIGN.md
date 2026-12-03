@@ -56,7 +56,8 @@ datahub/
 ├── sources/               API 提供方和取数助手
 │   ├── api/               客户端、获取函数、来源与数据集声明
 │   └── base.py            跨来源助手与旧 Source 类型
-├── parsers/               原始文件解析器及声明
+├── parsers/               原始工作簿解析器、国家篮子及声明
+├── imports/               文件导入声明、CLI、原文件与导出目录
 ├── intake.py              注册式获取、解析、校验、差异预览与事务提交
 ├── update.py              按统一注册选源、日更、分批回填与报告
 ├── core/
@@ -91,7 +92,9 @@ datahub/
 | `port.py` | 跨模块唯一面：读、装配、受控动作（update / intake / backfill）、`freshness`（`catalog` 已于 2026-11 移除） | service / 各模块 cli / web |
 | `registration.py` | 装配并校验数据集、源、解析器与目标库路径的关系 | `intake.py` / 测试 |
 | `intake.py` | 调度来源获取、解析、数据集校验与差异规则，执行独立导入事务并返回结果和来源 | 手工导入 CLI / Web / 独立来源 |
-| `fin/intake/wgc_etf.py` | 声明 WGC ETF 数据集、月末吨数校验、文件源和业务表写入 | 注册装配 / 旧清单 |
+| `imports/{wgc_holdings,wgc_etf}.py` | WGC 央行季报与 ETF 月报的数据集、文件源和写入契约 | 注册装配 / 文件入口 |
+| `imports/cli.py` | 文件预览与提交报告、差异 CSV 导出 | CLI / Web / DataPort |
+| `imports/catalog.py` | 文件入口选项与表级更新提示 | CLI / Web / 检查 |
 | `core/conn.py` | 连接超时、事务边界、DDL 执行 | fin |
 | `core/schema.py` | 所有 DDL 的唯一出处 + 老库补列（`migrate_metadata` / `migrate_data_tables`） | update / intake |
 | `fin/read.py` | 只读 API + 表结构定义（列名与类型） | 服务层 / 脚本 / port |
@@ -99,8 +102,9 @@ datahub/
 | `sources/api/ashare.py` | ashareapi 的 HTTP 客户端与 4 个取数函数（限速器必须同模块） | `sources/__init__` |
 | `sources/api/akshare.py` | akshare 的全部取数（含 `INDEX_ETFS` / `ALL_ETFS`） | `sources/__init__` |
 | `sources/api/fuyao.py` | 同花顺：`stock_daily` 日更/补历史、`finances`、`adj_factor`（**所有 fuyao 调用只走它**） | `sources/__init__` / intake |
-| `fin/sources/guard.py` | `write_guard()`：四条写库闸（今天 / 已收盘 / 是交易日 / 库里没有更新） | `fuyao` / 将来的快照源 |
-| `fin/sources/other.py` | 本地 CSV 来源与旧 API 导入路径 | registration |
+| `sources/guard.py` | `write_guard()`：四条写库闸（今天 / 已收盘 / 是交易日 / 库里没有更新） | `fuyao` / 将来的快照源 |
+| `sources/csv_files.py` | 从 `sources/manual/` 读取两个日更 CSV，声明对应来源 | registration |
+| `fin/sources/other.py` | 旧来源的 Python 导入路径 | 旧调用方 |
 | `update.py` | 直接消费统一注册，日更逐表提交、回填逐批提交 | DataPort / CLI |
 | `fin/metadata_maintenance.py` | 业务表登记和 metadata 刷新，事务由入口控制 | update / intake |
 | `sources/api/fred.py` | FRED 客户端与序列声明，含 VIX 标准输入 | registration / 日更调度清单 |
@@ -115,9 +119,9 @@ datahub/
 | `fin/intake/shares.py` | 首次回填：`data/股本数据/*.csv` → `shares_history` | 人 |
 | `fin/derive.py` | 派生量现算，年度股息率复用按取价日匹配股本的市值计算 | port / 脚本 |
 | `fin/write.py` | **所有表写入的实现**：`write_multi` / `write_long` / `write_static` / `write_eav`（**接收连接、不提交**）+ 抓取前独立初始化 `ensure_tables`+ 服务层入口 `upsert_single` / `write_frame`（自有事务） | `update` / `intake` / `web/routes.py` |
-| `fin/intake/` | 手工源解析 + 一次性建库脚本 | `web/routes.py` / 人 |
+| `fin/intake/` | 旧文件导入 CLI 和 Python 兼容路径 | 既有脚本 |
 | `parsers/wgc_etf.py` | WGC ETF XLSX 解析及解析器声明 | 注册导入 / 旧 CLI |
-| `fin/intake/single.py` | 按日期匹配单值表，按声明容差比较修订 | WGC ETF / VIX |
+| `imports/single.py` | 单值差异比较、持仓写入与 metadata 同事务刷新 | WGC / VIX / AkShare |
 | `web/routes.py` | `/data` 页：清单 + 上传 + 录一个数 | `service.registry` |
 
 测试运行器默认启用 `DATAHUB_TEST=1`。共享连接先解析目标路径，省略路径或显式指向默认库时
@@ -196,13 +200,11 @@ python -m datahub.update
 ### 5.2 每月/每季（手工源）
 
 ```
-① 把文件丢进 fin/intake/raw/
-② python -m datahub.fin.intake wgc <file> --load
-     ├─ registry.SOURCES["wgc"].parser(raw)                # 解析
-     ├─ diff_to_write(new, 库里的旧值)                       # 只留新增 + 修订
-     ├─ 写 fin/intake/clean/<table>.csv
-     └─ upsert 入库 + 刷新 metadata
-③ 解析失败 → 提示"raw 的结构可能变了"，指出哪一环对不上
+① 文件可放入 imports/raw/
+② python -m datahub.imports wgc <file> --load
+     ├─ 原始工作簿 → 注册解析器 → 季末持仓校验
+     ├─ 写事务内计算差异，写业务表与 metadata
+     └─ 提交后输出 imports/exports/cb_holdings.csv
 ```
 
 ### 5.3 检查
@@ -404,14 +406,14 @@ def xyz(start: str, end: str, *, table: str = "", **_) -> pd.Series | pd.DataFra
 ID 和无效引用。手工原始文件按数据集和格式选择解析器，存在多个候选时由调用方指定
 `parser_id`。标准 CSV 解码后和内存标准数据共用校验。
 
-WGC ETF 手工上传、CLI 和 DataPort 进入 `intake.submit()`。独立文件源通过
+WGC 季报与 ETF 月报的手工上传、CLI 和 DataPort 进入 `intake.submit()`。独立文件源通过
 `intake.run_source()` 读取文件并按声明的解析器进入同一链路。结果包含规范化数据、
 逐表差异、提交计数和来源。失败阶段包括获取、解析、校验与写入。预览用只读连接，
 新库路径不会被创建。预览和提交都调用数据集的差异规则；提交在写事务内重新比较，
-再更新业务表与元数据。WGC ETF 使用 `fin/intake/single.py` 的按日期单值比较，
+再更新业务表与元数据。两项 WGC 持仓使用 `imports/single.py` 的按日期单值比较，
 容差为 1e-9。其他数据集按自身主键、字段和精度声明差异规则。
 `run_source()` 在发起获取前校验目标库和执行模式。独立导入仅返回本次来源信息，
-不推进日更同步记录或整轮运行状态。WGC 央行季报及单值录入沿用各自入口。
+不推进日更同步记录或整轮运行状态。单值录入沿用原入口。
 
 `sources/api/fred.py` 声明 FRED `VIXCLS`。日更从该声明取得 fetch 及默认参数，
 沿用日期索引浮点 Series、非空 upsert、提交计数和同步逻辑。空 Series 保持跳过及重试。

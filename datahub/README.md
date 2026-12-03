@@ -278,45 +278,26 @@ python -m datahub.update --only shares_history --force --param max_codes=20
 
 ---
 
-## 7. 手工数据：`intake/`
-
-```
-datahub/fin/intake/
-├── raw/            # 原始文件（xls/csv/pdf 导出），原样留档
-├── clean/          # 解析后的标准 CSV（只放待写入/覆盖的行）
-├── parsers/        # 一源一个解析函数
-│   ├── wgc_holdings.py    WGC 季报 → cb_holdings
-│   ├── wgc_etf.py         WGC ETF 月报 → gold_etf_holdings
-│   └── cb_basket.txt      87 国篮子
-├── registry.py     # 源标识 → (parser, 目标表, 频率)
-├── wgc_etf.py      # ETF 数据集校验、写入和注册式文件源声明
-├── cli.py          # python -m datahub.fin.intake <source> <raw 文件>
-└── stock_daily.py  # 一次性：同花顺 parquet → stock_daily / adj_factor
-```
+## 7. 文件导入与本地 CSV
 
 ```bash
-python -m datahub.fin.intake wgc <xlsx> --load    # 央行持仓（季）
-python -m datahub.fin.intake wgc_etf <xlsx> --load # 全球黄金 ETF 持仓（月）
-python -m datahub.fin.intake wgc_etf <xlsx> --dry-run
-python -m datahub.fin.intake wgc_etf <csv> --kind standard --load
+python -m datahub.imports wgc <xlsx> --load
+python -m datahub.imports wgc_etf <xlsx> --dry-run
+python -m datahub.imports wgc_etf <csv> --kind standard --load
 ```
 
-- `clean/<table>.csv` 只包含**要写的行**：库里没有的日期 + 被源方修订过的日期
-- `--dry-run` 在只读模式显示差异。WGC ETF 的标准 CSV 使用 `date,value` 表头，
-  日期为各自然月的月末日，数值为有限非负的持仓吨数。网页 `/data` 的上传格式可选原始文件或 WGC ETF 标准 CSV。
-- WGC ETF 的失败报告标明获取、解析、校验或写入阶段。注册定义见 `datahub/registration.py`，
-  手工和独立文件源共用 `datahub/parsers/wgc_etf.py` 的解析器与 `datahub/intake.py` 的导入流程。
-- WGC ETF 的 `--load` 若已提交数据但 clean CSV 写出失败，会打印已提交行数及产物错误，
-  退出码为 3。Web 和 DataPort 也会给出已提交提示。
-- FRED VIX 可独立执行 `datahub.intake.run_source("vix", "business", params={"start": "2024-06-01", "end": "2024-06-30"}, mode="commit")`。
-  省略 `mode` 时只预览。独立结果里的 `written["vix"]` 是实际变更行数，日更仍可用
-  `python -m datahub.update --only vix`。
-- 货币供应可用 `run_source("cn_money", "business", params={"start": "2024-05-01", "end": "2024-06-30"}, mode="commit")`
-  独立更新。一次运行涉及 `m1_yoy`、`m2_yoy`、`m1_level`、`m2_level`。
-  `standard` CSV 使用 `date` 和这四列，日期为月初，空值保留库中已有数据。
-- `AWAITED`（源方尚未收到该国数据）按上一期补齐，即持仓不变
+旧命令 `python -m datahub.fin.intake` 转发到同一流程。`--dry-run` 仅显示差异。默认
+预览写出差异 CSV，`--load` 在同一个事务写业务表和 metadata，再写出差异 CSV。
+若数据库已提交、CSV 写出失败，CLI 显示实际行数并返回退出码 3。
 
----
+- `sources/manual/` 保存两个日更输入 `equity_fin_monthly.csv` 和 `insider_net.csv`。
+- `imports/raw/` 保存本地原文件和 Web 上传，Git 忽略该目录。
+- `imports/exports/` 保存央行储备与 ETF 的差异 CSV。只有新增或修订才会进入导出。
+- `imports/archive/` 保存退役表快照和比较材料。
+- `wgc` 读取央行储备工作簿，`parsers/cb_basket.txt` 定义固定国家篮子，输出季末吨数。
+  篮子内的 `AWAITED` 沿用上一季度值。此入口接受原始 XLSX/XLS。
+- `wgc_etf` 读取 ETF 月报，也接受标准 CSV，表头为 `date,value`，日期为月末，
+  数值为有限非负吨数。
 
 ## 8. 完整性检查
 
@@ -392,7 +373,7 @@ find_gaps("stock_daily", lookback=None, max_age_days=None, today=None, path=None
 `report_end`/`plan`）/ `finances`（同花顺 EAV）。
 
 删除的**原因与结论**见 [DESIGN §17 变更记录](DESIGN.md)；
-删除前的快照留在 `fin/intake/clean/dropped_20261114/`。
+删除前的快照留在 `imports/archive/dropped_20261114/`。
 
 ## 11. long 表的读法
 
