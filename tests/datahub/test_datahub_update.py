@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_main_block_is_last_definition():
     """`__main__` 块必须是文件末尾——它一执行就会调 `backfill`，而 `backfill` 要用
     后面定义的 `write_long` / `write_static`。"""
-    import datahub.fin.update as U
+    import datahub.update as U
 
     lines = inspect.getsource(U).splitlines()
     start = next((i for i, ln in enumerate(lines)
@@ -44,8 +44,87 @@ def test_module_runs_as_script():
     帮助文本里有非 GBK 字符 → 读线程抛 UnicodeDecodeError，`stdout` 变成 None
     （表现为 `TypeError: argument of type 'NoneType' is not iterable`）。
     """
-    r = subprocess.run([sys.executable, "-m", "datahub.fin.update", "--help"],
-                       cwd=str(ROOT), capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", timeout=120)
-    assert r.returncode == 0, f"--help 都跑不通：{(r.stderr or '').strip()[:400]}"
-    assert "--backfill" in (r.stdout or ""), "帮助里没有 --backfill，参数定义是不是丢了？"
+    for entry in ("datahub.update", "datahub.fin.update"):
+        r = subprocess.run([sys.executable, "-m", entry, "--help"],
+                           cwd=str(ROOT), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=120)
+        assert r.returncode == 0, f"--help 都跑不通：{(r.stderr or '').strip()[:400]}"
+        assert "--backfill" in (r.stdout or ""), "帮助里没有 --backfill，参数定义是不是丢了？"
+
+
+def test_real_registry_selects_stock_and_adjustment_backfill_callbacks():
+    from contextlib import closing
+    from dataclasses import replace
+    import sqlite3
+    from tempfile import TemporaryDirectory
+    from unittest.mock import Mock, patch
+
+    import pandas as pd
+
+    from datahub.update import backfill
+    from datahub.registration import load_registry
+    from datahub.sources.api import ashare, fuyao
+
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "backfill.sqlite"
+        registry = load_registry(targets={"business": path})
+        stock = registry.sources["stock_daily"]
+        adj = registry.sources["adj_factor"]
+        assert stock.schedule.backfill is fuyao.stock_daily_sync
+        assert adj.schedule.backfill is fuyao.adj_factor_delta
+
+        # stock_daily_sync returns the combined result, so the runner commits its final batch.
+        stock_fetch = Mock(return_value=pd.DataFrame({
+            "code": ["sh600000"], "date": ["2024-06-03"], "close": [10.0],
+        }))
+        stock_fixture = replace(stock, schedule=replace(stock.schedule, backfill=stock_fetch))
+        stock_registry = replace(registry, sources={**registry.sources, "stock_daily": stock_fixture})
+        result = backfill("stock_daily", chunk_calls=3, max_calls=7, registry=stock_registry)
+        assert result == {"table": "stock_daily", "rows": 1, "chunks": 1}
+        assert stock_fetch.call_args.kwargs["chunk_calls"] == 3
+        assert stock_fetch.call_args.kwargs["max_calls"] == 7
+
+        # The real provider flushes on the 200th code and returns the remainder.
+        codes = [f"sh{600000 + index:06d}" for index in range(201)]
+
+        def event(_, code):
+            return pd.DataFrame({
+                "code": [code], "date": ["2024-06-03"], "dividend": [1.0], "bonus": [0.0],
+            })
+
+        with (patch.object(ashare, "_all_codes", return_value=codes),
+              patch.object(fuyao, "adjustment_factors", side_effect=event) as fetch):
+            result = backfill("adj_factor", chunk_calls=3, max_calls=7, registry=registry)
+        assert result == {"table": "adj_factor", "rows": 201, "chunks": 2}
+        assert fetch.call_count == 201
+        with closing(sqlite3.connect(path)) as con:
+            assert con.execute("SELECT COUNT(*) FROM adj_factor").fetchone()[0] == 201
+            assert con.execute("SELECT name FROM sync_log ORDER BY name").fetchall() == [
+                ("adj_factor",), ("stock_daily",),
+            ]
+
+
+def test_cli_parameter_override_and_dry_run_use_registered_source():
+    from unittest.mock import Mock, patch
+
+    import pandas as pd
+
+    from datahub import update
+    from tests.datahub.update_fixtures import fixture_registry, source
+
+    fetch = Mock(__name__="fixture", return_value=pd.Series(
+        [1.0], index=pd.to_datetime(["2024-06-03"]),
+    ))
+    other = Mock()
+    registry = fixture_registry([
+        source("vix", fetch, {"series_id": "default", "extra": "keep"}),
+        source("other", other),
+    ])
+    with (patch.object(update, "load_registry", return_value=registry),
+          patch.object(update, "connect") as connect):
+        assert update.main(["--only", "vix", "--force", "--dry-run", "--start", "2024-06-01",
+                            "--end", "2024-06-30", "--param", "series_id=override"]) == 0
+    fetch.assert_called_once_with(start="2024-06-01", end="2024-06-30", table="vix",
+                                  series_id="override", extra="keep")
+    other.assert_not_called()
+    connect.assert_not_called()

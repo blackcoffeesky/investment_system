@@ -36,7 +36,7 @@ class Schedule:
     min_interval_days: int | None = None
     declares_unchanged: bool = False
     note: str = ""
-    backfill: str | None = None
+    backfill: Callable[..., Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -53,9 +53,9 @@ class Source:
 
 def scheduled(source_id: str, tables: tuple[str, ...], fetch: Callable[..., Any],
               schedule: Schedule, *, params: Mapping[str, Any] | None = None,
-              dataset: Dataset | None = None) -> tuple[Dataset, Source]:
+              dataset: Dataset | None = None, method: str = "api") -> tuple[Dataset, Source]:
     dataset = dataset if dataset is not None else Dataset(source_id, (BUSINESS_TARGET,), tables)
-    return dataset, Source(source_id, dataset.id, "api", "standard", fetch,
+    return dataset, Source(source_id, dataset.id, method, "standard", fetch,
                            params={} if params is None else params, schedule=schedule)
 
 
@@ -82,6 +82,22 @@ class Registry:
     parsers: Mapping[str, Parser]
     targets: Mapping[str, Path]
 
+    def scheduled_sources(self) -> Iterable[tuple[Source, Dataset, Schedule]]:
+        for source in self.sources.values():
+            if source.schedule is not None:
+                yield source, self.datasets[source.dataset], source.schedule
+
+
+_UPDATE_ORDER = (
+    "shares_history", "vix", "usdcny", "usd_index", "fed_rate", "real_yield_10y",
+    "geopolitic_risk", "world_tension", "xau_usd", "csi_all", "csi300", "csi1000",
+    "gold_cny", "gold_open_interest", "gold_cot_net_long", "margin_balance",
+    "cpi_yoy", "ppi_yoy", "pmi", "cn_money", "retail_sales", "retail_sales_mom",
+    "industrial_yoy", "exports_yoy", "stock_market_cap", "gold_cpi_surprise",
+    "equity_fin_monthly", "insider_net", "etf_shares", "company", "stock_daily",
+    "adj_factor", "finances",
+)
+
 
 _Declaration = TypeVar("_Declaration", Dataset, Source, Parser)
 
@@ -104,9 +120,14 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
 
     paths = {key: Path(path) for key, path in
              ({BUSINESS_TARGET: DB_PATH} if targets is None else targets).items()}
-    declarations = api_declarations() if datasets is None or sources is None else ()
+    from datahub.fin.sources.other import CSV_DECLARATIONS
+
+    declarations = api_declarations() + CSV_DECLARATIONS if datasets is None or sources is None else ()
     ds = _index((DATASET, *(d for d, _ in declarations)) if datasets is None else datasets)
     src = _index((SOURCE, *(s for _, s in declarations)) if sources is None else sources)
+    if sources is None:
+        ordered = {key: src.pop(key) for key in _UPDATE_ORDER}
+        src = {**ordered, **src}
     ps = _index((PARSER,) if parsers is None else parsers)
     for entry in ds.values():
         if not entry.targets or set(entry.targets) - paths.keys():

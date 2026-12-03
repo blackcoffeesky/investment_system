@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from tests.datahub.update_fixtures import fixture_registry, source as make_source
+
 import importlib
 import sqlite3
 import tempfile
@@ -17,7 +19,7 @@ import pandas as pd
 
 from datahub.core.schema import DATA_DDL
 
-U = importlib.import_module("datahub.fin.update")
+U = importlib.import_module("datahub.update")
 W = importlib.import_module("datahub.fin.write")
 A = importlib.import_module("datahub.fin.sources.akshare")
 
@@ -113,21 +115,21 @@ def test_run_creates_table_before_source_reads_it():
 
     orig_connect = U.connect
     orig_conn_mod = conn_mod.connect
-    orig_sources = U.SOURCES
+    orig_sources = U.load_registry
     try:
         # 两个目标都要 patch：
         # - `run()` 用 **update 模块级** `connect`
         # - 替身源里是 `from datahub.core.conn import connect`（函数内 import）→ 模块属性
         U.connect = lambda *a, **k: orig_connect(db)          # type: ignore[assignment]
         conn_mod.connect = lambda *a, **k: orig_conn_mod(db)  # type: ignore[assignment]
-        U.SOURCES = [U.Source("shares_history", probe_source, {}, shape="long",
-                              enabled=False)]
+        U.load_registry = lambda: fixture_registry([make_source("shares_history", probe_source, {}, shape="long",
+                              enabled=False)])
         df = U.run(only=["shares_history"], force=True, start="2026-11-27",
                    end="2026-11-27")
     finally:
         U.connect = orig_connect                              # type: ignore[assignment]
         conn_mod.connect = orig_conn_mod                      # type: ignore[assignment]
-        U.SOURCES = orig_sources
+        U.load_registry = orig_sources
     try:
         assert seen.get("rows") == 0, seen      # 表存在且为空（不是"不存在"）
         assert len(df) == 1 and df.iloc[0]["status"] == "ok", df.to_string()

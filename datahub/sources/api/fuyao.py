@@ -406,7 +406,7 @@ def finances_delta(*, table: str = "finances", reports: list[str] | None = None,
     （≈ 31 分钟 @3 req/s）。库里已经有 **2017-1 ~ 2026-3**（4,096,812 行，
     最新两期 5,560 / 5,572 只），所以**正常增量只需要当期**：
 
-        python -m datahub.fin.update --only finances -r 2027-1      # 下一期
+        python -m datahub.update --only finances
 
     `reports` 不传时只抓 `2026-4` 以来（下一期是年报）；已有行由
     `ON CONFLICT … DO UPDATE` 覆盖，重复跑不会写重。
@@ -517,9 +517,9 @@ def adjustment_factors(thscode: str, raw_code: str) -> pd.DataFrame:
 
 DECLARATIONS = (
     scheduled('stock_daily', ('stock_daily',), stock_daily_sync,
-              Schedule('long', shape='long', note='fuyao snapshot + historical-batch 补缺', backfill='stock_daily_backfill')),
+              Schedule('long', shape='long', note='fuyao snapshot + historical-batch 补缺', backfill=stock_daily_sync)),
     scheduled('adj_factor', ('adj_factor',), adj_factor_delta,
-              Schedule('long', shape='long', enabled=False, min_interval_days=365, note='fuyao corporate-actions/adjustment-factors；手动 backfill', backfill='adj_factor_delta')),
+              Schedule('long', shape='long', enabled=False, min_interval_days=365, note='fuyao corporate-actions/adjustment-factors；手动 backfill', backfill=adj_factor_delta)),
     scheduled('finances', ('finances',), finances_delta,
               Schedule('eav', shape='eav', enabled=False, note='fuyao financials/indicators；财报季手动开')),
 )

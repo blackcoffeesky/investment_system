@@ -1,35 +1,10 @@
-"""数据源的基础件：`Source` 契约 + 跨源共享的小工具。
-
-为什么单独一层：`Source` 被几个取数模块引用，放 `__init__` 会绕成循环 import；
-`_clip` / `_num` / `_with_prefix` / `_existing_keys` 是各源共用的清洗，也只该有一份。
-"""
+"""跨来源的清洗与现有数据查询助手。"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from typing import Any, Callable
 
 import pandas as pd
-
-
-@dataclass(frozen=True)
-class Source:
-    table: str
-    func: Callable
-    params: dict = field(default_factory=dict)
-    kind: str = "auto"        # auto / manual
-    shape: str = "auto"       # auto / long / static（决定写库方式）
-    enabled: bool = True      # False = 日常更新跳过（**手动节奏**，仍要检查新鲜度）
-    frozen: bool = False      # True = **有意停更**（上游没了）；check / freshness 都不报它
-    #: 事件型源的**抓取间隔（天）**：没有"当期"概念的表只能按时间节流。
-    #: 只对 `freq=SPARSE/EVENT` 生效；周期表（D/M/Q/Y）**不要**设这个字段——
-    #: 它们按"当期是否已覆盖"判断，不看间隔。
-    min_interval_days: int | None = None
-    #: 源能否**明确确认"没有新增"**：为 True 时，返回空表记 `无新增`（进 `report.unchanged`
-    #: 并推进 `sync_log`）；否则记 `跳过`、**不推进**（下次还会试）。
-    #: 只给"语义上可确认为无新数据"的源开（如事件表），盘中/未收盘类的源**不要**开。
-    declares_unchanged: bool = False
-    note: str = ""
 
 
 def _clip(s: pd.Series, start: str, end: str) -> pd.Series:

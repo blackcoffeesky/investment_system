@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from tests.datahub.update_fixtures import fixture_registry, source as make_source
+
 import importlib
 
 import pandas as pd
@@ -111,19 +113,21 @@ def test_manual_cadence_is_not_frozen():
     **永远不可能触发**（守卫形同虚设，比没有守卫更糟：你以为它在看着）。
     """
     from datahub.fin.check.coverage import _frozen_tables
-    from datahub.fin.sources import SOURCES
+    from datahub.registration import load_registry
+
+    scheduled = list(load_registry().scheduled_sources())
 
     frozen = _frozen_tables()
     # ① 手动节奏的表**不能**在冻结集里
-    manual = {t for s in SOURCES if not s.enabled and not s.frozen
-              for t in s.table.split("|")}
+    manual = {table for _, dataset, rule in scheduled if not rule.enabled and not rule.frozen
+              for table in dataset.tables}
     assert "shares_history" in manual, "前提：shares_history 是手动节奏（enabled=False）"
     assert not (manual & frozen), f"这些手动节奏的表被误判成冻结了：{manual & frozen}"
     # ② 真正停更的必须在，否则「跳过」就没意义
     assert {"exports_yoy", "industrial_yoy", "geopolitic_risk"} <= frozen
     # ③ 冻结表必须是"所有源都 frozen"，不是"有一个 frozen 就冻结"
     for t in frozen:
-        srcs = [s for s in SOURCES if t in s.table.split("|")]
+        srcs = [rule for _, dataset, rule in scheduled if t in dataset.tables]
         assert srcs and all(s.frozen for s in srcs), t
 
 
@@ -135,7 +139,7 @@ def test_explicit_only_runs_disabled_source(tmp_path=None):
     """
     import importlib
 
-    U = importlib.import_module("datahub.fin.update")
+    U = importlib.import_module("datahub.update")
 
     called: list[str] = []
 
@@ -143,12 +147,12 @@ def test_explicit_only_runs_disabled_source(tmp_path=None):
         called.append("ran")
         return pd.Series([1.0], index=pd.DatetimeIndex(["2026-11-27"]))
 
-    orig = U.SOURCES
+    orig = U.load_registry
     try:
-        U.SOURCES = [U.Source("only_probe", fake, {}, enabled=False)]
-        name = U.SOURCES[0].table
+        U.load_registry = lambda: fixture_registry([make_source("only_probe", fake, {}, enabled=False)])
+        name = "only_probe"
         df = U.run(only=[name], dry_run=True, start="2026-11-27", end="2026-11-27")
     finally:
-        U.SOURCES = orig
+        U.load_registry = orig
     assert called, f"--only {name} 没被执行（被 enabled 过滤掉了）：{df}"
     assert len(df) == 1 and df.iloc[0]["status"] in ("ok", "dry"), df.to_string()

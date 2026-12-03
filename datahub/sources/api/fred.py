@@ -75,14 +75,14 @@ def _validate_vix(content: pd.Series | pd.DataFrame) -> pd.DataFrame:
 
 
 def _write_vix(con: sqlite3.Connection, changes: dict[str, pd.DataFrame]) -> dict[str, int]:
-    from datahub.fin.update import _ensure_meta, refresh_metadata
+    from datahub.fin.metadata_maintenance import ensure_metadata, refresh_metadata
 
     rows = changes[VIX_TABLE]
     for statement in DATA_SCHEMA_STATEMENTS:
         con.execute(statement)
     values = rows.set_index("date")["value"]
     count = write_multi(con, VIX_TABLE, values, rows["date"].max().date().isoformat())
-    _ensure_meta(con, commit=False)
+    ensure_metadata(con, commit=False)
     con.execute("UPDATE metadata SET note=? WHERE name=?", (VIX_NOTE, VIX_TABLE))
     refresh_metadata(con, commit=False)
     return {VIX_TABLE: count}

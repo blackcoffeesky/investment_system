@@ -1,6 +1,7 @@
 """Registered VIX and scheduled update use the same FRED declaration."""
 
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from shutil import copyfile
 import sqlite3
@@ -13,7 +14,7 @@ import pandas as pd
 
 from datahub import registration
 from datahub.core.schema import DATA_DDL
-from datahub.fin import update
+from datahub import update
 from datahub.fin.sources.other import fred
 from datahub.intake import IntakeError, run_source
 
@@ -50,11 +51,9 @@ def test_vix_registration_preserves_update_and_supports_independent_run():
         for path in paths:
             copyfile(baseline, path)
         legacy_path, scheduled_path, independent_path = paths
-        prior_source = update.Source("vix", fred, {"series_id": "VIXCLS"}, note="FRED")
-        scheduled_source = next(source for source in update.SOURCES if source.table == "vix")
         registry = registration.load_registry(targets={"business": independent_path})
-        assert scheduled_source.func is registry.sources["vix"].fetch
-        assert scheduled_source.params == registry.sources["vix"].params
+        scheduled_source = registry.sources["vix"]
+        prior_source = replace(scheduled_source, fetch=fred, params={"series_id": "VIXCLS"})
 
         incoming = pd.DataFrame({"VIXCLS": [12.0, 13.0, 14.0]},
                                 index=pd.to_datetime(["2024-06-03", "2024-06-04", "2024-07-01"]))
@@ -64,7 +63,7 @@ def test_vix_registration_preserves_update_and_supports_independent_run():
         for path, source in ((legacy_path, prior_source), (scheduled_path, scheduled_source)):
             state = []
             with (patch.object(update, "connect", side_effect=lambda: sqlite3.connect(path)),
-                  patch.object(update, "SOURCES", [source]),
+                  patch.object(update, "load_registry", return_value=replace(registry, sources={"vix": source})),
                   patch.object(update, "MISSING_DIR", root / path.stem),
                   patch.object(update, "_mark_synced", wraps=update._mark_synced) as mark_synced,
                   patch.object(data, "DataReader", side_effect=scenarios) as reader):

@@ -14,6 +14,8 @@
 
 from __future__ import annotations
 
+from tests.datahub.update_fixtures import fixture_registry, source as make_source
+
 import importlib
 import sys
 import sqlite3
@@ -28,7 +30,7 @@ import pandas as pd
 from datahub.core.schema import DATA_DDL
 from datahub.port import DataPort
 
-U = importlib.import_module("datahub.fin.update")
+U = importlib.import_module("datahub.update")
 W = importlib.import_module("datahub.fin.write")
 
 
@@ -60,7 +62,7 @@ def _run(db: Path, sources: list, *, only: list[str], today: str, force: bool = 
     with (
         tempfile.TemporaryDirectory() as directory,
         patch.object(U, "connect", lambda *a, **k: connect(db)),
-        patch.object(U, "SOURCES", sources),
+        patch.object(U, "load_registry", return_value=fixture_registry(sources)),
         patch.object(U, "MISSING_DIR", Path(directory) / "missing"),
     ):
         return U.run(only=only, today=today, force=force)
@@ -79,7 +81,7 @@ def test_multi_table_source_triggered_by_only_the_stale_table():
     # m1_yoy 已是 10 月（覆盖），m1_level 只到 9 月（落后）
     _seed(db, [("m1_yoy", "M", "2026-10-31", 0, ""), ("m1_level", "M", "2026-09-30", 0, "")])
     try:
-        df = _run(db, [U.Source("m1_yoy|m1_level", src, {}, shape="auto")],
+        df = _run(db, [make_source("m1_yoy|m1_level", src, {}, shape="auto")],
                   only=["m1_yoy"], today="2026-11-20")
     finally:
         db.unlink(missing_ok=True)
@@ -100,7 +102,7 @@ def test_multi_table_source_not_called_when_all_covered():
 
     _seed(db, [("m1_yoy", "M", "2026-10-31", 0, ""), ("m1_level", "M", "2026-10-31", 0, "")])
     try:
-        df = _run(db, [U.Source("m1_yoy|m1_level", src, {}, shape="auto")],
+        df = _run(db, [make_source("m1_yoy|m1_level", src, {}, shape="auto")],
                   only=["m1_yoy"], today="2026-11-20")
     finally:
         db.unlink(missing_ok=True)
@@ -121,7 +123,7 @@ def test_month_start_and_month_end_labels_are_the_same_period():
 
         _seed(db, [("m1_yoy", "M", label, 0, "")])
         try:
-            _run(db, [U.Source("m1_yoy", src, {}, shape="auto")],
+            _run(db, [make_source("m1_yoy", src, {}, shape="auto")],
                  only=["m1_yoy"], today="2026-11-20")
         finally:
             db.unlink(missing_ok=True)
@@ -139,7 +141,7 @@ def test_september_data_triggers_october_update():
 
     _seed(db, [("m1_yoy", "M", "2026-09-30", 0, "")])
     try:
-        _run(db, [U.Source("m1_yoy", src, {}, shape="auto")],
+        _run(db, [make_source("m1_yoy", src, {}, shape="auto")],
              only=["m1_yoy"], today="2026-11-20")
     finally:
         db.unlink(missing_ok=True)
@@ -155,12 +157,12 @@ def test_empty_result_is_skip_and_does_not_advance_sync_log():
 
     _seed(db, [("m1_yoy", "M", "2026-09-30", 0, "")])
     try:
-        df1 = _run(db, [U.Source("m1_yoy", src, {}, shape="auto")],
+        df1 = _run(db, [make_source("m1_yoy", src, {}, shape="auto")],
                    only=["m1_yoy"], today="2026-11-20")
         con = sqlite3.connect(str(db))
         synced = con.execute("SELECT COUNT(*) FROM sync_log WHERE name='m1_yoy'").fetchone()[0]
         con.close()
-        df2 = _run(db, [U.Source("m1_yoy", src, {}, shape="auto")],
+        df2 = _run(db, [make_source("m1_yoy", src, {}, shape="auto")],
                    only=["m1_yoy"], today="2026-11-20")
     finally:
         db.unlink(missing_ok=True)
@@ -179,7 +181,7 @@ def test_declared_unchanged_counts_and_advances_sync_log():
 
     _seed(db, [("shares_history", "SPARSE", "", 0, "")])   # 事件表：按间隔节流
     try:
-        df = _run(db, [U.Source("shares_history", src, {}, shape="long",
+        df = _run(db, [make_source("shares_history", src, {}, shape="long",
                                 min_interval_days=90, declares_unchanged=True)],
                   only=["shares_history"], today="2026-11-20")
         con = sqlite3.connect(str(db))
@@ -209,7 +211,7 @@ def test_event_throttle_89_vs_90_days():
         con.commit()
         con.close()
         try:
-            _run(db, [U.Source("adj_factor", src, {}, shape="long",
+            _run(db, [make_source("adj_factor", src, {}, shape="long",
                                min_interval_days=90, enabled=False)],
                  only=["adj_factor"], today="2026-11-20")
         finally:
@@ -232,8 +234,8 @@ def test_force_bypasses_due_but_not_selection():
 
     _seed(db, [("m1_yoy", "M", "2026-10-31", 0, ""), ("m2_yoy", "M", "2026-10-31", 0, "")])
     try:
-        _run(db, [U.Source("m1_yoy", src_a, {}, shape="auto"),
-                  U.Source("m2_yoy", src_b, {}, shape="auto")],
+        _run(db, [make_source("m1_yoy", src_a, {}, shape="auto"),
+                  make_source("m2_yoy", src_b, {}, shape="auto")],
              only=["m1_yoy"], today="2026-11-20", force=True)
     finally:
         db.unlink(missing_ok=True)
@@ -250,7 +252,7 @@ def test_first_run_without_metadata_is_called():
         return pd.Series([1.0], index=pd.DatetimeIndex(["2026-10-31"]))
 
     try:
-        _run(db, [U.Source("new_tbl", src, {}, shape="auto")],
+        _run(db, [make_source("new_tbl", src, {}, shape="auto")],
              only=["new_tbl"], today="2026-11-20")
     finally:
         db.unlink(missing_ok=True)
@@ -266,7 +268,7 @@ def test_partial_reported_when_column_lands_empty():
 
     _seed(db, [("m1_yoy", "M", "2026-09-30", 0, "")])
     try:
-        df = _run(db, [U.Source("m1_yoy", src, {}, shape="auto")],
+        df = _run(db, [make_source("m1_yoy", src, {}, shape="auto")],
                   only=["m1_yoy"], today="2026-11-20")
     finally:
         db.unlink(missing_ok=True)
@@ -290,7 +292,7 @@ def test_empty_after_partial_failures_is_not_unchanged():
 
     _seed(db, [("shares_history", "SPARSE", "", 0, "")])
     try:
-        src_obj = U.Source("shares_history", src, {}, shape="long", min_interval_days=90)
+        src_obj = make_source("shares_history", src, {}, shape="long", min_interval_days=90)
         df = _run(db, [src_obj], only=["shares_history"], today="2026-11-20")
         con = sqlite3.connect(str(db))
         synced = con.execute(
@@ -326,7 +328,7 @@ def test_multi_table_partial_commit_is_reported_honestly():
 
     try:
         W.write_multi = flaky_write                  # type: ignore[assignment]
-        df = _run(db, [U.Source("m1_yoy|m1_level", src, {}, shape="auto")],
+        df = _run(db, [make_source("m1_yoy|m1_level", src, {}, shape="auto")],
                   only=["m1_yoy"], today="2026-11-20")
     finally:
         W.write_multi = orig_write                   # type: ignore[assignment]
@@ -352,7 +354,7 @@ def test_multi_table_partial_commit_is_reported_honestly():
     db2 = _fresh_db()
     try:
         _seed(db2, [("m1_yoy", "M", "2026-10-31", 0, ""), ("m1_level", "M", "2026-09-30", 0, "")])
-        df2 = _run(db2, [U.Source("m1_yoy|m1_level", src, {}, shape="auto")],
+        df2 = _run(db2, [make_source("m1_yoy|m1_level", src, {}, shape="auto")],
                    only=["m1_yoy"], today="2026-11-20")
         assert "m1_level" in (df2.iloc[0]["triggered_by"] or []), df2.iloc[0]
     finally:
@@ -399,10 +401,10 @@ def test_multi_table_commit_failure_reports_only_persisted_rows_through_port():
             writer.row_factory = sqlite3.Row
             return writer
 
-        sources = [U.Source("m1_yoy|m1_level", source, {}, shape="auto")]
+        sources = [make_source("m1_yoy|m1_level", source, {}, shape="auto")]
         with (
             patch.object(U, "connect", connect),
-            patch.object(U, "SOURCES", sources),
+            patch.object(U, "load_registry", return_value=fixture_registry(sources)),
             patch.object(U, "MISSING_DIR", db.parent / "missing"),
         ):
             with patch.object(U, "run", partial(U.run, today="2026-11-20")):

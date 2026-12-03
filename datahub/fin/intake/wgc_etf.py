@@ -11,7 +11,7 @@ import pandas as pd
 from datahub.core.schema import DATA_SCHEMA_STATEMENTS
 from datahub.parsers.wgc_etf import declaration
 from datahub.fin.intake.single import single_value_differences
-from datahub.fin.update import _ensure_meta, refresh_metadata
+from datahub.fin.metadata_maintenance import ensure_metadata, refresh_metadata
 from datahub.fin.write import write_multi
 from datahub.registration import BUSINESS_TARGET, Dataset, Source
 
@@ -50,7 +50,7 @@ def _write(con: sqlite3.Connection, changes: dict[str, pd.DataFrame]) -> dict[st
         (TABLE, TABLE, FREQ, "吨", "", "", 0, NOTE, "single", "", "NONE", 45),
     )
     con.execute("UPDATE metadata SET freq=?, note=? WHERE name=?", (FREQ, NOTE, TABLE))
-    _ensure_meta(con, commit=False)
+    ensure_metadata(con, commit=False)
     refresh_metadata(con, commit=False)
     return {TABLE: count}
 

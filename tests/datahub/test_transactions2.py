@@ -1,6 +1,8 @@
 """提交失败与事务回滚回归。"""
 from __future__ import annotations
 
+from tests.datahub.update_fixtures import fixture_registry, source as make_source
+
 import importlib
 import sqlite3
 import tempfile
@@ -14,7 +16,7 @@ import pandas as pd
 
 from datahub.core.schema import DATA_DDL
 
-U = importlib.import_module("datahub.fin.update")
+U = importlib.import_module("datahub.update")
 W = importlib.import_module("datahub.fin.write")
 
 
@@ -30,13 +32,13 @@ def _db() -> Path:
     return db
 
 
-def _run(db: Path, src: U.Source, *, only: list[str], today: str = "2026-11-20"):
+def _run(db: Path, src, *, only: list[str], today: str = "2026-11-20"):
 
     connect = U.connect
     with (
         tempfile.TemporaryDirectory() as logs,
         patch.object(U, "connect", side_effect=lambda: connect(db)),
-        patch.object(U, "SOURCES", [src]),
+        patch.object(U, "load_registry", return_value=fixture_registry([src])),
         patch.object(U, "MISSING_DIR", Path(logs)),
     ):
         return U.run(only=only, today=today, force=True)
@@ -79,7 +81,7 @@ def test_commit_failure_after_write_reports_zero():
         with (
             tempfile.TemporaryDirectory() as logs,
             patch.object(U, "connect", side_effect=fake_connect),
-            patch.object(U, "SOURCES", [U.Source("a_tbl", src, {}, shape="auto")]),
+            patch.object(U, "load_registry", return_value=fixture_registry([make_source("a_tbl", src, {}, shape="auto")])),
             patch.object(U, "MISSING_DIR", Path(logs)),
         ):
             df = U.run(only=["a_tbl"], today="2026-11-20", force=True)
@@ -124,10 +126,10 @@ def test_backfill_batch_commit_failure_keeps_previous_batch():
             return _FailCommit(con, fail_at=4)
         return con
 
-    orig_sources = U.SOURCES
+    orig_sources = U.load_registry
     try:
         U.connect = fake_connect                     # type: ignore[assignment]
-        U.SOURCES = [U.Source("stock_daily", func, {}, shape="long")]
+        U.load_registry = lambda: fixture_registry([make_source("stock_daily", func, {}, shape="long")])
         try:
             U.backfill("stock_daily", chunk_calls=1)
         except sqlite3.OperationalError as exc:
@@ -136,7 +138,7 @@ def test_backfill_batch_commit_failure_keeps_previous_batch():
             raise AssertionError("batch commit should fail")
     finally:
         U.connect = orig_connect                     # type: ignore[assignment]
-        U.SOURCES = orig_sources
+        U.load_registry = orig_sources
     try:
         con = sqlite3.connect(str(db))
         try:
@@ -213,7 +215,7 @@ def test_unchanged_path_sync_is_one_transaction():
 
     try:
         U._mark_synced = flaky_mark                 # type: ignore[assignment]
-        df = _run(db, U.Source("m1_yoy|m1_level", src, {}, shape="auto",
+        df = _run(db, make_source("m1_yoy|m1_level", src, {}, shape="auto",
                                declares_unchanged=True), only=["m1_yoy"])
     finally:
         U._mark_synced = orig_mark                  # type: ignore[assignment]
@@ -238,16 +240,16 @@ def test_meta_failure_after_sync_keeps_data_and_sync_log():
     def src(**_):
         return pd.Series([1.0], index=pd.DatetimeIndex(["2026-11-19"]))
 
-    orig_ensure = U._ensure_meta
+    orig_ensure = U.ensure_metadata
 
     def boom(con, *, commit=True):
         raise sqlite3.OperationalError("metadata locked")
 
     try:
-        U._ensure_meta = boom                       # type: ignore[assignment]
-        df = _run(db, U.Source("a_tbl", src, {}, shape="auto"), only=["a_tbl"])
+        U.ensure_metadata = boom                       # type: ignore[assignment]
+        df = _run(db, make_source("a_tbl", src, {}, shape="auto"), only=["a_tbl"])
     finally:
-        U._ensure_meta = orig_ensure                # type: ignore[assignment]
+        U.ensure_metadata = orig_ensure                # type: ignore[assignment]
     try:
         meta_rows = df[df["stage"] == "meta"]
         assert len(meta_rows) == 1, df.to_string()

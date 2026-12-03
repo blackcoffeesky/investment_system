@@ -20,7 +20,7 @@ import pandas as pd
 from datahub.core.conn import connect as _connect
 from datahub.fin.intake.registry import IntakeSource, SOURCES
 from datahub.core.schema import DATA_DDL
-from datahub.fin.update import _ensure_meta, refresh_metadata
+from datahub.fin.metadata_maintenance import ensure_metadata, refresh_metadata
 from datahub.fin.intake.wgc_etf import KEY as WGC_ETF_KEY
 from datahub.intake import IntakeError, submit
 from datahub.registration import BUSINESS_TARGET, Registry
@@ -164,7 +164,7 @@ def run(key: str, raw: str, load: bool = False, dry_run: bool = False, *,
                 (src.table, src.table, src.freq, "吨", "", "", 0, src.note, "single", "", "NONE", 45))
             con.execute("UPDATE metadata SET freq=?, note=? WHERE name=?",
                         (src.freq, src.note, src.table))
-            _ensure_meta(con, commit=False)
+            ensure_metadata(con, commit=False)
             refresh_metadata(con, commit=False)
     print(f"  已写入 {src.table}（{len(to_write)} 行）")
     return 0

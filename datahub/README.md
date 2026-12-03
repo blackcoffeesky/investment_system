@@ -199,10 +199,10 @@ A 股面板直接多出 `etf_dispersion` 等 4 列，黄金面板多出 `cb_gold
 ## 6. 更新数据（自动源）
 
 ```bash
-python -m datahub.fin.update                    # 全部启用项，更新到今天
-python -m datahub.fin.update --start 2024-01-01 --end 2026-10-01
-python -m datahub.fin.update --only vix,csi_all
-python -m datahub.fin.update --dry-run          # 只抓不写
+python -m datahub.update                    # 全部启用项，更新到今天
+python -m datahub.update --start 2024-01-01 --end 2026-10-01
+python -m datahub.update --only vix,csi_all
+python -m datahub.update --dry-run          # 只抓不写
 ```
 
 **日更（`stock_daily`）**：源 = `fuyao.stock_daily_sync()` —— **先补历史、再取最新**：
@@ -213,7 +213,7 @@ python -m datahub.fin.update --dry-run          # 只抓不写
    日期==今天 / 已收盘（≥15:30）/ **是交易日** / 库里没有该日或更新。
 
 ```bash
-python -m datahub.fin.update --only stock_daily     # 收盘后跑
+python -m datahub.update --only stock_daily     # 收盘后跑
 ```
 
 **历史回补**用 `fuyao` 的 `daily-k` dump（10 年全市场，182 MB / 366 秒，见 DESIGN §18）。
@@ -228,8 +228,10 @@ API 来源按提供方声明在 `datahub/sources/api/`。当前计划更新清�
 通过注册项的 `dataset` 查目标表。数据集声明了导入规则才接受独立导入。
 `tables()` = **40** 张表；`DERIVED` = **9** 条派生量。
 
-提供方模块导出 `DECLARATIONS`。旧日更从同一声明构造 `SOURCES`，
-目标表列表按声明顺序投影，参数覆盖和启用、冻结及节流策略由旧日更执行。
+提供方模块导出 `DECLARATIONS`。日更按统一注册顺序执行带 `schedule` 的来源。
+`--only` 按表选择，多表来源一次获取。旧命令 `python -m datahub.fin.update` 转发到新入口。
+`--backfill stock_daily` 仍由日更获取函数补历史并取快照，结果作为一批提交。
+`--backfill adj_factor` 使用来源回调分批提交，当前提供方按 200 只触发回调。
 
 **所有取数函数签名统一**：
 
@@ -259,10 +261,10 @@ python history/legacy_code/intake_shares.py "data/股本数据/股本变动历�
 
 # 日常增量（源 enabled=False，手动/季度跑）。**--force 必须带**：
 #   不带会被 90 天频率判断跳过，而且**不报错**（看起来像什么都没做）
-python -m datahub.fin.update --only shares_history --force          # 五、六千只串行约 40 分钟
+python -m datahub.update --only shares_history --force          # 五、六千只串行约 40 分钟
 
 # 只想验证链路：限量 20 只
-python -m datahub.fin.update --only shares_history --force --param max_codes=20
+python -m datahub.update --only shares_history --force --param max_codes=20
 ```
 
 三条口径（错了会**静默错**，见 [DESIGN §18](DESIGN.md)）：
@@ -308,7 +310,7 @@ python -m datahub.fin.intake wgc_etf <csv> --kind standard --load
   退出码为 3。Web 和 DataPort 也会给出已提交提示。
 - FRED VIX 可独立执行 `datahub.intake.run_source("vix", "business", params={"start": "2024-06-01", "end": "2024-06-30"}, mode="commit")`。
   省略 `mode` 时只预览。独立结果里的 `written["vix"]` 是实际变更行数，日更仍可用
-  `python -m datahub.fin.update --only vix`。
+  `python -m datahub.update --only vix`。
 - 货币供应可用 `run_source("cn_money", "business", params={"start": "2024-05-01", "end": "2024-06-30"}, mode="commit")`
   独立更新。一次运行涉及 `m1_yoy`、`m2_yoy`、`m1_level`、`m2_level`。
   `standard` CSV 使用 `date` 和这四列，日期为月初，空值保留库中已有数据。

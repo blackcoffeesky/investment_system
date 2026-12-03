@@ -9,6 +9,7 @@ from datahub.sources.api.fred import fred, us_cpi_surprise
 from datahub.sources.api.world_tension import world_tension
 from datahub.sources.api.xaus import xaus_gold
 from datahub.sources.base import _clip
+from datahub.registration import Schedule, scheduled
 
 CLEAN_DIR = Path(__file__).resolve().parents[1] / "intake" / "clean"
 
@@ -27,3 +28,11 @@ def manual_table(start: str, end: str, table: str = "", **_) -> pd.Series:
     d = d.dropna(subset=["date"]).set_index("date").sort_index()
     col = "value" if "value" in d.columns else d.columns[0]
     return _clip(pd.to_numeric(d[col], errors="coerce"), start, end)
+
+
+CSV_DECLARATIONS = (
+    scheduled("equity_fin_monthly", ("equity_fin_monthly",), manual_table,
+              Schedule("series", note="人行社融表解析后导出"), method="file"),
+    scheduled("insider_net", ("insider_net",), manual_table,
+              Schedule("series", note="内部人净增持"), method="file"),
+)

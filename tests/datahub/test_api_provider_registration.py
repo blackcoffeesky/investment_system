@@ -3,26 +3,18 @@
 from dataclasses import replace
 from unittest.mock import Mock
 
-from datahub.fin.sources import SOURCES
 from datahub.intake import IntakeError, run_source
 from datahub.registration import load_registry
 
 
 def test_all_scheduled_api_sources_project_without_opening_unconfigured_intake():
     registry = load_registry()
-    scheduled = {
-        "|".join(registry.datasets[source.dataset].tables): source
-        for source in registry.sources.values() if source.schedule is not None
-    }
-    legacy = {entry.table: entry for entry in SOURCES if entry.kind == "auto"}
-    assert scheduled.keys() == legacy.keys()
-    assert len(scheduled) == 31
-    for table, source in scheduled.items():
-        assert source.schedule is not None
-        assert legacy[table].func is source.fetch
-        assert legacy[table].params == source.params
-        for field in ("shape", "enabled", "frozen", "min_interval_days", "declares_unchanged", "note"):
-            assert getattr(legacy[table], field) == getattr(source.schedule, field)
+    scheduled = {source.id: (dataset, rule) for source, dataset, rule in registry.scheduled_sources()}
+    assert len(scheduled) == 33
+    assert list(scheduled)[25:31] == [
+        "gold_cpi_surprise", "equity_fin_monthly", "insider_net", "etf_shares", "company", "stock_daily",
+    ]
+    assert all(registry.sources[key].method == "file" for key in ("equity_fin_monthly", "insider_net"))
     assert {entry.id for entry in registry.datasets.values() if entry.inputs} == {
         "vix", "cn_money", "gold_etf_holdings",
     }

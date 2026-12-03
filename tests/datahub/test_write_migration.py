@@ -1,6 +1,8 @@
 """提交 2：同一快照对比（自动单表 / 多表部分失败 / 回填 / 手工写入）。"""
 from __future__ import annotations
 
+from tests.datahub.update_fixtures import fixture_registry, source as make_source
+
 import importlib
 import sqlite3
 import tempfile
@@ -11,7 +13,7 @@ import pandas as pd
 
 from datahub.core.schema import DATA_DDL
 
-U = importlib.import_module("datahub.fin.update")
+U = importlib.import_module("datahub.update")
 W = importlib.import_module("datahub.fin.write")
 
 
@@ -42,14 +44,14 @@ def _snapshot(db: Path, tables: list[str]) -> dict:
 
 def _run(db: Path, sources: list, only: list[str], today: str = "2026-11-20"):
 
-    oc, os_ = U.connect, U.SOURCES
+    oc, os_ = U.connect, U.load_registry
     try:
         U.connect = lambda *a, **k: oc(db)
-        U.SOURCES = sources
+        U.load_registry = lambda: fixture_registry(sources)
         return U.run(only=only, today=today, force=True)
     finally:
         U.connect = oc
-        U.SOURCES = os_
+        U.load_registry = os_
 
 
 def _report_view(df) -> list[dict]:
@@ -66,7 +68,7 @@ def test_auto_single_table_snapshot_unchanged():
         return pd.Series([1.0, 2.0], index=pd.DatetimeIndex(["2026-11-19", "2026-11-20"]))
 
     try:
-        df = _run(db, [U.Source("a_tbl", src, {}, shape="auto")], ["a_tbl"])
+        df = _run(db, [make_source("a_tbl", src, {}, shape="auto")], ["a_tbl"])
         snap = _snapshot(db, ["a_tbl"])
         view = _report_view(df)
         assert snap["a_tbl"] == 2, snap
@@ -104,7 +106,7 @@ def test_multi_table_partial_failure_snapshot():
 
     try:
         W.write_multi = flaky
-        df = _run(db, [U.Source("m1_yoy|m1_level", src, {}, shape="auto")], ["m1_yoy"])
+        df = _run(db, [make_source("m1_yoy|m1_level", src, {}, shape="auto")], ["m1_yoy"])
     finally:
         W.write_multi = orig
     try:
@@ -130,14 +132,14 @@ def test_backfill_snapshot_unchanged():
                                    "close": [1.0 + i]}))
         return pd.DataFrame()
 
-    orig_connect, orig_sources = U.connect, U.SOURCES
+    orig_connect, orig_sources = U.connect, U.load_registry
     try:
         U.connect = lambda *a, **k: orig_connect(db)
-        U.SOURCES = [U.Source("stock_daily", func, {}, shape="long")]
+        U.load_registry = lambda: fixture_registry([make_source("stock_daily", func, {}, shape="long")])
         out = U.backfill("stock_daily", chunk_calls=1)
     finally:
         U.connect = orig_connect
-        U.SOURCES = orig_sources
+        U.load_registry = orig_sources
     try:
         snap = _snapshot(db, ["stock_daily"])
         assert out["rows"] == 2 and out["chunks"] == 2, out

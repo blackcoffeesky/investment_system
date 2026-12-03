@@ -228,22 +228,19 @@ class DataPort:
 
     def covered_tables(self) -> set[str]:
         """被**启用源**覆盖的表名（含 "a|b" 拆表的每一张）。"""
-        from datahub.fin.sources import SOURCES
+        from datahub.registration import load_registry
 
-        out: set[str] = set()
-        for s in SOURCES:
-            if s.enabled:
-                out.update(x.strip() for x in s.table.split("|"))
-        return out
+        return {table for _, dataset, schedule in load_registry().scheduled_sources()
+                if schedule.enabled for table in dataset.tables}
 
     # ---------------- 受控动作
     def run_update(self, start: str = "2000-01-01", end: str | None = None,
                    only: list[str] | None = None) -> UpdateReport:
-        from datahub.fin.update import run as _run
+        from datahub.update import run
 
         # 缓存失效不在这里做：面板缓存归 `service/panels.py::PanelService`，
         # 它按 `PRAGMA data_version` 发现自己库有新提交后清空（跨进程同样有效）。
-        df = _run(start=start, end=end, only=only)
+        df = run(start=start, end=end, only=only)
         # 空报告（没有任何源被选中 / 全部被过滤掉）不能炸：`df["status"]` 会 KeyError，
         # 而那个报错读起来像"源挂了"，实际是"这张表不归 update 管"。
         if df is None or len(df) == 0 or "status" not in df.columns:

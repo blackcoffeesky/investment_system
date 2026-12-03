@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from datahub.core.conn import connect
+from datahub.registration import Registry, load_registry
 from shared.utils.trading_calendar import last_closed_trading_day, trading_days
 
 def _txt(v: object) -> str:
@@ -43,20 +44,19 @@ def _int(v: object, default: int = 0) -> int:
 _FROZEN_ANNOUNCED = False
 
 
-def _frozen_tables() -> set[str]:
+def _frozen_tables(registry: Registry | None = None) -> set[str]:
     """**有意停更**的表：所有源都标了 `frozen=True`。
 
     判据是 `Source.frozen`（**有意停更**），不是"有没有 enabled 的源"：
     `enabled=False` 也可能只是**手动节奏**（`shares_history` 季度跑、`adj_factor` 按需回填），
     那些表**必须继续被检查**——否则源悄悄停了没人知道。
     """
-    from datahub.fin.sources import SOURCES
-
-    by_table: dict[str, list] = {}
-    for src in SOURCES:
-        for t in str(src.table).split("|"):
-            by_table.setdefault(t, []).append(src)
-    return {t for t, srcs in by_table.items() if srcs and all(x.frozen for x in srcs)}
+    registry = registry if registry is not None else load_registry()
+    by_table: dict[str, list[bool]] = {}
+    for _, dataset, schedule in registry.scheduled_sources():
+        for table in dataset.tables:
+            by_table.setdefault(table, []).append(schedule.frozen)
+    return {table for table, flags in by_table.items() if all(flags)}
 
 
 def _announce_frozen(frozen: set[str], skipped: list[str]) -> None:
@@ -229,15 +229,13 @@ def data_health(today: "str | pd.Timestamp | None" = None,
     now = raw_now.tz_localize(None).normalize()
     idx = meta.set_index("name") if meta is not None and len(meta) else pd.DataFrame()
 
-    frozen = _frozen_tables()
+    registry = load_registry()
+    frozen = _frozen_tables(registry)
     # 源的分组：有启用源的算 auto；只有不启用源（且非 frozen）的算 on_demand
     auto: set[str] = set()
     on_demand: set[str] = set()
-    from datahub.fin.sources import SOURCES
-
-    for src in SOURCES:
-        for t in str(src.table).split("|"):
-            (auto if src.enabled else on_demand).add(t)
+    for _, dataset, schedule in registry.scheduled_sources():
+        (auto if schedule.enabled else on_demand).update(dataset.tables)
     on_demand -= auto
     on_demand -= frozen
 

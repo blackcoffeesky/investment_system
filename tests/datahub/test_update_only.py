@@ -15,7 +15,9 @@ update --only gold_etf_holdings
 
 from __future__ import annotations
 
-import datahub.fin.update as U
+from tests.datahub.update_fixtures import fixture_registry, source as make_source
+
+import datahub.update as U
 from datahub.fin.intake.registry import TABLE_TO_KEY, hint_for
 
 
@@ -86,7 +88,7 @@ def test_run_update_survives_empty_report():
               # 真实 `connect()` 仍会落到生产库（历史上这里就是在写生产库）。
               patch.object(U, "connect", lambda *a, **k: sqlite3.connect(db)),
               patch.object(U, "MISSING_DIR", Path(tmp) / "missing"),
-              patch.object(U, "SOURCES", [U.Source("empty_probe", source, {}, enabled=True)])):
+              patch.object(U, "load_registry", return_value=fixture_registry([make_source("empty_probe", source, {}, enabled=True)]))):
             report = get_port().run_update(only=["empty_probe"])
 
         assert calls == ["empty_probe"]

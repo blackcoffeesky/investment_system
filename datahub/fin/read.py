@@ -25,7 +25,7 @@ def _conn(path: Path | None = None) -> sqlite3.Connection:
     p = Path(path or DB_PATH)
     if not p.exists():
         raise FileNotFoundError(
-            f"没有 datahub 数据库：{p}；先运行 python -m datahub.fin.update")
+            f"没有 datahub 数据库：{p}；先运行 python -m datahub.update")
     con = sqlite3.connect(str(p), timeout=15)
     con.row_factory = sqlite3.Row
     return con

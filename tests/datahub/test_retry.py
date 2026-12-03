@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+from tests.datahub.update_fixtures import fixture_registry, source as make_source
+
 import sqlite3
 import tempfile
 import uuid
@@ -18,7 +20,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-from datahub.fin import update as U
+from datahub import update as U
 from datahub.fin.retry import call_with_retry, classify_error, is_transient
 from datahub.port import UpdateReport
 
@@ -109,13 +111,13 @@ def test_run_retries_transient_then_succeeds():
             raise requests.exceptions.ConnectionError("首次抖动")
         return pd.Series([1.0, 2.0], index=pd.DatetimeIndex(["2026-11-20", "2026-11-21"]))
 
-    orig_sources, orig_connect = U.SOURCES, U.connect
+    orig_sources, orig_connect = U.load_registry, U.connect
     try:
-        U.SOURCES = [U.Source("retry_probe", flaky_source, {}, note="测试用")]
+        U.load_registry = lambda: fixture_registry([make_source("retry_probe", flaky_source, {}, note="测试用")])
         U.connect = lambda *a, **k: orig_connect(db)   # type: ignore[assignment]
         df = U.run(start="2026-11-20", end="2026-11-21", force=True)
     finally:
-        U.SOURCES = orig_sources
+        U.load_registry = orig_sources
         U.connect = orig_connect                       # type: ignore[assignment]
 
     try:

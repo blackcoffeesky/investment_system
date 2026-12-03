@@ -108,9 +108,9 @@ def test_frozen_sources_are_skipped():
 
 def test_manual_tables_are_still_monitored():
     """**手工导入表不在 SOURCES 里，绝不能被"跳过冻结表"顺手跳掉**。"""
-    from datahub.fin.sources import SOURCES
+    from datahub.registration import load_registry
 
-    assert not any("gold_etf_holdings" in s.table.split("|") for s in SOURCES)
+    assert not any("gold_etf_holdings" in dataset.tables for _, dataset, _ in load_registry().scheduled_sources())
     rows = {x["table"]: x for x in freshness(["gold_etf_holdings"], today="2027-01-01")}
     assert "gold_etf_holdings" in rows, "手工表必须继续被监控"
     assert rows["gold_etf_holdings"]["stale"] is True

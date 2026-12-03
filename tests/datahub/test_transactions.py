@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+from tests.datahub.update_fixtures import fixture_registry, source as make_source
+
 import importlib
 import sqlite3
 import tempfile
@@ -20,7 +22,7 @@ import pandas as pd
 
 from datahub.core.schema import DATA_DDL
 
-U = importlib.import_module("datahub.fin.update")
+U = importlib.import_module("datahub.update")
 W = importlib.import_module("datahub.fin.write")
 
 
@@ -38,14 +40,14 @@ def _fresh_db() -> Path:
 
 def _run(db: Path, sources: list, *, only: list[str], today: str = "2026-11-20", force=True):
 
-    orig_connect, orig_sources = U.connect, U.SOURCES
+    orig_connect, orig_sources = U.connect, U.load_registry
     try:
         U.connect = lambda *a, **k: orig_connect(db)      # type: ignore[assignment]
-        U.SOURCES = sources
+        U.load_registry = lambda: fixture_registry(sources)
         return U.run(only=only, today=today, force=force)
     finally:
         U.connect = orig_connect                          # type: ignore[assignment]
-        U.SOURCES = orig_sources
+        U.load_registry = orig_sources
 
 
 def _count(db: Path, table: str) -> int:
@@ -77,8 +79,8 @@ def test_failed_write_is_rolled_back_and_not_carried_by_next_source():
 
     try:
         W.write_multi = flaky                                        # type: ignore[assignment]
-        df = _run(db, [U.Source("a_tbl", bad, {}, shape="auto"),
-                       U.Source("b_tbl", good, {}, shape="auto")], only=["a_tbl", "b_tbl"])
+        df = _run(db, [make_source("a_tbl", bad, {}, shape="auto"),
+                       make_source("b_tbl", good, {}, shape="auto")], only=["a_tbl", "b_tbl"])
     finally:
         W.write_multi = orig_write                                   # type: ignore[assignment]
     try:
@@ -109,9 +111,9 @@ def test_sync_failure_after_data_commit_reports_rows_and_stage():
 
     try:
         U._mark_synced = flaky_mark                             # type: ignore[assignment]
-        df = _run(db, [U.Source("a_tbl", src, {}, shape="auto")], only=["a_tbl"])
+        df = _run(db, [make_source("a_tbl", src, {}, shape="auto")], only=["a_tbl"])
         # 数据已提交 → 第二次重跑不会重复写，且能把 sync_log 补上
-        df2 = _run(db, [U.Source("a_tbl", src, {}, shape="auto")], only=["a_tbl"])
+        df2 = _run(db, [make_source("a_tbl", src, {}, shape="auto")], only=["a_tbl"])
     finally:
         U._mark_synced = orig_mark                              # type: ignore[assignment]
     try:
@@ -148,10 +150,10 @@ def test_backfill_keeps_committed_batches_and_resumes():
             return pd.DataFrame()
         return func
 
-    orig_sources, orig_connect = U.SOURCES, U.connect
+    orig_sources, orig_connect = U.load_registry, U.connect
     try:
         U.connect = lambda *a, **k: orig_connect(db)             # type: ignore[assignment]
-        U.SOURCES = [U.Source("stock_daily", make_func(2, fail_at=1), {}, shape="long")]
+        U.load_registry = lambda: fixture_registry([make_source("stock_daily", make_func(2, fail_at=1), {}, shape="long")])
         try:
             U.backfill("stock_daily", chunk_calls=1)
         except Exception:  # noqa: BLE001  中断由调用方感知
@@ -161,11 +163,11 @@ def test_backfill_keeps_committed_batches_and_resumes():
         first.close()
         assert n1 == 2, f"第一批应已提交（2 行），实际 {n1}"
 
-        U.SOURCES = [U.Source("stock_daily", make_func(2), {}, shape="long")]
+        U.load_registry = lambda: fixture_registry([make_source("stock_daily", make_func(2), {}, shape="long")])
         U.backfill("stock_daily", chunk_calls=1)
     finally:
         U.connect = orig_connect                                 # type: ignore[assignment]
-        U.SOURCES = orig_sources
+        U.load_registry = orig_sources
     try:
         con = sqlite3.connect(str(db))
         n = con.execute("SELECT COUNT(*) FROM stock_daily").fetchone()[0]

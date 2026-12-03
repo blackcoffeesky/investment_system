@@ -11,6 +11,7 @@ import sqlite3
 
 from datahub.core.schema import DATA_SCHEMA_STATEMENTS
 from datahub.fin.intake.single import single_value_differences
+from datahub.fin.metadata_maintenance import MONEY_TABLES
 from datahub.fin.write import write_multi
 from datahub.registration import BUSINESS_TARGET, Dataset, Schedule, scheduled
 
@@ -40,7 +41,7 @@ INDEX_ETFS: dict[str, list[str]] = {
 _lock = threading.Lock()
 
 
-MONEY_TABLES = ("m1_yoy", "m2_yoy", "m1_level", "m2_level")
+
 MONEY_NOTE = "货币供应，一并取 4 张表"
 
 def _ak():
@@ -430,7 +431,7 @@ def _validate_money(content: pd.DataFrame) -> dict[str, pd.DataFrame]:
 
 
 def _write_money(con: sqlite3.Connection, changes: dict[str, pd.DataFrame]) -> dict[str, int]:
-    from datahub.fin.update import _ensure_meta, refresh_metadata
+    from datahub.fin.metadata_maintenance import ensure_metadata, refresh_metadata
 
     for statement in DATA_SCHEMA_STATEMENTS:
         con.execute(statement)
@@ -439,7 +440,7 @@ def _write_money(con: sqlite3.Connection, changes: dict[str, pd.DataFrame]) -> d
         if not rows.empty:
             values = rows.set_index("date")["value"]
             counts[table] = write_multi(con, table, values, rows["date"].max().date().isoformat())
-    _ensure_meta(con, commit=False)
+    ensure_metadata(con, commit=False)
     con.executemany("UPDATE metadata SET note=? WHERE name=?", ((MONEY_NOTE, key) for key in counts))
     refresh_metadata(con, commit=False)
     return counts

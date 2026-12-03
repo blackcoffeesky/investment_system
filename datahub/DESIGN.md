@@ -58,6 +58,7 @@ datahub/
 │   └── base.py            跨来源助手与旧 Source 类型
 ├── parsers/               原始文件解析器及声明
 ├── intake.py              注册式获取、解析、校验、差异预览与事务提交
+├── update.py              按统一注册选源、日更、分批回填与报告
 ├── core/
 │   ├── conn.py            connect / transaction / connection / exec_ddl
 │   ├── schema.py          DATA_DDL / METADATA_MIGRATIONS（DDL 与改表唯一出处）
@@ -65,9 +66,9 @@ datahub/
 ├── fin/
 │   ├── __init__.py        对外：read / read_many / read_long / metadata / tables / run_check / missing
 │   ├── read.py            读接口 + **四种表结构**（single/multi/long/static）+ pivot
-│   ├── update.py          更新调度、抓取到期、写入、覆盖核对、同步记录与 `backfill`
-│   ├── sources/           旧日更调度清单、兼容导入路径和本地 CSV
-│   │   ├── __init__.py    将注册来源投影为旧 SOURCES
+│   ├── update.py          旧 Python 入口和命令转发
+│   ├── metadata_maintenance.py  新表登记与覆盖范围刷新
+│   ├── sources/           兼容导入路径和本地 CSV
 │   │   ├── guard.py       写库守卫
 │   │   ├── share_events.py 股本变动规范化
 │   │   └── other.py       本地 CSV
@@ -99,12 +100,13 @@ datahub/
 | `sources/api/akshare.py` | akshare 的全部取数（含 `INDEX_ETFS` / `ALL_ETFS`） | `sources/__init__` |
 | `sources/api/fuyao.py` | 同花顺：`stock_daily` 日更/补历史、`finances`、`adj_factor`（**所有 fuyao 调用只走它**） | `sources/__init__` / intake |
 | `fin/sources/guard.py` | `write_guard()`：四条写库闸（今天 / 已收盘 / 是交易日 / 库里没有更新） | `fuyao` / 将来的快照源 |
-| `fin/sources/other.py` | 本地 CSV 来源与旧 API 导入路径 | 旧日更调度清单 |
-| `fin/sources/__init__.py` | `SOURCES` 日更调度清单 | update / port |
+| `fin/sources/other.py` | 本地 CSV 来源与旧 API 导入路径 | registration |
+| `update.py` | 直接消费统一注册，日更逐表提交、回填逐批提交 | DataPort / CLI |
+| `fin/metadata_maintenance.py` | 业务表登记和 metadata 刷新，事务由入口控制 | update / intake |
 | `sources/api/fred.py` | FRED 客户端与序列声明，含 VIX 标准输入 | registration / 日更调度清单 |
 | `sources/api/{cftc,world_tension,xaus}.py` | 各提供方 API 获取与声明 | registration / 日更调度清单 |
 | `sources/api/_http.py` | World Tension Meter 与 XAUS 的 HTTP 请求和错误处理 | 各 JSON API 来源 |
-| `fin/update.py` | 选源、到期判定、调用与提交、写后覆盖核对、同步记录、报告及逐批 `backfill` | 人 / 服务层 / port |
+| `fin/update.py` | 旧命令和 Python 更新入口转发 | 既有脚本 |
 | `fin/check/coverage.py` | `data_health` / `freshness` 读取覆盖与新鲜度 | DataPort |
 | `fin/check/integrity.py` | `run` 扫描完整性，`find_gaps` 提供原始缺口事实 | `fin.run_check` / Fuyao / CLI |
 | `fin/check/acknowledgements.py` | 查询、登记和匹配已确认的缺口 | `fin.missing` / 完整性扫描 / CLI |
@@ -178,10 +180,10 @@ datahub/
 ### 5.1 每天（自动源）
 
 ```
-python -m datahub.fin.update
+python -m datahub.update
   │
-  ├─ for s in SOURCES if s.enabled:
-  │     obj = s.func(start=, end=, table=, **s.params)     # 旧日更调度清单
+  ├─ for source, dataset, schedule in registry.scheduled_sources():
+  │     obj = source.fetch(start=, end=, table=, **source.params)
   │     if "|" in s.table: 按列拆成多张单表
   │     _write(con, table, obj, end)                       # upsert，不删历史
   │     _apply_note(con, s, tables)                        # 把 note 落到 metadata
@@ -394,7 +396,7 @@ def xyz(start: str, end: str, *, table: str = "", **_) -> pd.Series | pd.DataFra
 
 `registration.load_registry()` 将目标 ID `business` 映射到默认库，测试可注入临时库。
 各提供方提供显式声明，`registration.api_declarations()` 装配。API 来源声明含目标集合、
-返回形状、参数、启用和冻结状态、事件节流与适用的回填入口。旧日更清单用原顺序投影这些配置。
+返回形状、参数、启用和冻结状态、事件节流与适用的回填入口。统一注册保留 33 条既有日更顺序，含两条本地 CSV。计划更新和覆盖检查直接读取这份声明。
 
 `Dataset` 声明允许目标和写入表。开放独立导入时再声明输入、校验器、差异规则与写入器。
 `Source` 声明目标数据集、
@@ -415,7 +417,7 @@ WGC ETF 手工上传、CLI 和 DataPort 进入 `intake.submit()`。独立文件�
 沿用日期索引浮点 Series、非空 upsert、提交计数和同步逻辑。空 Series 保持跳过及重试。
 独立入口使用精确值比较，只写新增和修订。相同非空输入日更仍可计已提交行并推进同步，
 独立入口返回零行。独立导入整批与 metadata 原子提交；日更多表源由 update 按表提交，
-前面已提交的表保留。
+前面已提交的表保留。货币供应首次登记使用现有库的月频、无市场日历及 12 天发布滞后，后续按观测月份判断覆盖。
 
 `cn_money` 一次获取 `m1_yoy`、`m2_yoy`、`m1_level`、`m2_level`。
 标准输入以不重复的月初日期为主键，须包含四个数值字段。空值跳过，有限值按日期新增
@@ -720,7 +722,7 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
 现在：**任一张表"应到而未到" → 调一次**，`details.triggered_by` 记落后的表；
 全部已覆盖才跳过（`msg` 写明哪张表覆盖到哪天）。
 
-`fin/update.py` 负责选源、`--force` 和 `--dry-run` 的控制、调用与写入，
+`update.py` 负责选源、`--force` 和 `--dry-run` 的控制、调用与写入，
 并维护 `sync_log`。抓取到期判定与写后覆盖核对都使用本轮更新连接：
 抓取前读 `metadata.end_date`，事件型表读取 `sync_log.last_at`。
 写入后从 metadata 读取频率和发布滞后，再查询周期表的实际 `MAX(date)`。
@@ -935,7 +937,7 @@ long/static writer 使用单条 DDL 语句，建表、补列、索引与行写�
 | 场景 | 用什么 | 成本 |
 |---|---|---|
 | 首次回填（1990 起全历史） | `python history/legacy_code/intake_shares.py …`（**一次性脚本在本地 `history/legacy_code/`，gitignored 不入库**） | 约 20 秒 |
-| 日常增量 | `python -m datahub.fin.update --only shares_history --force`（**`--force` 必须带**：否则会被 90 天频率判断跳过，且不报错） | 5,658 只 × ~0.4s **串行 ≈ 40 分钟** |
+| 日常增量 | `python -m datahub.update --only shares_history --force`（**`--force` 必须带**：否则会被 90 天频率判断跳过，且不报错） | 5,658 只 × ~0.4s **串行 ≈ 40 分钟** |
 
 ⚠️ **不能多线程**：akshare 的巨潮接口内部用 `py_mini_racer`（V8）算请求签名，那个引擎
 **不是线程安全的**——8 线程实测直接 **native crash**（`mini_racer.dll` 栈溢出，进程挂掉，
@@ -945,7 +947,7 @@ long/static writer 使用单条 DDL 语句，建表、补列、索引与行写�
 **限量验证**（不跑全市场）：
 
 ```bash
-python -m datahub.fin.update --only shares_history --force --param max_codes=20
+python -m datahub.update --only shares_history --force --param max_codes=20
 # --param 只影响本轮，不改 SOURCES 注册值；值都是字符串，源函数自己转类型
 ```
 
@@ -963,8 +965,8 @@ python -m datahub.fin.update --only shares_history --force --param max_codes=20
 ### 18.4.2 `--only shares_history` **必须带 `--force`**
 
 ```bash
-python -m datahub.fin.update --only shares_history --force     # ✓
-python -m datahub.fin.update --only shares_history             # ✗ 静默跳过
+python -m datahub.update --only shares_history --force     # ✓
+python -m datahub.update --only shares_history             # ✗ 静默跳过
 ```
 
 不带 `--force` 会被 90 天频率判断跳过，输出 `汇总: 跳过 1`，**而且不报错**——
