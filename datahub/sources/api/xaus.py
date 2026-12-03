@@ -1,0 +1,27 @@
+"""xaus API 来源。"""
+
+from __future__ import annotations
+
+import pandas as pd
+
+from datahub.sources.base import _clip
+from datahub.registration import Schedule, scheduled
+
+from datahub.sources.api._http import _get
+
+def xaus_gold(start: str, end: str, **_) -> pd.Series:
+    """XAUS Gold Data API：伦敦金日频收盘（USD/oz），约 5 年历史，无需 key。"""
+    import requests
+
+    r = _get("https://xaus.com/api/v1/history", timeout=30)
+    pts = r.json().get("points") or []
+    if not pts:
+        raise RuntimeError("xaus 返回空 points")
+    s = pd.Series({pd.Timestamp(p["d"]): float(p["c"]) for p in pts}).sort_index()
+    return _clip(s, start, end)
+
+
+DECLARATIONS = (
+    scheduled('xau_usd', ('xau_usd',), xaus_gold,
+              Schedule('series', note='XAUS Gold API；2021-11 之前保留旧值')),
+)

@@ -74,8 +74,11 @@ def submit(dataset_id: str, target_id: str, *, kind: str, content: Any,
         parsed = _parse(registry, dataset_id, kind, content, format, parser_id)
     except Exception as exc:
         raise IntakeError("parse", str(exc)) from exc
+    validate, differences, write = dataset.validate, dataset.differences, dataset.write
+    if validate is None or differences is None or write is None:
+        raise IntakeError("validate", f"数据集 {dataset_id} 未配置独立导入")
     try:
-        data = dataset.validate(parsed)
+        data = validate(parsed)
         frames = data if isinstance(data, dict) else {dataset.tables[0]: data}
         if set(frames) != set(dataset.tables):
             raise ValueError("标准数据与目标表声明不一致")
@@ -87,15 +90,15 @@ def submit(dataset_id: str, target_id: str, *, kind: str, content: Any,
         if mode == "preview":
             if path.exists():
                 with closing(connect(path, readonly=True)) as con:
-                    changes = dataset.differences(con, frames)
+                    changes = differences(con, frames)
             else:
-                changes = dataset.differences(None, frames)
+                changes = differences(None, frames)
         else:
             with closing(connect(path)) as con, con:
                 con.execute("BEGIN IMMEDIATE")
-                changes = dataset.differences(con, frames)
+                changes = differences(con, frames)
                 if any(not rows.empty for rows in changes.values()):
-                    written.update(dataset.write(con, changes))
+                    written.update(write(con, changes))
     except Exception as exc:
         raise IntakeError("write", str(exc)) from exc
     return IntakeResult(dataset_id, target_id, data, changes, written, provenance)
@@ -108,7 +111,9 @@ def run_source(source_id: str, target_id: str, *, params: Mapping[str, Any],
     source = registry.sources.get(source_id)
     if source is None:
         raise IntakeError("fetch", f"未知数据源：{source_id}")
-    _validate_request(registry, source.dataset, target_id, mode)
+    dataset = _validate_request(registry, source.dataset, target_id, mode)
+    if source.output not in dataset.inputs:
+        raise IntakeError("validate", f"数据集 {dataset.id} 未配置独立导入")
     try:
         content = source.fetch(**{**source.params, **params})
     except Exception as exc:

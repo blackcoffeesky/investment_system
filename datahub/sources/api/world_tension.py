@@ -1,0 +1,40 @@
+"""world_tension API 来源。"""
+
+from __future__ import annotations
+
+import pandas as pd
+
+from datahub.sources.base import _clip
+from datahub.registration import Schedule, scheduled
+
+from datahub.sources.api._http import _get
+
+def world_tension(start: str, end: str, index: str = "world_tension", **_) -> pd.Series:
+    """World Tension Meter：地缘紧张指数（0–100）。CC BY 4.0，需注明出处。
+
+    该站 2026-03-23 才建账本；单次最多 366 天，所以按年切段拉取。
+    """
+    import requests
+
+    frames = []
+    cur = pd.Timestamp(start)
+    stop = pd.Timestamp(end)
+    while cur <= stop:
+        seg_end = min(cur + pd.Timedelta(days=365), stop)
+        r = _get("https://worldtensionmeter.com/api/v1/history",
+                 params={"index": index, "from": str(cur.date()),
+                         "to": str(seg_end.date()), "format": "json"}, timeout=30)
+        pts = r.json().get("series") or []
+        if pts:
+            frames.append(pd.Series({pd.Timestamp(p["date"]): float(p["score"])
+                                     for p in pts}))
+        cur = seg_end + pd.Timedelta(days=1)
+    if not frames:
+        raise RuntimeError("wtm 没有返回任何数据")
+    return _clip(pd.concat(frames).sort_index(), start, end)
+
+
+DECLARATIONS = (
+    scheduled('world_tension', ('world_tension',), world_tension,
+              Schedule('series', note='World Tension Meter（2026-03 起）')),
+)

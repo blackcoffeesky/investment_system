@@ -1,0 +1,110 @@
+"""FRED API 来源及 VIX 导入契约。"""
+
+from __future__ import annotations
+
+import pandas as pd
+
+from datahub.sources.base import _clip
+
+from functools import partial
+import sqlite3
+
+from datahub.core.schema import DATA_SCHEMA_STATEMENTS
+from datahub.fin.intake.single import single_value_differences
+from datahub.fin.write import write_multi
+from datahub.registration import BUSINESS_TARGET, Dataset, Schedule, scheduled
+
+VIX_TABLE = "vix"
+VIX_NOTE = "FRED"
+
+def fred(series_id: str, start: str, end: str, **_) -> pd.Series:
+    """FRED 单序列。走代理（国内直连不稳）。"""
+    import os
+
+    import pandas_datareader.data as web
+
+    os.environ.setdefault("HTTP_PROXY", "http://127.0.0.1:7890")
+    os.environ.setdefault("HTTPS_PROXY", "http://127.0.0.1:7890")
+    df = web.DataReader(series_id, "fred", start=start, end=end)
+    return _clip(df[series_id].astype(float), start, end)
+
+
+def us_cpi_surprise(start: str, end: str, **_) -> pd.Series:
+    """美国 CPI 意外指数 = 同比 − AR(1) 预期（pp）。
+
+    做法（标准、可复现）：
+    1. FRED `CPIAUCSL` 取水平值
+    2. 算同比（%）
+    3. 对同比做**扩展窗口 AR(1)**：用 t 期之前的所有样本拟合 y_t = a·y_{t-1} + b，
+       预测 t 期；不未来数据
+    4. 意外 = 实际同比 − 预测
+
+    正值 = 通胀高于自身惯性所隐含的水平。
+    """
+    import numpy as np
+
+    hist_start = str((pd.Timestamp(start) - pd.Timedelta(days=800)).date())
+    cpi = fred("CPIAUCSL", start=hist_start, end=end)
+    yoy = (cpi / cpi.shift(12) - 1.0) * 100.0
+    yoy.index = yoy.index + pd.offsets.MonthEnd(0)
+    yoy = yoy.dropna().sort_index()
+
+    pred = {}
+    for i in range(24, len(yoy)):
+        hist = yoy.iloc[:i]
+        x, y = hist.shift(1).dropna(), hist.iloc[1:]
+        n = min(len(x), len(y))
+        a, b = np.polyfit(x.to_numpy()[:n], y.to_numpy()[:n], 1)
+        pred[yoy.index[i]] = a * hist.iloc[-1] + b
+    sur = (yoy.loc[list(pred)] - pd.Series(pred)).dropna()
+    sur.name = "gold_cpi_surprise"
+    return _clip(sur, start, end)
+
+
+def _validate_vix(content: pd.Series | pd.DataFrame) -> pd.DataFrame:
+    if isinstance(content, pd.Series):
+        content = content.rename("value").rename_axis("date").reset_index()
+    if not isinstance(content, pd.DataFrame) or list(content) != ["date", "value"]:
+        raise ValueError("需要 date,value 数据")
+    dates = pd.to_datetime(content["date"], format="%Y-%m-%d", errors="raise")
+    if (dates.isna().any() or dates.dt.tz is not None or dates.duplicated().any()
+            or not dates.eq(dates.dt.normalize()).all()):
+        raise ValueError("日期必须为不重复的自然日")
+    values = pd.to_numeric(content["value"], errors="raise").astype(float)
+    return pd.DataFrame({"date": dates, "value": values}).dropna(subset=["value"]).reset_index(drop=True)
+
+
+def _write_vix(con: sqlite3.Connection, changes: dict[str, pd.DataFrame]) -> dict[str, int]:
+    from datahub.fin.update import _ensure_meta, refresh_metadata
+
+    rows = changes[VIX_TABLE]
+    for statement in DATA_SCHEMA_STATEMENTS:
+        con.execute(statement)
+    values = rows.set_index("date")["value"]
+    count = write_multi(con, VIX_TABLE, values, rows["date"].max().date().isoformat())
+    _ensure_meta(con, commit=False)
+    con.execute("UPDATE metadata SET note=? WHERE name=?", (VIX_NOTE, VIX_TABLE))
+    refresh_metadata(con, commit=False)
+    return {VIX_TABLE: count}
+
+
+VIX_DATASET = Dataset(VIX_TABLE, (BUSINESS_TARGET,), (VIX_TABLE,), _validate_vix,
+                  partial(single_value_differences, tolerance=0), _write_vix, inputs=("standard",))
+
+
+DECLARATIONS = (
+    scheduled('vix', ('vix',), fred,
+              Schedule('series', note=VIX_NOTE), params={'series_id': 'VIXCLS'}, dataset=VIX_DATASET),
+    scheduled('usdcny', ('usdcny',), fred,
+              Schedule('series', note='FRED'), params={'series_id': 'DEXCHUS'}),
+    scheduled('usd_index', ('usd_index',), fred,
+              Schedule('series', note='FRED 广义美元指数'), params={'series_id': 'DTWEXBGS'}),
+    scheduled('fed_rate', ('fed_rate',), fred,
+              Schedule('series', note='FRED 联邦基金有效利率'), params={'series_id': 'DFF'}),
+    scheduled('real_yield_10y', ('real_yield_10y',), fred,
+              Schedule('series', note='FRED 10 年 TIPS'), params={'series_id': 'DFII10'}),
+    scheduled('geopolitic_risk', ('geopolitic_risk',), fred,
+              Schedule('series', enabled=False, frozen=True, note='FRED 无此序列；旧数据冻结，新数据改用 world_tension'), params={'series_id': 'GPRC'}),
+    scheduled('gold_cpi_surprise', ('gold_cpi_surprise',), us_cpi_surprise,
+              Schedule('series', note='FRED CPIAUCSL → 同比 − AR(1) 预期')),
+)

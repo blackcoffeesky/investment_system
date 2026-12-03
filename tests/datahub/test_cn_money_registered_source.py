@@ -14,9 +14,9 @@ from datahub.core.schema import DATA_DDL
 from datahub.fin import update
 from datahub.intake import IntakeError, run_source, submit
 from datahub.registration import load_registry
-from datahub.sources.api import cn_money
+from datahub.sources.api.akshare import MONEY_TABLES
 
-TABLES = cn_money.TABLES
+TABLES = MONEY_TABLES
 PARAMS = {"start": "2024-05-01", "end": "2024-06-30"}
 TODAY = "2024-07-31"
 
@@ -44,7 +44,9 @@ def _snapshot(path):
 
 def _registry(path, fetch):
     registry = load_registry(targets={"business": path})
-    return replace(registry, sources={**registry.sources, "cn_money": replace(cn_money.SOURCE, fetch=fetch)})
+    return replace(registry, sources={
+        **registry.sources, "cn_money": replace(registry.sources["cn_money"], fetch=fetch),
+    })
 
 
 def _daily(path, source, *, force=False):
@@ -60,8 +62,9 @@ def _input():
 
 def test_cn_money_registration_due_and_independent_commit():
     schedule = next(s for s in update.SOURCES if s.table == "|".join(TABLES))
-    assert schedule.func is cn_money.SOURCE.fetch
-    assert schedule.params == cn_money.SOURCE.params
+    source_declaration = load_registry().sources["cn_money"]
+    assert schedule.func is source_declaration.fetch
+    assert schedule.params == source_declaration.params
     with TemporaryDirectory() as directory:
         root = Path(directory)
         covered, legacy, daily, independent, standard = (

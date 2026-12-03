@@ -32,7 +32,8 @@ def test_vix_registration_preserves_update_and_supports_independent_run():
     from pandas_datareader import data
 
     subprocess.run(
-        [sys.executable, "-c", "from datahub.sources.api import vix; assert vix.SOURCE.id == 'vix'"],
+        [sys.executable, "-c", "from datahub.sources.api.fred import DECLARATIONS; "
+         "assert any(source.id == 'vix' for _, source in DECLARATIONS)"],
         cwd=Path(__file__).resolve().parents[2], check=True, timeout=20,
     )
     with TemporaryDirectory() as directory:

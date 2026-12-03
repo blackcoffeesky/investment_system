@@ -223,22 +223,13 @@ python -m datahub.fin.update --only stock_daily     # 收盘后跑
 会自动重试 2 次（1s/3s）；仍失败则明细里标 `kind`，`report.all_transient` 汇总给上层——
 service 据此把"全是临时网络问题"的失败降级成 warn。见 DESIGN §27。
 
-**当前规模**（实测）：`SOURCES` **33 个 API 源**（27 个 enabled）+ `intake` **2 个手工源**；
+API 来源按提供方声明在 `datahub/sources/api/`。当前计划更新清单包含 31 条 API 来源和
+2 条本地 CSV。可通过 `datahub.registration.load_registry().sources` 查来源、参数与节奏，
+通过注册项的 `dataset` 查目标表。数据集声明了导入规则才接受独立导入。
 `tables()` = **40** 张表；`DERIVED` = **9** 条派生量。
 
-数据源写在 `sources.py` 的 `SOURCES` 注册表里：
-
-```python
-@dataclass(frozen=True)
-class Source:
-    table: str          # 目标表；"a|b|c" 表示拆成多张单表
-    func: Callable      # 取数函数
-    params: dict = field(default_factory=dict)
-    kind: str = "auto"  # auto / manual（只影响 note 前缀，不影响调度）
-    shape: str = "auto"  # auto / long / static（**决定用哪个 writer**）
-    enabled: bool = True  # False = 日常更新跳过
-    note: str = ""      # 写进 metadata.note
-```
+提供方模块导出 `DECLARATIONS`。旧日更从同一声明构造 `SOURCES`，
+目标表列表按声明顺序投影，参数覆盖和启用、冻结及节流策略由旧日更执行。
 
 **所有取数函数签名统一**：
 

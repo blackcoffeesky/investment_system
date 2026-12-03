@@ -25,7 +25,7 @@
    FRED / akshare / CFTC / XAUS / WTM / WGC 文件
                     │
         ┌───────────┴────────────┐
-        │  sources.py (SOURCES)  │  自动源注册表
+        │  registration.py      │  自动源注册表
         │  intake/ (parsers)     │  手工源解析
         └───────────┬────────────┘
                     │  update.py / intake/cli.py
@@ -41,7 +41,7 @@
               任何消费方
 ```
 
-**关键分界**：`sources.py` 只负责"从哪拿"，`update.py` 只负责"怎么写"。
+**关键分界**：`sources/api/` 提供取数实现与来源声明，`update.py` 只负责"怎么写"。
 两者之间只有 `Series / DataFrame` 一种约定，没有别的情感纠葛。
 
 ---
@@ -53,7 +53,9 @@ datahub/
 ├── __init__.py            只放 ROOT / DB_PATH / __version__（+ 读仓库根 .env）
 ├── port.py                **唯一对外面**：DataPort / get_port，其他模块只能走这里
 ├── registration.py        数据集、来源、解析器和目标库装配
-├── sources/api/           API 来源声明
+├── sources/               API 提供方和取数助手
+│   ├── api/               客户端、获取函数、来源与数据集声明
+│   └── base.py            跨来源助手与旧 Source 类型
 ├── parsers/               原始文件解析器及声明
 ├── intake.py              注册式获取、解析、校验、差异预览与事务提交
 ├── core/
@@ -64,15 +66,11 @@ datahub/
 │   ├── __init__.py        对外：read / read_many / read_long / metadata / tables / run_check / missing
 │   ├── read.py            读接口 + **四种表结构**（single/multi/long/static）+ pivot
 │   ├── update.py          更新调度、抓取到期、写入、覆盖核对、同步记录与 `backfill`
-│   ├── sources/           取数（按来源分包：ashare / akshare / fuyao / other）
-│   │   ├── __init__.py    SOURCES 注册表（汇总各组）；只导出 SOURCES / Source
-│   │   ├── base.py        Source 契约 + 共享工具（_clip/_num/_with_prefix/_read_cached/_existing_keys）
-│   │   ├── ashare.py      ashareapi：HTTP 客户端 + 限速器 + 4 个取数函数
-│   │   ├── akshare.py     akshare：指数 / 期货 / 宏观 / ETF 份额 / 年度分红
-│   │   ├── fuyao.py       同花顺：日更快照 / 历史批量 / 除权事件 / 财务指标
-│   │   ├── guard.py       写库守卫 write_guard（"这个交易日能不能写"）
-│   │   ├── share_events.py 股本变动事件（巨潮）：代码映射 + 规范化 + 增量源
-│   │   └── other.py       FRED / CFTC / 黄金与地缘 JSON / 手工 CSV
+│   ├── sources/           旧日更调度清单、兼容导入路径和本地 CSV
+│   │   ├── __init__.py    将注册来源投影为旧 SOURCES
+│   │   ├── guard.py       写库守卫
+│   │   ├── share_events.py 股本变动规范化
+│   │   └── other.py       本地 CSV
 │   ├── check/
 │   │   ├── __init__.py    数据检查与缺口确认的公开入口
 │   │   ├── coverage.py    覆盖与新鲜度、冻结判定、稀疏表年龄配置
@@ -96,15 +94,16 @@ datahub/
 | `core/conn.py` | 连接超时、事务边界、DDL 执行 | fin |
 | `core/schema.py` | 所有 DDL 的唯一出处 + 老库补列（`migrate_metadata` / `migrate_data_tables`） | update / intake |
 | `fin/read.py` | 只读 API + 表结构定义（列名与类型） | 服务层 / 脚本 / port |
-| `fin/sources/base.py` | `Source` 契约 + 跨源共享的清洗工具 | 各取数模块 |
-| `fin/sources/ashare.py` | ashareapi 的 HTTP 客户端与 4 个取数函数（限速器必须同模块） | `sources/__init__` |
-| `fin/sources/akshare.py` | akshare 的全部取数（含 `INDEX_ETFS` / `ALL_ETFS`） | `sources/__init__` |
-| `fin/sources/fuyao.py` | 同花顺：`stock_daily` 日更/补历史、`finances`、`adj_factor`（**所有 fuyao 调用只走它**） | `sources/__init__` / intake |
+| `sources/base.py` | `Source` 契约 + 跨源共享的清洗工具 | 各取数模块 |
+| `sources/api/ashare.py` | ashareapi 的 HTTP 客户端与 4 个取数函数（限速器必须同模块） | `sources/__init__` |
+| `sources/api/akshare.py` | akshare 的全部取数（含 `INDEX_ETFS` / `ALL_ETFS`） | `sources/__init__` |
+| `sources/api/fuyao.py` | 同花顺：`stock_daily` 日更/补历史、`finances`、`adj_factor`（**所有 fuyao 调用只走它**） | `sources/__init__` / intake |
 | `fin/sources/guard.py` | `write_guard()`：四条写库闸（今天 / 已收盘 / 是交易日 / 库里没有更新） | `fuyao` / 将来的快照源 |
-| `fin/sources/other.py` | FRED / CFTC / 黄金与地缘 JSON / 手工 CSV | `sources/__init__` |
+| `fin/sources/other.py` | 本地 CSV 来源与旧 API 导入路径 | 旧日更调度清单 |
 | `fin/sources/__init__.py` | `SOURCES` 日更调度清单 | update / port |
-| `sources/api/vix.py` | FRED VIX 数据集与来源声明 | registration / 日更调度清单 |
-| `sources/api/cn_money.py` | 货币供应四表数据集、标准输入校验及来源声明 | registration / 日更调度清单 |
+| `sources/api/fred.py` | FRED 客户端与序列声明，含 VIX 标准输入 | registration / 日更调度清单 |
+| `sources/api/{cftc,world_tension,xaus}.py` | 各提供方 API 获取与声明 | registration / 日更调度清单 |
+| `sources/api/_http.py` | World Tension Meter 与 XAUS 的 HTTP 请求和错误处理 | 各 JSON API 来源 |
 | `fin/update.py` | 选源、到期判定、调用与提交、写后覆盖核对、同步记录、报告及逐批 `backfill` | 人 / 服务层 / port |
 | `fin/check/coverage.py` | `data_health` / `freshness` 读取覆盖与新鲜度 | DataPort |
 | `fin/check/integrity.py` | `run` 扫描完整性，`find_gaps` 提供原始缺口事实 | `fin.run_check` / Fuyao / CLI |
@@ -182,7 +181,7 @@ datahub/
 python -m datahub.fin.update
   │
   ├─ for s in SOURCES if s.enabled:
-  │     obj = s.func(start=, end=, table=, **s.params)     # sources.py
+  │     obj = s.func(start=, end=, table=, **s.params)     # 旧日更调度清单
   │     if "|" in s.table: 按列拆成多张单表
   │     _write(con, table, obj, end)                       # upsert，不删历史
   │     _apply_note(con, s, tables)                        # 把 note 落到 metadata
@@ -231,7 +230,7 @@ d = read("csi_all")           # DataFrame
 
 | 想加什么 | 改哪里 |
 |---|---|
-| 新自动源 | `sources.py` 加一个 `def xxx(start, end, table="", **_)`，然后在 `SOURCES` 加一行（`shape=` 声明 long/static） |
+| 新自动源 | 在提供方模块声明取数函数、目标表、返回形状和调度配置；新提供方由 `registration.api_declarations()` 显式装配 |
 | 新的 long/static 表 | `read.py` 的 `LONG_SCHEMAS` / `STATIC_SCHEMAS` 登记列与类型 |
 | 新手工源 | `intake/parsers/` 加解析函数 → `registry.py` 注册一行 |
 | 新元信息字段 | `schema.py` 的 `METADATA_DDL` + `update._ensure_meta` + `_apply_note` |
@@ -354,7 +353,7 @@ def xyz(start: str, end: str, *, table: str = "", **_) -> pd.Series | pd.DataFra
 
 ### 10.2 Fuyao（同花顺，不限累计调用、只限流）
 
-客户端在 `datahub/fin/sources/fuyao.py`（**所有 fuyao 调用只走它**）：
+客户端在 `datahub/sources/api/fuyao.py`（**所有 fuyao 调用只走它**）：
 请求头 `X-API-Key`（`Authorization: Bearer` 返回 200 但 `code≠0`，别用）；
 限流（HTTP 429 / `code=4001`）按 1/2/4/8 秒退避。
 
@@ -379,9 +378,9 @@ def xyz(start: str, end: str, *, table: str = "", **_) -> pd.Series | pd.DataFra
 **不限累计调用，只限流** ⇒ "全市场逐只抓"是可行的常态操作，**别拿 ashareapi 的额度/降级思路套它**。
 `code=3002`（"No adjustment events"）是**这票没有分红**，不是错误。
 
-### 10.3 网页源（`sources/other.py`）
+### 10.3 外部 API（`sources/api/`）
 
-**外部 GET 一律带浏览器 UA**（`_BROWSER_UA`，一个常量）：Cloudflare 拦 `python-requests`
+**World Tension Meter 和 XAUS 的 GET 共用浏览器 UA**（`_BROWSER_UA`，一个常量）：Cloudflare 拦 `python-requests`
 默认 UA，表现为 403 或返回挑战页后挂住（`ReadTimeout`）。
 
 **非 200 必须抛**（`_get()` 统一做：UA + 超时重试一次 + 非 200 抛 `RuntimeError` 带响应前 120 字）。
@@ -394,7 +393,11 @@ def xyz(start: str, end: str, *, table: str = "", **_) -> pd.Series | pd.DataFra
 `intake.registry.hint_for(table)` 是唯一出典。
 
 `registration.load_registry()` 将目标 ID `business` 映射到默认库，测试可注入临时库。
-`Dataset` 声明允许目标、写入表、校验器、差异规则和写入器；`Source` 声明目标数据集、
+各提供方提供显式声明，`registration.api_declarations()` 装配。API 来源声明含目标集合、
+返回形状、参数、启用和冻结状态、事件节流与适用的回填入口。旧日更清单用原顺序投影这些配置。
+
+`Dataset` 声明允许目标和写入表。开放独立导入时再声明输入、校验器、差异规则与写入器。
+`Source` 声明目标数据集、
 获取方式、输出种类及解析器引用；`Parser` 声明适用的数据集和输入格式。装配拒绝重复
 ID 和无效引用。手工原始文件按数据集和格式选择解析器，存在多个候选时由调用方指定
 `parser_id`。标准 CSV 解码后和内存标准数据共用校验。
@@ -408,7 +411,7 @@ WGC ETF 手工上传、CLI 和 DataPort 进入 `intake.submit()`。独立文件�
 `run_source()` 在发起获取前校验目标库和执行模式。独立导入仅返回本次来源信息，
 不推进日更同步记录或整轮运行状态。WGC 央行季报及单值录入沿用各自入口。
 
-`sources/api/vix.py` 声明 FRED `VIXCLS`。日更从该声明取得 fetch 及默认参数，
+`sources/api/fred.py` 声明 FRED `VIXCLS`。日更从该声明取得 fetch 及默认参数，
 沿用日期索引浮点 Series、非空 upsert、提交计数和同步逻辑。空 Series 保持跳过及重试。
 独立入口使用精确值比较，只写新增和修订。相同非空输入日更仍可计已提交行并推进同步，
 独立入口返回零行。独立导入整批与 metadata 原子提交；日更多表源由 update 按表提交，
