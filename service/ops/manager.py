@@ -4,7 +4,7 @@
 - Manager 决定**谁可以跑**、调用 start/run/end、把消息转交消息层、把用户的确认
   反馈给对应状态
 - Manager **不解释**消息内容；只按 level + action 决定"继续 / 停 / 重跑"
-- 持久化全部走 `datahub.ops.OpsStore`（单事务落盘）
+- 持久化全部走 `service.ops.store.OpsStore`（单事务落盘）
 
 崩溃语义：进程在 running 时崩掉 → 重启后该状态变 **blocked** 并生成一条
 `UNEXPECTED_INTERRUPT`（ERROR），**不自动重跑**——因为 run() 可能有副作用
@@ -22,14 +22,11 @@ from datetime import datetime, timedelta
 from typing import Any
 from pathlib import Path
 
-from datahub.ops import OpsStore
-
-from service.registry import ports
-from service.ops.actions import ALLOWED_ACTIONS, AckAction
-from service.ops.base_state import BaseState
 from service.ops.context import Context, ServiceBag
-from service.ops.messages import (PASSABLE_VALUES, Message, MessageLevel,
-                                  StateResult, StateStatus)
+from service.ops.states.base_state import BaseState
+from service.ops.messages import (ALLOWED_ACTIONS, PASSABLE_VALUES, AckAction, Message,
+                                  MessageLevel, StateResult, StateStatus)
+from service.ops.store import OPS_DB_PATH, OpsStore
 
 
 class Manager:
@@ -284,7 +281,7 @@ class Manager:
     # ---------------- 确认
     def ack(self, msg_id: str, action: str = "retry", by: str = "user",
             remind_at: str | None = None) -> dict:
-        """用户确认。规则见 `service.ops.actions.ALLOWED_ACTIONS`。
+        """用户确认。规则见 `service.ops.messages.ALLOWED_ACTIONS`。
 
         注意：**INFO 只记录确认，不改状态**——它的状态早已是 DONE，
         任何改状态的操作都会让一个已完成的状态被重跑或被标成跳过。
@@ -431,8 +428,6 @@ class Manager:
 def run_cli() -> int:
     import argparse
 
-    from datahub import DB_PATH
-
     from service.assembly import build_services
     from service.ops.states import STATES
 
@@ -447,7 +442,7 @@ def run_cli() -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     services = build_services()          # CLI 自己建，退出时自己关（Manager 不拥有外部 bag）
-    mgr = Manager(STATES, services, DB_PATH)
+    mgr = Manager(STATES, services, OPS_DB_PATH)
     try:
         if a.status:
             print(json.dumps(mgr.status(), ensure_ascii=False, indent=2))

@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from service.ops.base_state import BaseState
+from service.ops.states.base_state import BaseState
 from service.ops.messages import Message, MessageLevel, StateResult
 
 # ---------------------------------------------------------------- 常量

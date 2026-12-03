@@ -24,7 +24,6 @@ datahub/
 ├── port.py          DataPort —— 其他模块只准通过它拿数据（AGENTS §2①）
 ├── core/            conn.py（连接与事务） schema.py（DDL + 老库补列） errors.py
 ├── fin/             金融数据：read / update / sources / check / intake
-├── ops/             运维状态：OpsStore（状态 + 消息，单事务落盘）
 └── web/             /data 页（表清单 + 手工录入）
 ```
 

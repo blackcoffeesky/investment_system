@@ -54,7 +54,7 @@ datahub/
 ├── port.py                **唯一对外面**：DataPort / get_port，其他模块只能走这里
 ├── core/
 │   ├── conn.py            connect / transaction / connection / exec_ddl
-│   ├── schema.py          DATA_DDL / OPS_DDL / METADATA_MIGRATIONS（DDL 与改表唯一出处）
+│   ├── schema.py          DATA_DDL / METADATA_MIGRATIONS（DDL 与改表唯一出处）
 │   └── errors.py          DatahubError / TableNotFound / OpsTableAccess / SchemaError
 ├── fin/
 │   ├── __init__.py        对外：read / read_many / read_long / metadata / tables / run_check / missing
@@ -79,9 +79,6 @@ datahub/
 │   ├── derive.py          派生量（市场宽度 / 年度股息率），**不落表**、不注册成源
 │   ├── write.py           单值 upsert（intake 用）
 │   └── intake/            raw / clean / parsers / registry / cli / stock_daily
-├── ops/
-│   ├── __init__.py        对外：OpsStore
-│   └── store.py           状态 + 消息，单事务 save_result
 └── web/
     └── routes.py          /data 页（表清单 + 手工录入），经 port 取数
 ```
@@ -89,8 +86,8 @@ datahub/
 | 文件 | 职责 | 谁调用 |
 |---|---|---|
 | `port.py` | 跨模块唯一面：读、装配、受控动作（update / intake / backfill）、`freshness`（`catalog` 已于 2026-11 移除） | service / 各模块 cli / web |
-| `core/conn.py` | 连接超时、事务边界、DDL 执行 | fin / ops |
-| `core/schema.py` | 所有 DDL 的唯一出处 + 老库补列（`migrate_metadata` / `migrate_data_tables`） | update / intake / ops |
+| `core/conn.py` | 连接超时、事务边界、DDL 执行 | fin |
+| `core/schema.py` | 所有 DDL 的唯一出处 + 老库补列（`migrate_metadata` / `migrate_data_tables`） | update / intake |
 | `fin/read.py` | 只读 API + 表结构定义（列名与类型） | 服务层 / 脚本 / port |
 | `fin/sources/base.py` | `Source` 契约 + 跨源共享的清洗工具 | 各取数模块 |
 | `fin/sources/ashare.py` | ashareapi 的 HTTP 客户端与 4 个取数函数（限速器必须同模块） | `sources/__init__` |
@@ -109,7 +106,6 @@ datahub/
 | `fin/derive.py` | 派生量现算，年度股息率复用按取价日匹配股本的市值计算 | port / 脚本 |
 | `fin/write.py` | **所有表写入的实现**：`write_multi` / `write_long` / `write_static` / `write_eav`（**接收连接、不提交**）+ 抓取前独立初始化 `ensure_tables`+ 服务层入口 `upsert_single` / `write_frame`（自有事务） | `update` / `intake` / `web/routes.py` |
 | `fin/intake/` | 手工源解析 + 一次性建库脚本 | `web/routes.py` / 人 |
-| `ops/store.py` | 运维状态持久化 | Manager |
 | `web/routes.py` | `/data` 页：清单 + 上传 + 录一个数 | `service.registry` |
 
 测试运行器默认启用 `DATAHUB_TEST=1`。共享连接先解析目标路径，省略路径或显式指向默认库时
@@ -121,8 +117,7 @@ datahub/
 并使用缺口确认模块的查询和周期匹配。缺口确认复用同一连接构造。交易日历位于
 `shared/utils/trading_calendar.py`。调用方从 `datahub.fin.check` 导入公开入口。
 
-**隔离原则**：`ops` 不 import `service`（消息以 dict 传入）；
-`fin.tables()` 只读 `metadata`，所以 `ops_*` 永远不会混进金融表清单。
+业务表清单来自 `metadata`。运维状态由 service 的独立 SQLite 库保存。
 
 ## 4. 关键设计决定
 

@@ -19,7 +19,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from datahub import DB_PATH
+from service.ops.store import OPS_DB_PATH
 from service.assembly import build_services
 from service.registry import all_modules, nav_items, template_dirs
 
@@ -106,7 +106,7 @@ def _manager():
     from service.ops.states import STATES
 
     # 复用 app 已建好的那份 bag：/ops、确认/重试、后台运行、启动恢复看到同一份服务
-    return Manager(STATES, app.state.services, DB_PATH)
+    return Manager(STATES, app.state.services, OPS_DB_PATH)
 
 
 @app.get("/ops", response_class=HTMLResponse)

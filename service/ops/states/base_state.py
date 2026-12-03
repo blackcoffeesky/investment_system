@@ -1,13 +1,11 @@
-"""状态基类。每个日常动作 = 一个状态子类。"""
+"""运维状态的抽象基类。"""
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:  # pragma: no cover
-    from service.ops.context import Context
-    from service.ops.messages import StateResult
+from service.ops.context import Context
+from service.ops.messages import StateResult
 
 
 class BaseState(ABC):

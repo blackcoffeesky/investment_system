@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import sqlite3
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 import pandas as pd
 
-from datahub.ops import OpsStore
+from service.ops.store import OpsStore
 from service.ops.context import ServiceBag
 from service.ops.manager import Manager
 from service.ops.messages import MessageLevel, StateStatus
@@ -412,8 +413,8 @@ def test_ops_page_renders_with_grouped_messages():
 
     tmp = Path(tempfile.mkdtemp()) / "ops.sqlite"
     OpsStore(tmp)                     # 建表
-    old = app_mod.DB_PATH
-    app_mod.DB_PATH = tmp
+    old = app_mod.OPS_DB_PATH
+    app_mod.OPS_DB_PATH = tmp
     try:
         s = OpsStore(tmp)
         # 必须在**一次** save_result 里写多条：分开写的话后一次会作废前一次，
@@ -430,7 +431,7 @@ def test_ops_page_renders_with_grouped_messages():
         assert "展开全部" in r.text
         assert r.text.count("告警") >= 3
     finally:
-        app_mod.DB_PATH = old
+        app_mod.OPS_DB_PATH = old
         shutil.rmtree(tmp.parent, ignore_errors=True)
 
 
@@ -518,3 +519,25 @@ def test_auto_alarm_is_delivered_when_fetch_succeeds():
     # 静音键是表名、period 是实际覆盖日 —— 与手工表同一粒度
     row = next(x for x in warns if x["key"] == "stock_daily")
     assert row["period"] == "2026-06-30", row
+
+
+def test_ops_store_copies_legacy_once():
+    with tempfile.TemporaryDirectory() as folder:
+        legacy = Path(folder) / "legacy.sqlite"
+        target = Path(folder) / "ops.sqlite"
+        old = OpsStore(legacy)
+        old.set_status("fetch", "running")
+        old.log_run_start("run-1")
+        old.snooze("fetch", "source", "period", period="2026-11-30")
+        with closing(sqlite3.connect(legacy)) as con, con:
+            con.execute("INSERT INTO ops_messages(id, level, text, created_at) VALUES ('m1', 'warning', 'test', '2026-12-01')")
+            con.execute("CREATE TABLE finances (value TEXT)")
+        before = legacy.read_bytes()
+        new = OpsStore(target, legacy_path=legacy)
+        for table in ("ops_state", "ops_messages", "ops_run_log", "ops_snooze"):
+            with closing(sqlite3.connect(legacy)) as old_con, closing(sqlite3.connect(target)) as new_con:
+                assert old_con.execute(f"SELECT * FROM {table}").fetchall() == new_con.execute(f"SELECT * FROM {table}").fetchall()
+                assert new_con.execute("SELECT name FROM sqlite_master WHERE name='finances'").fetchone() is None
+        new.set_status("fetch", "done")
+        assert OpsStore(target, legacy_path=legacy).load_all()["fetch"]["status"] == "done"
+        assert legacy.read_bytes() == before

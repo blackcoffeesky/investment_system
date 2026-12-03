@@ -1,7 +1,6 @@
 """SQLite 表结构。两个命名空间分开定义。
 
 - `DATA_DDL`：金融数据（metadata / missing / 各序列表）
-- `OPS_DDL` ：运维状态（ops_state / ops_messages）
 - `METADATA_MIGRATIONS` / `migrate_metadata`：老库补列 + 空串日期转 NULL（改表也只能有这一处）
 
 它们共用一个 sqlite 文件（为了"状态 + 消息"的单事务原子写），但**语义隔离**：
@@ -76,7 +75,22 @@ CREATE TABLE IF NOT EXISTS sync_log (
 
 """
 
-DATA_SCHEMA_STATEMENTS = (METADATA_DDL, SYNC_LOG_DDL, MISSING_DDL)
+FINANCES_SCHEMA_STATEMENTS = (
+    """CREATE TABLE IF NOT EXISTS finances (
+    thscode    TEXT    NOT NULL,
+    report     TEXT    NOT NULL,
+    abilities  TEXT    NOT NULL,
+    index_id   TEXT    NOT NULL,
+    value      TEXT    DEFAULT NULL,
+    created_at TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (thscode, report, abilities, index_id)
+);""",
+    """CREATE INDEX IF NOT EXISTS idx_finances_stock_report ON finances (thscode, report);""",
+    """CREATE INDEX IF NOT EXISTS idx_finances_ability_index ON finances (abilities, index_id);""",
+)
+
+DATA_SCHEMA_STATEMENTS = (METADATA_DDL, SYNC_LOG_DDL, MISSING_DDL, *FINANCES_SCHEMA_STATEMENTS)
 DATA_DDL = "\n".join(DATA_SCHEMA_STATEMENTS)
 
 SERIES_DDL = """
@@ -165,69 +179,3 @@ def migrate_data_tables(con: sqlite3.Connection) -> list[str]:
 
 
 INDEX_DDL = 'CREATE INDEX IF NOT EXISTS "idx_{name}_date" ON "{name}"(date);'
-
-
-# ---------------------------------------------------------------- 运维状态
-OPS_DDL = """
-CREATE TABLE IF NOT EXISTS ops_state (
-    state           TEXT PRIMARY KEY,
-    status          TEXT NOT NULL,
-    last_run_at     TEXT,
-    attempts        INTEGER DEFAULT 0,
-    last_attempts   INTEGER DEFAULT 0,   -- 上一轮的尝试次数（重跑会清零 attempts）
-    blocking_msg_id TEXT,
-    payload         TEXT
-);
-
-CREATE TABLE IF NOT EXISTS ops_messages (
-    id          TEXT PRIMARY KEY,
-    run_id      TEXT,
-    state       TEXT,
-    level       TEXT NOT NULL,
-    text        TEXT NOT NULL,
-    created_at  TEXT NOT NULL,
-    acked_at    TEXT,
-    ack_by      TEXT,
-    ack_action  TEXT,
-    key         TEXT,      -- 静音标识（如 cb_holdings）
-    period      TEXT       -- 该警告对应的数据期（如 2026-06-30）
-);
-
--- 每次运行一条：看门狗用它判断"状态机还在不在跑"
-CREATE TABLE IF NOT EXISTS ops_run_log (
-    run_id      TEXT PRIMARY KEY,
-    started_at  TEXT NOT NULL,
-    finished_at TEXT,
-    status      TEXT,
-    summary     TEXT
-);
-
--- 消息静音：按 (state, key) 记，不依附于某条消息
-CREATE TABLE IF NOT EXISTS ops_snooze (
-    state       TEXT NOT NULL,
-    key         TEXT NOT NULL,
-    mode        TEXT NOT NULL,   -- days / period
-    remind_at   TEXT,            -- days 模式：到点恢复
-    period      TEXT,            -- period 模式：数据期变了才恢复
-    created_at  TEXT NOT NULL,
-    PRIMARY KEY (state, key)
-);
-
--- 财务指标（Fuyao 同花顺，EAV 形态）：一行 = 一只股票 × 一个报告期 × 一个指标。
--- ⚠️ **不走 `read` / `read_long`**：没有 `code`/`date` 列，读它要按
--- (thscode, report) 或 (abilities, index_id) 直接查。`metadata.kind` 是自动猜的
--- （会显示 multi），**不代表能 read**。
--- 主键 4 列而不是 (thscode, report, index_id)：同一指标名可能出现在两个 ability 下。
-CREATE TABLE IF NOT EXISTS finances (
-    thscode    TEXT    NOT NULL,
-    report     TEXT    NOT NULL,
-    abilities  TEXT    NOT NULL,
-    index_id   TEXT    NOT NULL,
-    value      TEXT    DEFAULT NULL,
-    created_at TEXT    NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT    NOT NULL DEFAULT (datetime('now')),
-    PRIMARY KEY (thscode, report, abilities, index_id)
-);
-CREATE INDEX IF NOT EXISTS idx_finances_stock_report ON finances (thscode, report);
-CREATE INDEX IF NOT EXISTS idx_finances_ability_index ON finances (abilities, index_id);
-"""

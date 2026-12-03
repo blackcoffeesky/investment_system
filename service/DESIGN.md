@@ -20,7 +20,7 @@
 一个模块 = **核心代码 + `web/` + `port.py`**：
 
 ```
-datahub/        web/(数据页)   port.py(DataPort)      fin/ ops/
+datahub/        web/(数据页)   port.py(DataPort)      fin/
 state_layer/    web/(/state)   port.py(StatePort)     model/ state_assets/ profile.py
 causual/        web/(卡片·拟合) port.py(CausalPort)    causual_core/ causual_assets/
 service/        app.py registry.py ops/(状态机) templates/(共享骨架)
@@ -164,16 +164,23 @@ app._manager()          → 复用 app.state.services（不再自建）
 
 | 文件 | 职责 |
 |---|---|
-| `base_state.py` | `BaseState` ABC：`name / prefix / label / default_snooze` |
-| `messages.py` | `MessageLevel` / `StateStatus` / `PASSABLE` / `Message` / `StateResult` |
-| `actions.py` | `AckAction` + `ALLOWED_ACTIONS` |
-| `context.py` | `ServiceBag`（缺端口即报错）+ `Context`——**只有状态机用** |
+| `messages.py` | `MessageLevel` / `StateStatus` / `PASSABLE` / `Message` / `StateResult` / 确认动作 |
+| `context.py` | `ServiceBag` 与状态运行上下文 |
+| `states/base_state.py` | 抽象状态与生命周期契约 |
+| `store.py` | 运维库初始化、旧库状态迁移与状态机事务 |
 | `manager.py` | 编排：`run()`、`ack()`、`reset/reset_all()`、静音判定、运行日志 |
 | `states/data.py` | `FetchState` / `ValidateState`（手工表 + 缺口，已合并） |
 | `states/causal.py` | `GenerateCardsState` / `GenerateMacroState` |
 | `states/__init__.py` | `STATES` 列表——**加状态只改这一个文件** |
 
 ---
+
+Web 和运维 CLI 共用 `service/ops.sqlite`。可通过 `SERVICE_OPS_DB` 指定运行时路径。
+首次建库时，service 通过只读连接附加旧 datahub 库，在同一个事务中建表并复制
+`ops_state`、`ops_messages`、`ops_run_log` 和 `ops_snooze`。已有运维库继续使用自身状态。
+升级时先停止旧版本的 Web 与运维任务，再启动新版本。核对状态、消息、静音和运行记录后，
+用 `python -m service.ops.manager --status` 确认 CLI 读取同一个库。
+回滚前若新版本产生了运维记录，需先核对并同步这段增量。
 
 ## 4.3 新鲜度判定：只消费数据层，不再自带阈值
 

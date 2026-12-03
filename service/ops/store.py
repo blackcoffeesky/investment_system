@@ -1,38 +1,116 @@
-"""运维状态存储。
-
-**只碰 `ops_*` 表**，不 import service（消息以 dict 传入）。
-与金融数据共用同一个 sqlite 文件，理由只有一个：状态和消息要能**一个事务落盘**。
-"""
+"""状态机的 SQLite 持久化。"""
 
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager
+import os
+import sqlite3
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable
 
-from datahub import DB_PATH
-from datahub.core.conn import connection, connect, transaction
-from datahub.core.errors import OpsTableAccess
-from datahub.core.schema import OPS_DDL
+OPS_DB_PATH = Path(os.environ.get("SERVICE_OPS_DB") or Path(__file__).resolve().parents[1] / "ops.sqlite")
+_INITIALIZED_SQL = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ops_state'"
+_OPS_TABLES = ("ops_state", "ops_messages", "ops_run_log", "ops_snooze")
+_OPS_DDL = """
+CREATE TABLE IF NOT EXISTS ops_state (
+    state           TEXT PRIMARY KEY,
+    status          TEXT NOT NULL,
+    last_run_at     TEXT,
+    attempts        INTEGER DEFAULT 0,
+    last_attempts   INTEGER DEFAULT 0,   -- 上一轮的尝试次数（重跑会清零 attempts）
+    blocking_msg_id TEXT,
+    payload         TEXT
+);
 
-# 允许操作的运维表，其余一律拒绝（防止误把 ops 当金融表写）
-_ALLOWED = {"ops_state", "ops_messages"}
+CREATE TABLE IF NOT EXISTS ops_messages (
+    id          TEXT PRIMARY KEY,
+    run_id      TEXT,
+    state       TEXT,
+    level       TEXT NOT NULL,
+    text        TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    acked_at    TEXT,
+    ack_by      TEXT,
+    ack_action  TEXT,
+    key         TEXT,      -- 静音标识（如 cb_holdings）
+    period      TEXT       -- 该警告对应的数据期（如 2026-06-30）
+);
+
+-- 每次运行一条：看门狗用它判断"状态机还在不在跑"
+CREATE TABLE IF NOT EXISTS ops_run_log (
+    run_id      TEXT PRIMARY KEY,
+    started_at  TEXT NOT NULL,
+    finished_at TEXT,
+    status      TEXT,
+    summary     TEXT
+);
+
+-- 消息静音：按 (state, key) 记，不依附于某条消息
+CREATE TABLE IF NOT EXISTS ops_snooze (
+    state       TEXT NOT NULL,
+    key         TEXT NOT NULL,
+    mode        TEXT NOT NULL,   -- days / period
+    remind_at   TEXT,            -- days 模式：到点恢复
+    period      TEXT,            -- period 模式：数据期变了才恢复
+    created_at  TEXT NOT NULL,
+    PRIMARY KEY (state, key)
+);
+
+"""
 
 
-def _guard(name: str) -> None:
-    if name not in _ALLOWED:
-        raise OpsTableAccess(f"{name} 不是运维表")
+def connection(path: Path):
+    con = sqlite3.connect(path.as_uri() + "?mode=rwc", uri=True, timeout=30)
+    con.row_factory = sqlite3.Row
+    return closing(con)
+
+
+@contextmanager
+def transaction(path: Path):
+    with connection(path) as con, con:
+        con.execute("BEGIN")
+        yield con
 
 
 class OpsStore:
-    def __init__(self, db_path: Path | None = None):
-        self.db_path = Path(db_path or DB_PATH)
-        # DDL 只执行一次（旧实现每次连接都 executescript，纯浪费）
+    def __init__(self, db_path: Path | None = None, *, legacy_path: Path | None = None):
+        self.db_path = Path(db_path or OPS_DB_PATH).resolve()
+        if legacy_path is None and self.db_path == OPS_DB_PATH.resolve():
+            if os.environ.get("DATAHUB_TEST") != "1":
+                from datahub import DB_PATH
+
+                legacy_path = DB_PATH
+        if legacy_path is not None and self.db_path == legacy_path.resolve():
+            raise ValueError("运维库与旧数据源必须是不同文件")
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with connection(self.db_path) as con:
-            con.executescript(OPS_DDL)
-            con.commit()
+            if con.execute(_INITIALIZED_SQL).fetchone():
+                return
+            if con.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+                con.execute("PRAGMA journal_mode=WAL")
+            has_legacy = legacy_path is not None and legacy_path.is_file()
+            if legacy_path is not None and has_legacy:
+                con.execute("ATTACH DATABASE ? AS legacy", (legacy_path.resolve().as_uri() + "?mode=ro",))
+            with con:
+                con.execute("BEGIN IMMEDIATE")
+                initialized = con.execute(_INITIALIZED_SQL).fetchone()
+                for statement in _OPS_DDL.split(";"):
+                    if statement.strip():
+                        con.execute(statement)
+                if not initialized and has_legacy:
+                    self._copy_legacy(con)
+
+    @staticmethod
+    def _copy_legacy(con: sqlite3.Connection) -> None:
+        for table in _OPS_TABLES:
+            exists = con.execute(
+                "SELECT 1 FROM legacy.sqlite_master WHERE type='table' AND name=?", (table,)
+            ).fetchone()
+            if exists:
+                columns = ", ".join(row["name"] for row in con.execute(f"PRAGMA main.table_info({table})"))
+                con.execute(f"INSERT INTO main.{table} ({columns}) SELECT {columns} FROM legacy.{table}")
 
     # ---------------- 读
     def load_all(self) -> dict[str, dict]:

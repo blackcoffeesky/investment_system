@@ -50,3 +50,6 @@ task/
 # 试验场是一次性的：目录结构频繁变、产物几百 MB、结论写进实验自己的 readme。
 # 要归档结论请写进文档，不要靠 git 存 experiment/。
 experiment/
+
+# service runtime state
+/service/ops.sqlite*

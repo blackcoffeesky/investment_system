@@ -99,3 +99,5 @@ fetch → validate → generate_cards → generate_macro
 ```
 
 新状态必须是**幂等**的：重跑不重复写、已经做完的情况直接返回 ok。
+
+运维状态默认保存在 `service/ops.sqlite`。Web 和运维 CLI 可用同一个 `SERVICE_OPS_DB` 指定其他路径。升级时停止旧进程后再启动，首次建库会从原 datahub 库复制运维记录。详见 [运维持久化](DESIGN.md#42-ops--状态机)。

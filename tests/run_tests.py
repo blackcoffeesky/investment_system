@@ -29,6 +29,7 @@ import sys
 import time
 import traceback
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = Path(__file__).resolve().parent
@@ -38,6 +39,8 @@ sys.path.insert(0, str(ROOT))
 # 没有它，"测试忘了传临时库路径"就会悄悄写进生产库——`retry_probe` 和
 # 一次真实数据的误删都是这么来的。要连生产库读，显式传路径或自己开连接。
 os.environ.setdefault("DATAHUB_TEST", "1")
+_ops_temp = TemporaryDirectory(prefix="quant-ops-tests-")
+os.environ["SERVICE_OPS_DB"] = str(Path(_ops_temp.name) / "ops.sqlite")
 
 
 def groups() -> dict[str, list[Path]]:

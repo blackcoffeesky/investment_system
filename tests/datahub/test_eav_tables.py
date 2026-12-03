@@ -77,11 +77,8 @@ def test_check_ignores_stale_kind_cache(tmp_path=None):
         db.unlink()
     con = sqlite3.connect(str(db))
     con.executescript(DATA_DDL)
-    con.execute("""CREATE TABLE finances (
-        thscode TEXT NOT NULL, report TEXT NOT NULL, abilities TEXT NOT NULL,
-        index_id TEXT NOT NULL, value TEXT,
-        PRIMARY KEY (thscode, report, abilities, index_id))""")
-    con.execute("INSERT INTO finances VALUES ('600519.SH','2026-3','growth','x','1')")
+    con.execute("INSERT INTO finances(thscode, report, abilities, index_id, value)"
+                " VALUES ('600519.SH','2026-3','growth','x','1')")
     # 故意写坏缓存：kind 是上个版本猜出来的 multi
     con.execute("INSERT INTO metadata(name, kind, freq) VALUES ('finances','multi','D')")
     con.commit()

@@ -19,7 +19,6 @@ from pathlib import Path
 import pandas as pd
 
 from datahub import DB_PATH
-from datahub.core.errors import TableNotFound
 
 
 def _conn(path: Path | None = None) -> sqlite3.Connection:

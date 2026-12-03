@@ -65,7 +65,7 @@ datahub（表 / 派生量）  →  shared/adapter.get_data(Panel)  →  DataFram
 每个模块 = **核心代码 + `web/` + `port.py`**：
 
 ```
-datahub/      web/  port.py(DataPort)     fin/ ops/
+datahub/      web/  port.py(DataPort)     fin/
 state_layer/  web/  port.py(StatePort)    model/(hmm,thmm) state_assets/(base,ashare,gold) profile.py
 causual/      web/  port.py(CausalPort)   causual_core/ causual_assets/
 service/      app.py registry.py ops/(状态机) templates/(共享骨架)
