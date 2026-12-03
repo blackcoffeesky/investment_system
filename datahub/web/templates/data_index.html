@@ -20,7 +20,6 @@
 
 <h2 style="margin-top:0">上传文件</h2>
 <form method="post" action="/data/upload" enctype="multipart/form-data"
-      enctype="multipart/form-data"
       onsubmit="this.querySelector('button').textContent='上传中…';this.style.pointerEvents='none'">
   <div class="row" style="margin-bottom:8px">
     <select name="source" class="btn">
@@ -28,11 +27,18 @@
       <option value="{{ k }}">{{ v }}</option>
       {% endfor %}
     </select>
+    <select name="kind" class="btn" aria-label="文件格式">
+      <option value="raw">原始文件</option>
+      <option value="standard">WGC ETF 标准 CSV</option>
+    </select>
     <input type="file" name="file" accept=".xlsx,.xls,.csv" required>
-    <input type="hidden" name="load" value="1">
-    <button class="btn" type="submit">上传并入库</button>
+    <select name="load" class="btn" aria-label="导入模式">
+      <option value="1">提交入库</option>
+      <option value="0">预览差异</option>
+    </select>
+    <button class="btn" type="submit">上传</button>
   </div>
-  <p class="muted">上限 {{ max_mb }} MB。上传后按该源解析 → 写库 → 更新元数据。</p>
+  <p class="muted">上限 {{ max_mb }} MB。预览生成待写入差异，提交同时更新业务表和元数据。</p>
 </form>
 
 <h2>录入单个数值</h2>

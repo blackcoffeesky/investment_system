@@ -10,7 +10,7 @@
 - `table`：目标表名（手工表、按表名读文件的函数用得上）。
 - 返回值只含数据本身，不做对齐、不做 ffill、不写库——那是 `update.py` 的事。
 
-`SOURCES` 是唯一事实来源：改数据源 = 改这里一行，不动更新逻辑。
+`SOURCES` 是日更调度清单。已注册的来源从数据集和来源声明投影到清单。
 `table` 写成 `"a|b|c"` 表示一次取数拆成多张单列表（拆表是 update 的职责）。
 
 分层
@@ -44,6 +44,7 @@ from datahub.fin.sources.akshare import (
     stock_market_cap,
 )
 from datahub.fin.sources import fuyao
+from datahub.sources.api import vix
 from datahub.fin.sources.other import (
     cot_gold_net,
     fred,
@@ -63,7 +64,7 @@ SOURCES: list[Source] = [
     Source("shares_history", akshare.share_change, {}, shape="long",
            enabled=False, min_interval_days=90, note="股本变动事件（巨潮）；季度或手动跑，约 5-7 分钟"),
     # 共享宏观
-    Source("vix", fred, {"series_id": "VIXCLS"}, note="FRED"),
+    Source(vix.DATASET.tables[0], vix.SOURCE.fetch, dict(vix.SOURCE.params), note=vix.NOTE),
     Source("usdcny", fred, {"series_id": "DEXCHUS"}, note="FRED"),
     Source("usd_index", fred, {"series_id": "DTWEXBGS"}, note="FRED 广义美元指数"),
     Source("fed_rate", fred, {"series_id": "DFF"}, note="FRED 联邦基金有效利率"),

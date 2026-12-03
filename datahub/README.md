@@ -296,6 +296,7 @@ datahub/fin/intake/
 │   ├── wgc_etf.py         WGC ETF 月报 → gold_etf_holdings
 │   └── cb_basket.txt      87 国篮子
 ├── registry.py     # 源标识 → (parser, 目标表, 频率)
+├── wgc_etf.py      # ETF 数据集校验、写入和注册式文件源声明
 ├── cli.py          # python -m datahub.fin.intake <source> <raw 文件>
 └── stock_daily.py  # 一次性：同花顺 parquet → stock_daily / adj_factor
 ```
@@ -303,10 +304,20 @@ datahub/fin/intake/
 ```bash
 python -m datahub.fin.intake wgc <xlsx> --load    # 央行持仓（季）
 python -m datahub.fin.intake wgc_etf <xlsx> --load # 全球黄金 ETF 持仓（月）
+python -m datahub.fin.intake wgc_etf <xlsx> --dry-run
+python -m datahub.fin.intake wgc_etf <csv> --kind standard --load
 ```
 
 - `clean/<table>.csv` 只包含**要写的行**：库里没有的日期 + 被源方修订过的日期
-- **解析失败会明确提示"raw 的结构可能变了"**，并指出是哪一环对不上
+- `--dry-run` 在只读模式显示差异。WGC ETF 的标准 CSV 使用 `date,value` 表头，
+  日期为各自然月的月末日，数值为有限非负的持仓吨数。网页 `/data` 的上传格式可选原始文件或 WGC ETF 标准 CSV。
+- WGC ETF 的失败报告标明获取、解析、校验或写入阶段。注册定义见 `datahub/registration.py`，
+  手工和独立文件源共用 `datahub/parsers/wgc_etf.py` 的解析器与 `datahub/intake.py` 的导入流程。
+- WGC ETF 的 `--load` 若已提交数据但 clean CSV 写出失败，会打印已提交行数及产物错误，
+  退出码为 3。Web 和 DataPort 也会给出已提交提示。
+- FRED VIX 可独立执行 `datahub.intake.run_source("vix", "business", params={"start": "2024-06-01", "end": "2024-06-30"}, mode="commit")`。
+  省略 `mode` 时只预览。独立结果里的 `written["vix"]` 是实际变更行数，日更仍可用
+  `python -m datahub.fin.update --only vix`。
 - `AWAITED`（源方尚未收到该国数据）按上一期补齐，即持仓不变
 
 ---

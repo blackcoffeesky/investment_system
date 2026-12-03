@@ -52,6 +52,10 @@
 datahub/
 ├── __init__.py            只放 ROOT / DB_PATH / __version__（+ 读仓库根 .env）
 ├── port.py                **唯一对外面**：DataPort / get_port，其他模块只能走这里
+├── registration.py        数据集、来源、解析器和目标库装配
+├── sources/api/           API 来源声明
+├── parsers/               原始文件解析器及声明
+├── intake.py              注册式获取、解析、校验、差异预览与事务提交
 ├── core/
 │   ├── conn.py            connect / transaction / connection / exec_ddl
 │   ├── schema.py          DATA_DDL / METADATA_MIGRATIONS（DDL 与改表唯一出处）
@@ -78,7 +82,7 @@ datahub/
 │   ├── retry.py           失败分类 transient/structural + 临时故障重试
 │   ├── derive.py          派生量（市场宽度 / 年度股息率），**不落表**、不注册成源
 │   ├── write.py           单值 upsert（intake 用）
-│   └── intake/            raw / clean / parsers / registry / cli / stock_daily
+│   └── intake/            raw / clean / parsers / registry / cli / wgc_etf
 └── web/
     └── routes.py          /data 页（表清单 + 手工录入），经 port 取数
 ```
@@ -86,6 +90,9 @@ datahub/
 | 文件 | 职责 | 谁调用 |
 |---|---|---|
 | `port.py` | 跨模块唯一面：读、装配、受控动作（update / intake / backfill）、`freshness`（`catalog` 已于 2026-11 移除） | service / 各模块 cli / web |
+| `registration.py` | 装配并校验数据集、源、解析器与目标库路径的关系 | `intake.py` / 测试 |
+| `intake.py` | 调度来源获取、解析、数据集校验与差异规则，执行独立导入事务并返回结果和来源 | 手工导入 CLI / Web / 独立来源 |
+| `fin/intake/wgc_etf.py` | 声明 WGC ETF 数据集、月末吨数校验、文件源和业务表写入 | 注册装配 / 旧清单 |
 | `core/conn.py` | 连接超时、事务边界、DDL 执行 | fin |
 | `core/schema.py` | 所有 DDL 的唯一出处 + 老库补列（`migrate_metadata` / `migrate_data_tables`） | update / intake |
 | `fin/read.py` | 只读 API + 表结构定义（列名与类型） | 服务层 / 脚本 / port |
@@ -95,7 +102,8 @@ datahub/
 | `fin/sources/fuyao.py` | 同花顺：`stock_daily` 日更/补历史、`finances`、`adj_factor`（**所有 fuyao 调用只走它**） | `sources/__init__` / intake |
 | `fin/sources/guard.py` | `write_guard()`：四条写库闸（今天 / 已收盘 / 是交易日 / 库里没有更新） | `fuyao` / 将来的快照源 |
 | `fin/sources/other.py` | FRED / CFTC / 黄金与地缘 JSON / 手工 CSV | `sources/__init__` |
-| `fin/sources/__init__.py` | `SOURCES` 注册表（唯一事实来源） | update / port |
+| `fin/sources/__init__.py` | `SOURCES` 日更调度清单 | update / port |
+| `sources/api/vix.py` | FRED VIX 数据集与来源声明 | registration / 日更调度清单 |
 | `fin/update.py` | 选源、到期判定、调用与提交、写后覆盖核对、同步记录、报告及逐批 `backfill` | 人 / 服务层 / port |
 | `fin/check/coverage.py` | `data_health` / `freshness` 读取覆盖与新鲜度 | DataPort |
 | `fin/check/integrity.py` | `run` 扫描完整性，`find_gaps` 提供原始缺口事实 | `fin.run_check` / Fuyao / CLI |
@@ -106,6 +114,8 @@ datahub/
 | `fin/derive.py` | 派生量现算，年度股息率复用按取价日匹配股本的市值计算 | port / 脚本 |
 | `fin/write.py` | **所有表写入的实现**：`write_multi` / `write_long` / `write_static` / `write_eav`（**接收连接、不提交**）+ 抓取前独立初始化 `ensure_tables`+ 服务层入口 `upsert_single` / `write_frame`（自有事务） | `update` / `intake` / `web/routes.py` |
 | `fin/intake/` | 手工源解析 + 一次性建库脚本 | `web/routes.py` / 人 |
+| `parsers/wgc_etf.py` | WGC ETF XLSX 解析及解析器声明 | 注册导入 / 旧 CLI |
+| `fin/intake/single.py` | 按日期匹配单值表，按声明容差比较修订 | WGC ETF / VIX |
 | `web/routes.py` | `/data` 页：清单 + 上传 + 录一个数 | `service.registry` |
 
 测试运行器默认启用 `DATAHUB_TEST=1`。共享连接先解析目标路径，省略路径或显式指向默认库时
@@ -381,6 +391,30 @@ def xyz(start: str, end: str, *, table: str = "", **_) -> pd.Series | pd.DataFra
 `wgc`（WGC 季报 → `cb_holdings`）、`wgc_etf`（WGC 月报 → `gold_etf_holdings`）。
 **手工表不在 `SOURCES` 里**，`update --only` 碰到它们会报错并给出可执行命令；
 `intake.registry.hint_for(table)` 是唯一出典。
+
+`registration.load_registry()` 将目标 ID `business` 映射到默认库，测试可注入临时库。
+`Dataset` 声明允许目标、写入表、校验器、差异规则和写入器；`Source` 声明目标数据集、
+获取方式、输出种类及解析器引用；`Parser` 声明适用的数据集和输入格式。装配拒绝重复
+ID 和无效引用。手工原始文件按数据集和格式选择解析器，存在多个候选时由调用方指定
+`parser_id`。标准 CSV 解码后和内存标准数据共用校验。
+
+WGC ETF 手工上传、CLI 和 DataPort 进入 `intake.submit()`。独立文件源通过
+`intake.run_source()` 读取文件并按声明的解析器进入同一链路。结果包含规范化数据、
+逐表差异、提交计数和来源。失败阶段包括获取、解析、校验与写入。预览用只读连接，
+新库路径不会被创建。预览和提交都调用数据集的差异规则；提交在写事务内重新比较，
+再更新业务表与元数据。WGC ETF 使用 `fin/intake/single.py` 的按日期单值比较，
+容差为 1e-9。其他数据集按自身主键、字段和精度声明差异规则。
+`run_source()` 在发起获取前校验目标库和执行模式。独立导入仅返回本次来源信息，
+不推进日更同步记录或整轮运行状态。WGC 央行季报及单值录入沿用各自入口。
+
+`sources/api/vix.py` 声明 FRED `VIXCLS`。日更从该声明取得 fetch 及默认参数，
+沿用日期索引浮点 Series、非空 upsert、提交计数和同步逻辑。空 Series 保持跳过及重试。
+独立入口使用精确值比较，只写新增和修订。相同非空输入日更仍可计已提交行并推进同步，
+独立入口返回零行。独立导入整批与 metadata 原子提交；日更多表源由 update 按表提交，
+前面已提交的表保留。
+
+WGC ETF CLI 保留差异 CSV。数据库提交后发现 CSV 写出失败时，先报告实际提交行数，
+再报告产物错误，CLI 退出码为 3。DataPort 返回已提交行数及产物警告，网页显示提交提示。
 
 ---
 

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
+from datahub.fin.intake.wgc_etf import KEY as WGC_ETF_KEY, LABEL as WGC_ETF_LABEL
 
 from service.registry import Module, register
 
@@ -21,7 +22,7 @@ router = APIRouter()
 # 允许上传的人工数据源（与 datahub.fin.intake.registry 对应）
 MANUAL_SOURCES = {
     "wgc": "WGC 央行黄金储备（季报，xlsx）",
-    "wgc_etf": "WGC 全球黄金 ETF 持仓（月报，xlsx）",
+    WGC_ETF_KEY: WGC_ETF_LABEL,
 }
 
 TEMPLATES = Path(__file__).parent / "templates"
@@ -76,13 +77,17 @@ def index(request: Request, only: str = "manual"):
 
 @router.post("/data/upload")
 async def upload(request: Request, source: str = Form(...),
-                 file: UploadFile = File(...), load: str = Form("1")):
+                 file: UploadFile = File(...), load: str = Form("1"),
+                 kind: str = Form("raw")):
     if source not in MANUAL_SOURCES:
         raise HTTPException(400, f"未知数据源：{source}")
 
     raw = (file.filename or "upload.xlsx").replace("\\", "_").replace("/", "_")
     if not raw.lower().endswith((".xlsx", ".xls", ".csv")):
         raise HTTPException(400, "只接受 .xlsx / .xls / .csv")
+    if kind not in ("raw", "standard") or (kind == "standard"
+            and (source != WGC_ETF_KEY or not raw.lower().endswith(".csv"))):
+        raise HTTPException(400, "标准输入只支持 WGC ETF 的 CSV 文件")
 
     blob = await file.read()
     if len(blob) > MAX_UPLOAD_MB * 1024 * 1024:
@@ -92,15 +97,17 @@ async def upload(request: Request, source: str = Form(...),
     target = RAW_DIR / raw
     target.write_bytes(blob)
 
-    from datahub.fin.intake.cli import main as intake_main
+    from datahub.fin.intake.cli import COMMITTED_ARTIFACT_FAILED, main as intake_main
 
-    argv = [source, str(target)]
+    argv = [source, str(target), "--kind", kind]
     if load == "1":
         argv.append("--load")
     try:
-        code = intake_main(argv)
+        code = intake_main(argv, origin="manual_upload")
     except SystemExit as e:              # argparse 出错时
         raise HTTPException(400, f"解析失败：{e}") from e
+    if code == COMMITTED_ARTIFACT_FAILED:
+        return {"message": "数据库已提交，clean CSV 写出失败，详见服务器日志"}
     if code:
         raise HTTPException(400, f"入库失败（退出码 {code}），到服务器日志看原因")
 
