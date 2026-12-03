@@ -97,7 +97,7 @@ datahub/
 | `imports/catalog.py` | 文件入口选项与表级更新提示 | CLI / Web / 检查 |
 | `core/conn.py` | 连接超时、事务边界、DDL 执行 | fin |
 | `core/schema.py` | 所有 DDL 的唯一出处 + 老库补列（`migrate_metadata` / `migrate_data_tables`） | update / intake |
-| `fin/read.py` | 只读 API + 表结构定义（列名与类型） | 服务层 / 脚本 / port |
+| `core/read.py` | 只读 API + 表结构定义（列名与类型） | 服务层 / 脚本 / port |
 | `sources/base.py` | `Source` 契约 + 跨源共享的清洗工具 | 各取数模块 |
 | `sources/api/ashare.py` | ashareapi 的 HTTP 客户端与 4 个取数函数（限速器必须同模块） | `sources/__init__` |
 | `sources/api/akshare.py` | akshare 的全部取数（含 `INDEX_ETFS` / `ALL_ETFS`） | `sources/__init__` |
@@ -106,7 +106,7 @@ datahub/
 | `sources/csv_files.py` | 从 `sources/manual/` 读取两个日更 CSV，声明对应来源 | registration |
 | `fin/sources/other.py` | 旧来源的 Python 导入路径 | 旧调用方 |
 | `update.py` | 直接消费统一注册，日更逐表提交、回填逐批提交 | DataPort / CLI |
-| `fin/metadata_maintenance.py` | 业务表登记和 metadata 刷新，事务由入口控制 | update / intake |
+| `core/metadata_maintenance.py` | 业务表登记和 metadata 刷新，事务由入口控制 | update / intake |
 | `sources/api/fred.py` | FRED 客户端与序列声明，含 VIX 标准输入 | registration / 日更调度清单 |
 | `sources/api/{cftc,world_tension,xaus}.py` | 各提供方 API 获取与声明 | registration / 日更调度清单 |
 | `sources/api/_http.py` | World Tension Meter 与 XAUS 的 HTTP 请求和错误处理 | 各 JSON API 来源 |
@@ -118,7 +118,7 @@ datahub/
 | `fin/sources/share_events.py` | 股本变动事件：`to_prefixed` / `normalize_events` / `shares_history_events`（**口径只此一份**） | intake / `sources/__init__` |
 | `fin/intake/shares.py` | 首次回填：`data/股本数据/*.csv` → `shares_history` | 人 |
 | `fin/derive.py` | 派生量现算，年度股息率复用按取价日匹配股本的市值计算 | port / 脚本 |
-| `fin/write.py` | **所有表写入的实现**：`write_multi` / `write_long` / `write_static` / `write_eav`（**接收连接、不提交**）+ 抓取前独立初始化 `ensure_tables`+ 服务层入口 `upsert_single` / `write_frame`（自有事务） | `update` / `intake` / `web/routes.py` |
+| `core/write.py` | **所有表写入的实现**：`write_multi` / `write_long` / `write_static` / `write_eav`（**接收连接、不提交**）+ 抓取前独立初始化 `ensure_tables`+ 服务层入口 `upsert_single` / `write_frame`（自有事务） | `update` / `intake` / `web/routes.py` |
 | `fin/intake/` | 旧文件导入 CLI 和 Python 兼容路径 | 既有脚本 |
 | `parsers/wgc_etf.py` | WGC ETF XLSX 解析及解析器声明 | 注册导入 / 旧 CLI |
 | `imports/single.py` | 单值差异比较、持仓写入与 metadata 同事务刷新 | WGC / VIX / AkShare |
@@ -240,7 +240,7 @@ d = read("csi_all")           # DataFrame
 | 新元信息字段 | `schema.py` 的 `METADATA_DDL` + `update._ensure_meta` + `_apply_note` |
 | 新市场日历 | `shared/utils/trading_calendar.py` |
 
-**都不要改 `fin/read.py` 的公开函数签名**——读接口是稳定契约，改了所有消费方都要跟着动。
+**都不要改 `core/read.py` 的公开函数签名**——读接口是稳定契约，改了所有消费方都要跟着动。
 
 ---
 
@@ -776,7 +776,7 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
 
 ### 13.5.1 两个单元，一个提交者
 
-写入的**实现**在 `fin/write.py`（接收连接、**不提交**）；**提交者**是 `run()` / `backfill()` /
+写入的**实现**在 `core/write.py`（接收连接、**不提交**）；**提交者**是 `run()` / `backfill()` /
 `intake.cli` / 服务层写入口。`write.py` 里只有 `upsert_single` / `write_frame` 自带事务（它们被 service/intake 直接调用）：
 
 | 单元 | 内容 | 提交点 |
@@ -993,3 +993,5 @@ python -m datahub.update --only shares_history             # ✗ 静默跳过
 权重从"当前股本快照"改成**该年末时点的股本**（`_asof_shares()`），
 早年股息率因此被修正——**2016 年偏低 25.7%、2020 年 12.8%**，逐年收敛到 0。
 逐年的新旧对照表属**变更证据**，已迁到 `history/archive/events/`。
+
+存储实现集中在 `core/`，独立加载 SQLite 和表结构。DataPort 的读方法使用自身绑定库。日更、回填和文件导入分别拥有提交事务。

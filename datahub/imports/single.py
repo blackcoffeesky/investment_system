@@ -5,8 +5,8 @@ import sqlite3
 import pandas as pd
 
 from datahub.core.schema import DATA_SCHEMA_STATEMENTS
-from datahub.fin.metadata_maintenance import ensure_metadata, refresh_metadata
-from datahub.fin.write import write_multi
+from datahub.core.metadata_maintenance import ensure_metadata, refresh_metadata
+from datahub.core.write import write_multi
 
 
 def single_value_differences(

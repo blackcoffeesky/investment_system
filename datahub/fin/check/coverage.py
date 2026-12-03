@@ -115,7 +115,7 @@ def freshness(tables=None, *, today: str | pd.Timestamp | None = None,
     - `static` / `eav`（没有日期轴）→ 跳过
     - `today` 可指定（测试用固定日期，不依赖真实今天）
     """
-    from datahub.fin.read import kind_of
+    from datahub.core.read import kind_of
 
     con = connect(path, timeout=5.0, readonly=True)
     try:
@@ -217,7 +217,7 @@ def data_health(today: "str | pd.Timestamp | None" = None,
     - 空表：`stale=overdue=True`，原因"无数据"——**运维必须看到它**
     - `frozen` / `static` / `eav`：`level=ok`，原因写明为什么不算过期
     """
-    from datahub.fin.read import kind_of  # noqa: F401  （保留给调用方一致性）
+    from datahub.core.read import kind_of  # noqa: F401  （保留给调用方一致性）
 
     con = connect(path, timeout=5.0, readonly=True)
     try:

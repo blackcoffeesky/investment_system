@@ -10,7 +10,7 @@
     "causual/web",
     "datahub/port.py",
     "datahub/web",
-    "datahub/fin/write.py",
+    "datahub/core/write.py",
     "state_layer/port.py",
     "state_layer/web",
     "state_layer/profile.py",

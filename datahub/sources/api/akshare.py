@@ -11,8 +11,8 @@ import sqlite3
 
 from datahub.core.schema import DATA_SCHEMA_STATEMENTS
 from datahub.imports.single import single_value_differences
-from datahub.fin.metadata_maintenance import MONEY_TABLES
-from datahub.fin.write import write_multi
+from datahub.core.metadata_maintenance import MONEY_TABLES
+from datahub.core.write import write_multi
 from datahub.registration import BUSINESS_TARGET, Dataset, Schedule, scheduled
 
 import random
@@ -224,8 +224,6 @@ def etf_shares(start: str, end: str, weeks: int | None = ETF_DEFAULT_WEEKS,
     注意：akshare 的 `基金代码` 是裸 6 位（`510050`），`ALL_ETFS` 也按裸码比对，
     只在**入库前**统一加前缀（`_with_prefix`）。
     """
-    import datahub.fin as fin
-
     begin = max(pd.Timestamp(start),
                 pd.Timestamp(end) - pd.Timedelta(weeks=weeks) if weeks else pd.Timestamp(start))
     days = pd.bdate_range(start=begin, end=end)
@@ -431,7 +429,7 @@ def _validate_money(content: pd.DataFrame) -> dict[str, pd.DataFrame]:
 
 
 def _write_money(con: sqlite3.Connection, changes: dict[str, pd.DataFrame]) -> dict[str, int]:
-    from datahub.fin.metadata_maintenance import ensure_metadata, refresh_metadata
+    from datahub.core.metadata_maintenance import ensure_metadata, refresh_metadata
 
     for statement in DATA_SCHEMA_STATEMENTS:
         con.execute(statement)

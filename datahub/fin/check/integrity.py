@@ -85,7 +85,7 @@ def run(path: Path | None = None, recent_days: int = 90,
     for r in acked.to_dict("records"):
         ack_map.setdefault(str(r["name"]), set()).add(str(r["date"]))
 
-    import datahub.fin as fin
+    from datahub.core.read import read
 
     _today = _as_now(today).normalize()
     cutoff = str((_today - pd.Timedelta(days=recent_days)).date())
@@ -120,7 +120,7 @@ def run(path: Path | None = None, recent_days: int = 90,
             skipped_frozen.append(name)
             continue
         try:
-            obj = fin.read(name, path=path)
+            obj = read(name, path=path)
         except Exception as e:  # noqa: BLE001
             rows.append({"name": name, "issues": f"读取失败 {type(e).__name__}"})
             continue
@@ -247,7 +247,7 @@ def find_gaps(table: str, *, lookback: int | None = None,
 
     ⚠️ **性能**：只按"候选日期"逐个 seek（走 `idx_<表>_date`），**不许扫全表日期**。
     """
-    from datahub.fin.read import kind_of
+    from datahub.core.read import kind_of
 
     con = connect(path, timeout=5.0, readonly=True)
     try:

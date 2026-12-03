@@ -31,7 +31,7 @@ from datahub.core.schema import DATA_DDL
 from datahub.port import DataPort
 
 U = importlib.import_module("datahub.update")
-W = importlib.import_module("datahub.fin.write")
+W = importlib.import_module("datahub.core.write")
 
 
 def _fresh_db() -> Path:

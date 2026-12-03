@@ -15,7 +15,7 @@ import sqlite3
 import pandas as pd
 
 from datahub.fin.sources import fuyao as F
-from datahub.fin.write import write_eav
+from datahub.core.write import write_eav
 
 
 def test_thscode_roundtrip():

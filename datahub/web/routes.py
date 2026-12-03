@@ -32,7 +32,7 @@ def _tpl(request: Request):
 
 def _db_ready() -> bool:
     try:
-        from datahub.fin import tables
+        from datahub.core.read import tables
 
         return len(tables()) > 0
     except Exception:  # noqa: BLE001
@@ -45,7 +45,7 @@ def index(request: Request, only: str = "manual"):
         return _tpl(request).TemplateResponse(
             request, "data_empty.html", {"max_mb": MAX_UPLOAD_MB})
 
-    from datahub.fin import metadata
+    from datahub.core.read import metadata
     from datahub.registration import load_registry
 
     meta = metadata()
@@ -122,7 +122,7 @@ async def upload(request: Request, source: str = Form(...),
 async def manual(request: Request, table: str = Form(...),
                  date: str = Form(...), value: str = Form(...),
                  confirm: str = Form("")):
-    from datahub.fin import write
+    from datahub.core import write
 
     if not table or not date:
         raise HTTPException(400, "表和日期都要填")

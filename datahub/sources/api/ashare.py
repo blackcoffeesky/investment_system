@@ -21,7 +21,7 @@ from typing import Callable
 
 import pandas as pd
 
-from datahub.fin.read import read
+from datahub.core.read import read
 from datahub.sources.base import _max_date, _num, _with_prefix
 
 

@@ -43,10 +43,10 @@ def _read_cached(table: str) -> pd.DataFrame:
     `multi` 时是 `index=date` 的 DataFrame——`_existing_keys` 两种都能吃。
     """
     try:
-        import datahub.fin as fin
-        if table not in fin.tables():
+        from datahub.core.read import read, tables
+        if table not in tables():
             return pd.DataFrame()
-        df = fin.read(table)
+        df = read(table)
         return df if isinstance(df, pd.DataFrame) else pd.DataFrame()
     except Exception:  # noqa: BLE001
         return pd.DataFrame()

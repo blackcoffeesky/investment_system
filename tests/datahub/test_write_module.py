@@ -15,7 +15,7 @@ import pandas as pd
 
 from datahub.core.schema import DATA_DDL
 
-W = importlib.import_module("datahub.fin.write")
+W = importlib.import_module("datahub.core.write")
 U = importlib.import_module("datahub.update")
 
 
@@ -62,7 +62,7 @@ def test_write_functions_take_caller_connection_and_do_not_commit():
 
 def test_write_frame_metadata_failure_rolls_back_data():
     """`write_frame`：metadata 更新失败 → **数据也回滚**（同一事务）。"""
-    W = importlib.import_module("datahub.fin.write")
+    W = importlib.import_module("datahub.core.write")
     db = None
     import tempfile
     import uuid

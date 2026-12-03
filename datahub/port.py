@@ -81,15 +81,15 @@ class DataPort:
              start: str | None = None, end: str | None = None,
              codes: list[str] | None = None):
         """读一张表。`codes` 只对 long/static 有意义，其余 kind 会告警并忽略。"""
-        import datahub.fin as fin
+        from datahub.core.read import read
 
-        return fin.read(name, column=column, start=start, end=end, codes=codes)
+        return read(name, column=column, start=start, end=end, codes=codes, path=Path(self.db_path))
 
     def read_many(self, names: list[str], *, start: str | None = None,
                   end: str | None = None) -> pd.DataFrame:
-        import datahub.fin as fin
+        from datahub.core.read import read_many
 
-        return fin.read_many(names, start=start, end=end)
+        return read_many(names, start=start, end=end, path=Path(self.db_path))
 
     def series_map(self, names: list[str], *,
                    start: str | None = None, end: str | None = None,
@@ -122,12 +122,9 @@ class DataPort:
         """
         import sys
 
-        import datahub.fin as fin
-        # 注意：`datahub.fin.read` 这个**属性**被同名函数占用了，
-        # 所以要按函数名 import，不能 `from datahub.fin import read as rd`。
         from datahub.fin.derive import DERIVED
-        from datahub.fin.read import _long_columns, kind_of
-        from datahub.fin.read import pivot as pivot_long
+        from datahub.core.read import _long_columns, kind_of, read, read_long
+        from datahub.core.read import pivot as pivot_long
 
         path = Path(self.db_path)
         out: dict[str, pd.Series] = {}
@@ -163,7 +160,7 @@ class DataPort:
                       f"不是时间序列", file=sys.stderr)
                 continue
             if kind == "long":
-                df = fin.read_long(t, start=start, end=end, codes=codes, path=path)
+                df = read_long(t, start=start, end=end, codes=codes, path=path)
                 if df.empty:
                     continue
                 value = "close" if "close" in df.columns else _long_columns(t)[0]
@@ -172,7 +169,7 @@ class DataPort:
                 if codes:
                     print(f"[datahub] series_map：{t!r} 是 {kind} 表，不支持 codes 过滤"
                           f"（已忽略，返回全量）", file=sys.stderr)
-                s = fin.read(t, start=start, end=end, path=path)
+                s = read(t, start=start, end=end, path=path)
                 if s is None:
                     continue
                 if isinstance(s, pd.DataFrame):
@@ -207,14 +204,14 @@ class DataPort:
         return _data_health(today)
 
     def tables(self) -> list[str]:
-        import datahub.fin as fin
+        from datahub.core.read import tables
 
-        return fin.tables()
+        return tables(path=Path(self.db_path))
 
     def metadata(self) -> pd.DataFrame:
-        import datahub.fin as fin
+        from datahub.core.read import metadata
 
-        return fin.metadata()
+        return metadata(path=Path(self.db_path))
 
     def check(self) -> pd.DataFrame:
         import datahub.fin as fin

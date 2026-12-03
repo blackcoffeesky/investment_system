@@ -26,7 +26,7 @@ import sqlite3
 
 import pandas as pd
 
-from datahub.fin.write import write_multi
+from datahub.core.write import write_multi
 
 
 def _con() -> sqlite3.Connection:

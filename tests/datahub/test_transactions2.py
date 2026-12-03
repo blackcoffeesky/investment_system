@@ -16,7 +16,7 @@ import pandas as pd
 from datahub.core.schema import DATA_DDL
 
 U = importlib.import_module("datahub.update")
-W = importlib.import_module("datahub.fin.write")
+W = importlib.import_module("datahub.core.write")
 
 
 def _db() -> Path:

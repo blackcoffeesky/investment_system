@@ -11,7 +11,7 @@ import sqlite3
 
 from datahub.core.schema import DATA_SCHEMA_STATEMENTS
 from datahub.imports.single import single_value_differences
-from datahub.fin.write import write_multi
+from datahub.core.write import write_multi
 from datahub.registration import BUSINESS_TARGET, Dataset, Schedule, scheduled
 
 VIX_TABLE = "vix"
@@ -75,7 +75,7 @@ def _validate_vix(content: pd.Series | pd.DataFrame) -> pd.DataFrame:
 
 
 def _write_vix(con: sqlite3.Connection, changes: dict[str, pd.DataFrame]) -> dict[str, int]:
-    from datahub.fin.metadata_maintenance import ensure_metadata, refresh_metadata
+    from datahub.core.metadata_maintenance import ensure_metadata, refresh_metadata
 
     rows = changes[VIX_TABLE]
     for statement in DATA_SCHEMA_STATEMENTS:

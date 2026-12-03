@@ -142,7 +142,7 @@ def test_write_upsert_single():
     import shutil
     import tempfile
 
-    import datahub.fin.write as W
+    import datahub.core.write as W
     from datahub.core.conn import connect
     from datahub.core.schema import DATA_DDL
 
