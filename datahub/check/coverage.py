@@ -239,17 +239,7 @@ def data_health(today: "str | pd.Timestamp | None" = None,
     on_demand -= auto
     on_demand -= frozen
 
-    manual: dict[str, str] = {}
-    try:
-        from datahub.imports.catalog import TABLE_TO_KEY, hint_for  # noqa: F401
-
-        for t in TABLE_TO_KEY:
-            try:
-                manual[t] = hint_for(t) or ""
-            except Exception:  # noqa: BLE001
-                manual[t] = ""
-    except Exception:  # noqa: BLE001
-        pass
+    manual = registry.file_hints()
 
     # 监控范围 = metadata 表 ∪ 手工导入表 ∪ **源注册表里出现的所有表**。
     # 只按 metadata 遍历的话，"源登记了但表没建/元数据丢了"会被完全漏掉——

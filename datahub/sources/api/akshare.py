@@ -10,7 +10,7 @@ from functools import partial
 import sqlite3
 
 from datahub.core.schema import DATA_SCHEMA_STATEMENTS
-from datahub.imports.single import single_value_differences
+from datahub.core.write import single_value_differences
 from datahub.core.metadata_maintenance import MONEY_TABLES
 from datahub.core.write import write_multi
 from datahub.registration import BUSINESS_TARGET, Dataset, Schedule, scheduled

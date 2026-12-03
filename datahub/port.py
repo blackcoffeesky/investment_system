@@ -259,17 +259,16 @@ class DataPort:
 
     def run_intake(self, source: str, path: str, load: bool = True) -> IntakeReport:
         from datahub import registration
-        from datahub.imports.cli import COMMITTED_ARTIFACT_FAILED, run_report
-        from datahub.imports.catalog import SOURCES
-
-        src = SOURCES.get(source)
+        from datahub.intake import COMMITTED_ARTIFACT_FAILED, run_report
         registry = registration.load_registry(targets={registration.BUSINESS_TARGET: self.db_path})
+        src = registry.file_sources().get(source)
+        table = registry.datasets[src.dataset].tables[0] if src is not None else ""
         code, written, parsed = run_report(source, path, load=load, origin="script", registry=registry)
         if code == COMMITTED_ARTIFACT_FAILED:
             message = "数据库已提交，clean CSV 写出失败"
         else:
             message = "成功" if code == 0 else f"失败（code={code}）"
-        return IntakeReport(table=src.table if src else "", written=written, parsed=parsed, message=message)
+        return IntakeReport(table=table, written=written, parsed=parsed, message=message)
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<DataPort {self.db_path}>"

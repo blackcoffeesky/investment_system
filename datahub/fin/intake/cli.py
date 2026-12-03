@@ -1,8 +1,8 @@
-"""兼容旧导入路径。"""
+"""旧导入路径转发。"""
 
 import sys
 
-from datahub.imports import cli as _implementation
+from datahub import intake as _implementation
 
 if __name__ == "__main__":
     raise SystemExit(_implementation.main())

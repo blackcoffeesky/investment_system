@@ -1,7 +1,8 @@
-"""兼容旧导入路径。"""
+"""旧文件入口清单从统一注册投影。"""
 
-import sys
+from datahub.registration import hint_for, load_registry
 
-from datahub.imports import catalog as _implementation
-
-sys.modules[__name__] = _implementation
+_registry = load_registry()
+SOURCES = _registry.file_sources()
+TABLE_TO_KEY = {table: key for key, source in SOURCES.items()
+                for table in _registry.datasets[source.dataset].tables}

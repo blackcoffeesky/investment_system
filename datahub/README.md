@@ -281,19 +281,20 @@ python -m datahub.update --only shares_history --force --param max_codes=20
 ## 7. 文件导入与本地 CSV
 
 ```bash
-python -m datahub.imports wgc <xlsx> --load
-python -m datahub.imports wgc_etf <xlsx> --dry-run
-python -m datahub.imports wgc_etf <csv> --kind standard --load
+python -m datahub.intake wgc <xlsx> --load
+python -m datahub.intake wgc_etf <xlsx> --dry-run
+python -m datahub.intake wgc_etf <csv> --kind standard --load
 ```
 
-旧命令 `python -m datahub.fin.intake` 转发到同一流程。`--dry-run` 仅显示差异。默认
+旧命令 `python -m datahub.fin.intake` 和 `python -m datahub.imports` 都转发到同一流程。`--dry-run` 仅显示差异。默认
 预览写出差异 CSV，`--load` 在同一个事务写业务表和 metadata，再写出差异 CSV。
 若数据库已提交、CSV 写出失败，CLI 显示实际行数并返回退出码 3。
 
-- `sources/manual/` 保存两个日更输入 `equity_fin_monthly.csv` 和 `insider_net.csv`。
-- `imports/raw/` 保存本地原文件和 Web 上传，Git 忽略该目录。
-- `imports/exports/` 保存央行储备与 ETF 的差异 CSV。只有新增或修订才会进入导出。
-- `imports/archive/` 保存退役表快照和比较材料。
+- `sources/manual/` 和 `sources/csv_files.py` 是两个日更 CSV 的临时兼容入口。
+  标准导入和覆盖检查通过、部署脚本迁完后，再移除这两条文件来源。
+- `data/imports/raw/` 保存本地原文件和 Web 上传，Git 忽略该目录。
+- `datahub/exports/` 保存央行储备与 ETF 的差异 CSV。只有新增或修订才会进入导出。
+- `datahub/archive/` 保存退役表快照和比较材料。
 - `wgc` 读取央行储备工作簿，`parsers/cb_basket.txt` 定义固定国家篮子，输出季末吨数。
   篮子内的 `AWAITED` 沿用上一季度值。此入口接受原始 XLSX/XLS。
 - `wgc_etf` 读取 ETF 月报，也接受标准 CSV，表头为 `date,value`，日期为月末，
@@ -373,7 +374,7 @@ find_gaps("stock_daily", lookback=None, max_age_days=None, today=None, path=None
 `report_end`/`plan`）/ `finances`（同花顺 EAV）。
 
 删除的**原因与结论**见 [DESIGN §17 变更记录](DESIGN.md)；
-删除前的快照留在 `imports/archive/dropped_20261114/`。
+删除前的快照留在 `datahub/archive/dropped_20261114/`。
 
 ## 11. long 表的读法
 

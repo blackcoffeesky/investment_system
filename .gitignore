@@ -16,7 +16,6 @@ datahub/datahub.sqlite-wal
 datahub/datahub.sqlite-shm
 # 手工导入的原始工作簿和上传文件（含旧路径）
 datahub/fin/intake/raw/
-datahub/imports/raw/
 
 # 模型产物（跑 fit 可再生）
 causual/data/

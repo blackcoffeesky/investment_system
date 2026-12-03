@@ -17,7 +17,7 @@ from openpyxl import Workbook
 
 from datahub import registration, update
 from datahub.core.schema import DATA_DDL
-from datahub.imports import cli
+from datahub import intake as cli
 from datahub.intake import run_source
 from datahub.parsers import wgc_holdings
 from datahub.port import DataPort
@@ -83,11 +83,11 @@ def test_wgc_holdings_web_cli_port_and_source_share_the_import():
         paths = [root / f"{name}.sqlite" for name in ("cli", "compat", "port", "source")]
         for path in paths:
             copyfile(seed, path)
-        for entry, db in zip(("datahub.imports", "datahub.fin.intake"), paths):
+        for entry, db in zip(("datahub.intake", "datahub.fin.intake"), paths):
             (root / "sitecustomize.py").write_text(
                 "from pathlib import Path\n"
                 "from datahub import registration\n"
-                "from datahub.imports import cli\n"
+                "from datahub import intake as cli\n"
                 "_load = registration.load_registry\n"
                 f"registration.load_registry = lambda: _load(targets={{'business': Path({str(db)!r})}})\n"
                 f"cli.CLEAN_DIR = Path({str(root / 'cli-exports')!r})\n",

@@ -13,17 +13,15 @@ from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
-from datahub.imports.catalog import SOURCES
+from datahub import registration
+from datahub.intake import RAW_DIR
 
 from service.registry import Module, register
 
 router = APIRouter()
 
-MANUAL_SOURCES = {key: source.label for key, source in SOURCES.items()}
-
 TEMPLATES = Path(__file__).parent / "templates"
 MAX_UPLOAD_MB = 20
-RAW_DIR = Path(__file__).resolve().parents[1] / "imports" / "raw"
 
 
 def _tpl(request: Request):
@@ -46,10 +44,9 @@ def index(request: Request, only: str = "manual"):
             request, "data_empty.html", {"max_mb": MAX_UPLOAD_MB})
 
     from datahub.core.read import metadata
-    from datahub.registration import load_registry
 
     meta = metadata()
-    registry = load_registry()
+    registry = registration.load_registry()
     multi_sources: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
     for source in registry.sources.values():
         targets = registry.datasets[source.dataset].tables
@@ -76,7 +73,7 @@ def index(request: Request, only: str = "manual"):
 
     return _tpl(request).TemplateResponse(
         request, "data_index.html",
-        {"rows": rows, "only": only, "sources": MANUAL_SOURCES,
+        {"rows": rows, "only": only, "sources": registry.file_labels(),
          "max_mb": MAX_UPLOAD_MB})
 
 
@@ -84,13 +81,15 @@ def index(request: Request, only: str = "manual"):
 async def upload(request: Request, source: str = Form(...),
                  file: UploadFile = File(...), load: str = Form("1"),
                  kind: str = Form("raw")):
-    if source not in MANUAL_SOURCES:
+    registry = registration.load_registry()
+    file_source = registry.file_sources().get(source)
+    if file_source is None:
         raise HTTPException(400, f"未知数据源：{source}")
 
     raw = (file.filename or "upload.xlsx").replace("\\", "_").replace("/", "_")
     if not raw.lower().endswith((".xlsx", ".xls", ".csv")):
         raise HTTPException(400, "只接受 .xlsx / .xls / .csv")
-    if kind not in SOURCES[source].inputs or (kind == "standard" and not raw.lower().endswith(".csv")):
+    if kind not in registry.datasets[file_source.dataset].inputs or (kind == "standard" and not raw.lower().endswith(".csv")):
         raise HTTPException(400, "标准输入只支持 WGC ETF 的 CSV 文件")
 
     blob = await file.read()
@@ -101,13 +100,13 @@ async def upload(request: Request, source: str = Form(...),
     target = RAW_DIR / raw
     target.write_bytes(blob)
 
-    from datahub.imports.cli import COMMITTED_ARTIFACT_FAILED, main as intake_main
+    from datahub.intake import COMMITTED_ARTIFACT_FAILED, main as intake_main
 
     argv = [source, str(target), "--kind", kind]
     if load == "1":
         argv.append("--load")
     try:
-        code = intake_main(argv, origin="manual_upload")
+        code = intake_main(argv, origin="manual_upload", registry=registry)
     except SystemExit as e:              # argparse 出错时
         raise HTTPException(400, f"解析失败：{e}") from e
     if code == COMMITTED_ARTIFACT_FAILED:
@@ -133,7 +132,7 @@ async def manual(request: Request, table: str = Form(...),
 
     return _tpl(request).TemplateResponse(
         request, "data_index.html",
-        {"rows": [], "only": "manual", "sources": MANUAL_SOURCES,
+        {"rows": [], "only": "manual", "sources": registration.load_registry().file_labels(),
          "max_mb": MAX_UPLOAD_MB, "result": res})
 
 

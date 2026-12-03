@@ -131,7 +131,7 @@ def test_wgc_web_upload_and_legacy_cli_use_registered_pipeline():
 
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from datahub.fin.intake import cli
+    from datahub import intake as cli
     from datahub.port import DataPort
     from datahub.web import routes
 
@@ -172,7 +172,7 @@ def test_wgc_web_upload_and_legacy_cli_use_registered_pipeline():
         (root / "sitecustomize.py").write_text(
             "from pathlib import Path\n"
             "from datahub import registration\n"
-            "from datahub.fin.intake import cli\n"
+            "from datahub import intake as cli\n"
             "_original = registration.load_registry\n"
             f"registration.load_registry = lambda *a, **k: _original(targets={{'business': Path({str(cli_db)!r})}})\n"
             f"cli.CLEAN_DIR = Path({str(root / 'clean')!r})\n",
@@ -251,7 +251,7 @@ def test_wgc_csv_failure_reports_committed_rows_and_keeps_metadata():
     from contextlib import redirect_stderr, redirect_stdout
     from io import StringIO
 
-    from datahub.fin.intake import cli
+    from datahub import intake as cli
     from datahub.port import DataPort
 
     with TemporaryDirectory() as directory:

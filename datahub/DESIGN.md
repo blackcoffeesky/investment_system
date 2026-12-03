@@ -55,34 +55,23 @@ datahub/
 ├── registration.py        数据集、来源、解析器和目标库装配
 ├── sources/               API 提供方和取数助手
 │   ├── api/               客户端、获取函数、来源与数据集声明
-│   └── base.py            跨来源助手与旧 Source 类型
+│   ├── retry.py           获取重试和错误分类
+│   └── base.py            跨来源助手
 ├── parsers/               原始工作簿解析器、国家篮子及声明
-├── imports/               文件导入声明、CLI、原文件与导出目录
+├── exports/               WGC 差异 CSV
+├── archive/               版本化历史资料
+├── check/                 覆盖、完整性与缺口确认
+├── derive.py              派生计算与注册
 ├── intake.py              注册式获取、解析、校验、差异预览与事务提交
 ├── update.py              按统一注册选源、日更、分批回填与报告
 ├── core/
-│   ├── conn.py            connect / transaction / connection / exec_ddl
-│   ├── schema.py          DATA_DDL / METADATA_MIGRATIONS（DDL 与改表唯一出处）
-│   └── errors.py          DatahubError / TableNotFound / OpsTableAccess / SchemaError
-├── fin/
-│   ├── __init__.py        对外：read / read_many / read_long / metadata / tables / run_check / missing
-│   ├── read.py            读接口 + **四种表结构**（single/multi/long/static）+ pivot
-│   ├── update.py          旧 Python 入口和命令转发
-│   ├── metadata_maintenance.py  新表登记与覆盖范围刷新
-│   ├── sources/           兼容导入路径和本地 CSV
-│   │   ├── guard.py       写库守卫
-│   │   ├── share_events.py 股本变动规范化
-│   │   └── other.py       本地 CSV
-│   ├── check/
-│   │   ├── __init__.py    数据检查与缺口确认的公开入口
-│   │   ├── coverage.py    覆盖与新鲜度、冻结判定、稀疏表年龄配置
-│   │   ├── integrity.py   历史缺口、非交易日、重复周期和 EAV 扫描
-│   │   ├── acknowledgements.py  缺口确认记录及周期匹配
-│   │   └── __main__.py    完整性检查和缺口确认 CLI
-│   ├── retry.py           失败分类 transient/structural + 临时故障重试
-│   ├── derive.py          派生量（市场宽度 / 年度股息率），**不落表**、不注册成源
-│   ├── write.py           单值 upsert（intake 用）
-│   └── intake/            raw / clean / parsers / registry / cli / wgc_etf
+│   ├── conn.py            SQLite 连接、事务和测试库守卫
+│   ├── schema.py          DDL 与旧库迁移
+│   ├── read.py            表读取、列类型及 pivot
+│   ├── write.py           writer、单值差异与持仓写入
+│   └── metadata_maintenance.py  新表登记和覆盖范围刷新
+├── fin/                   旧命令、旧 Python 路径和便捷导出
+├── imports.py             旧文件导入命令转发
 └── web/
     └── routes.py          /data 页（表清单 + 手工录入），经 port 取数
 ```
@@ -92,9 +81,8 @@ datahub/
 | `port.py` | 跨模块唯一面：读、装配、受控动作（update / intake / backfill）、`freshness`（`catalog` 已于 2026-11 移除） | service / 各模块 cli / web |
 | `registration.py` | 装配并校验数据集、源、解析器与目标库路径的关系 | `intake.py` / 测试 |
 | `intake.py` | 调度来源获取、解析、数据集校验与差异规则，执行独立导入事务并返回结果和来源 | 手工导入 CLI / Web / 独立来源 |
-| `imports/{wgc_holdings,wgc_etf}.py` | WGC 央行季报与 ETF 月报的数据集、文件源和写入契约 | 注册装配 / 文件入口 |
-| `imports/cli.py` | 文件预览与提交报告、差异 CSV 导出 | CLI / Web / DataPort |
-| `imports/catalog.py` | 文件入口选项与表级更新提示 | CLI / Web / 检查 |
+| `parsers/{wgc_holdings,wgc_etf}.py` | WGC 工作簿解析、数据集及文件源声明 | 注册装配 |
+| `registration.py` | 装配来源，并从文件来源声明提供上传选项和表级补录提示 | CLI / Web / 检查 |
 | `core/conn.py` | 连接超时、事务边界、DDL 执行 | fin |
 | `core/schema.py` | 所有 DDL 的唯一出处 + 老库补列（`migrate_metadata` / `migrate_data_tables`） | update / intake |
 | `core/read.py` | 只读 API + 表结构定义（列名与类型） | 服务层 / 脚本 / port |
@@ -103,7 +91,7 @@ datahub/
 | `sources/api/akshare.py` | akshare 的全部取数（含 `INDEX_ETFS` / `ALL_ETFS`） | `sources/__init__` |
 | `sources/api/fuyao.py` | 同花顺：`stock_daily` 日更/补历史、`finances`、`adj_factor`（**所有 fuyao 调用只走它**） | `sources/__init__` / intake |
 | `sources/guard.py` | `write_guard()`：四条写库闸（今天 / 已收盘 / 是交易日 / 库里没有更新） | `fuyao` / 将来的快照源 |
-| `sources/csv_files.py` | 从 `sources/manual/` 读取两个日更 CSV，声明对应来源 | registration |
+| `sources/csv_files.py` | 从 `sources/manual/` 读取两个日更 CSV 的临时兼容入口 | registration |
 | `fin/sources/other.py` | 旧来源的 Python 导入路径 | 旧调用方 |
 | `update.py` | 直接消费统一注册，日更逐表提交、回填逐批提交 | DataPort / CLI |
 | `core/metadata_maintenance.py` | 业务表登记和 metadata 刷新，事务由入口控制 | update / intake |
@@ -111,9 +99,9 @@ datahub/
 | `sources/api/{cftc,world_tension,xaus}.py` | 各提供方 API 获取与声明 | registration / 日更调度清单 |
 | `sources/api/_http.py` | World Tension Meter 与 XAUS 的 HTTP 请求和错误处理 | 各 JSON API 来源 |
 | `fin/update.py` | 旧命令和 Python 更新入口转发 | 既有脚本 |
-| `fin/check/coverage.py` | `data_health` / `freshness` 读取覆盖与新鲜度 | DataPort |
-| `fin/check/integrity.py` | `run` 扫描完整性，`find_gaps` 提供原始缺口事实 | `fin.run_check` / Fuyao / CLI |
-| `fin/check/acknowledgements.py` | 查询、登记和匹配已确认的缺口 | `fin.missing` / 完整性扫描 / CLI |
+| `check/coverage.py` | `data_health` / `freshness` 读取覆盖与新鲜度 | DataPort |
+| `check/integrity.py` | `run` 扫描完整性，`find_gaps` 提供原始缺口事实 | `fin.run_check` / Fuyao / CLI |
+| `check/acknowledgements.py` | 查询、登记和匹配已确认的缺口 | `fin.missing` / 完整性扫描 / CLI |
 | `sources/retry.py` | `classify_error` / `call_with_retry`（transient 才重试） | `update` |
 | `fin/sources/share_events.py` | 股本变动事件：`to_prefixed` / `normalize_events` / `shares_history_events`（**口径只此一份**） | intake / `sources/__init__` |
 | `fin/intake/shares.py` | 首次回填：`data/股本数据/*.csv` → `shares_history` | 人 |
@@ -121,7 +109,7 @@ datahub/
 | `core/write.py` | **所有表写入的实现**：`write_multi` / `write_long` / `write_static` / `write_eav`（**接收连接、不提交**）+ 抓取前独立初始化 `ensure_tables`+ 服务层入口 `upsert_single` / `write_frame`（自有事务） | `update` / `intake` / `web/routes.py` |
 | `fin/intake/` | 旧文件导入 CLI 和 Python 兼容路径 | 既有脚本 |
 | `parsers/wgc_etf.py` | WGC ETF XLSX 解析及解析器声明 | 注册导入 / 旧 CLI |
-| `imports/single.py` | 单值差异比较、持仓写入与 metadata 同事务刷新 | WGC / VIX / AkShare |
+| `core/write.py` | 单值差异比较、持仓写入与 metadata 同事务刷新 | WGC / VIX / AkShare |
 | `web/routes.py` | `/data` 页：清单 + 上传 + 录一个数 | `service.registry` |
 
 测试运行器默认启用 `DATAHUB_TEST=1`。共享连接先解析目标路径，省略路径或显式指向默认库时
@@ -200,11 +188,11 @@ python -m datahub.update
 ### 5.2 每月/每季（手工源）
 
 ```
-① 文件可放入 imports/raw/
-② python -m datahub.imports wgc <file> --load
+① 文件可放入 data/imports/raw/
+② python -m datahub.intake wgc <file> --load
      ├─ 原始工作簿 → 注册解析器 → 季末持仓校验
      ├─ 写事务内计算差异，写业务表与 metadata
-     └─ 提交后输出 imports/exports/cb_holdings.csv
+     └─ 提交后输出 datahub/exports/cb_holdings.csv
 ```
 
 ### 5.3 检查
@@ -393,7 +381,7 @@ def xyz(start: str, end: str, *, table: str = "", **_) -> pd.Series | pd.DataFra
 ### 10.4 手工源（`intake/`）
 
 `wgc`（WGC 季报 → `cb_holdings`）、`wgc_etf`（WGC 月报 → `gold_etf_holdings`）。
-**手工表不在 `SOURCES` 里**，`update --only` 碰到它们会报错并给出可执行命令；
+**文件导入表没有日更调度声明**，`update --only` 碰到它们会报错并给出可执行命令；
 `intake.registry.hint_for(table)` 是唯一出典。
 
 `registration.load_registry()` 将目标 ID `business` 映射到默认库，测试可注入临时库。
@@ -410,7 +398,7 @@ WGC 季报与 ETF 月报的手工上传、CLI 和 DataPort 进入 `intake.submit
 `intake.run_source()` 读取文件并按声明的解析器进入同一链路。结果包含规范化数据、
 逐表差异、提交计数和来源。失败阶段包括获取、解析、校验与写入。预览用只读连接，
 新库路径不会被创建。预览和提交都调用数据集的差异规则；提交在写事务内重新比较，
-再更新业务表与元数据。两项 WGC 持仓使用 `imports/single.py` 的按日期单值比较，
+再更新业务表与元数据。两项 WGC 持仓使用 `core/write.py` 的按日期单值比较，
 容差为 1e-9。其他数据集按自身主键、字段和精度声明差异规则。
 `run_source()` 在发起获取前校验目标库和执行模式。独立导入仅返回本次来源信息，
 不推进日更同步记录或整轮运行状态。单值录入沿用原入口。
@@ -477,7 +465,7 @@ INSERT INTO t (date, c1, c2) … ON CONFLICT(date) DO UPDATE SET c1=excluded.c1,
 
 ## 12. 派生量
 
-### 12.1 注册表（`fin/derive.DERIVED`，10 条）
+### 12.1 注册表（`derive.DERIVED`，10 条）
 
 | 派生量 | 列 | 依赖 | warmup | 落位 |
 |---|---|---|---|---|
@@ -729,7 +717,7 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
 抓取前读 `metadata.end_date`，事件型表读取 `sync_log.last_at`。
 写入后从 metadata 读取频率和发布滞后，再查询周期表的实际 `MAX(date)`。
 更新器在轮末刷新 metadata。
-两次读取共用应到期和观测期计算。`fin/check/coverage.py` 负责消费端的新鲜度，
+两次读取共用应到期和观测期计算。`check/coverage.py` 负责消费端的新鲜度，
 使用它自己的判定口径。
 
 ### 13.4.3 比较**观测期**，不是原始日期
@@ -878,7 +866,7 @@ long/static writer 使用单条 DDL 语句，建表、补列、索引与行写�
 
 - 不要回填 `dividend` 表（已并入 `adj_factor`；两边冲突时以 `adj_factor` 为准、`plan` 留空）。
 - 不要在 `etf_group_shares` 里 `fillna(0)`（见 §12.3）。
-- 不要把 ETF 代码/分组写进 adapter（分组知识只在 `fin/derive._ETF_GROUPS`）。
+- 不要把 ETF 代码/分组写进 adapter（分组知识只在 `derive._ETF_GROUPS`）。
 - 不要用 `INSERT OR REPLACE` 写 multi 表（见 §11.1）。
 - 不要回填 `dividend` 表（已并入 `adj_factor`；两边冲突时以 `adj_factor` 为准、`plan` 留空）。
 - 不要为"宏观覆盖更全"把 `shibor3m` 加回来（源数 34→33 是刻意的）。

@@ -1,7 +1,7 @@
-"""兼容旧导入路径。"""
+"""旧导入路径转发。"""
 
 import sys
 
-from datahub.imports import single as _implementation
+from datahub.core import write as _implementation
 
 sys.modules[__name__] = _implementation

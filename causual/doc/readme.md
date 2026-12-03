@@ -122,7 +122,7 @@ python -m causual.causual_core.cli audit  --asset ashare   # 方向一致性审�
 **数据抓取**（各资产独立）：
 
 ```bash
-python -m datahub.fin.intake <source> <raw 文件路径> [--load]   # 手工源入库
+python -m datahub.intake <source> <raw 文件路径> [--load]   # 手工源入库
 ```
 
 自动抓取与日更归数据层（`datahub/`），命令见 `datahub/README.md`；
@@ -150,7 +150,7 @@ data/snapshots/{asset}/edges_*.json + latest.json    # 边估计快照 + 指针�
 
 | 文件 | 用途 | 频率 |
 |---|---|---|
-| 无（全部走数据层） | 手工源由 `datahub/imports/` 统一入库 | — |
+| 无（全部走数据层） | 手工源由 `datahub/intake.py` 统一入库 | — |
 
 > 早年的 `causual/data/manual/*.csv`（`cb_gold_monthly`、`equity_supply_monthly`、
 > `ETF_Flows_*.xlsx`、`市场概况_*.xlsx`、`gold_Q1_*.xlsx`）已经迁进数据层，**本模块不再读任何文件**。
@@ -244,8 +244,8 @@ adapter 落成面板列；causual 只读列，不再自己算：
 
 ```bash
 python -m datahub.fin.update                       # 自动源（FRED / akshare / CFTC / XAUS / WTM）
-python -m datahub.fin.intake wgc <xlsx> --load     # 手工源：WGC 季报
-python -m datahub.fin.intake wgc_etf <xlsx> --load # 手工源：WGC ETF 月报
+python -m datahub.intake wgc <xlsx> --load     # 手工源：WGC 季报
+python -m datahub.intake wgc_etf <xlsx> --load # 手工源：WGC ETF 月报
 python -m datahub.fin.check                        # 完整性（按交易日历判缺）
 ```
 
@@ -490,8 +490,8 @@ python -m causual.causual_core.cli audit  --asset ashare   # 方向一致性审�
 
 | 文件 | 内容 | 更新方式 |
 |---|---|---|
-| `datahub/imports/raw/ETF_Flows_*.xlsx` | WGC ETF 月报 | `python -m datahub.fin.intake wgc_etf <file> --load` |
-| `datahub/imports/raw/` 下的 WGC 季报 | WGC 央行储备季报 | `python -m datahub.fin.intake wgc <file> --load` |
+| `data/imports/raw/ETF_Flows_*.xlsx` | WGC ETF 月报 | `python -m datahub.intake wgc_etf <file> --load` |
+| `data/imports/raw/` 下的 WGC 季报 | WGC 央行储备季报 | `python -m datahub.intake wgc <file> --load` |
 | `datahub/sources/manual/insider_net.csv` | 内部人净增持（东财导出） | 手工追加行 |
 | `datahub/sources/manual/equity_fin_monthly.csv` | 人行社融表解析后导出 | 手工追加行 |
 

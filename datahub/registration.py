@@ -40,6 +40,13 @@ class Schedule:
 
 
 @dataclass(frozen=True)
+class FileImport:
+    label: str
+    freq: str
+    note: str
+
+
+@dataclass(frozen=True)
 class Source:
     id: str
     dataset: str
@@ -49,6 +56,7 @@ class Source:
     parser_id: str | None = None
     params: Mapping[str, Any] = field(default_factory=dict)
     schedule: Schedule | None = None
+    file_import: FileImport | None = None
 
 
 def scheduled(source_id: str, tables: tuple[str, ...], fetch: Callable[..., Any],
@@ -81,6 +89,22 @@ class Registry:
     sources: Mapping[str, Source]
     parsers: Mapping[str, Parser]
     targets: Mapping[str, Path]
+
+    def file_sources(self) -> dict[str, Source]:
+        return {key: source for key, source in self.sources.items() if source.file_import is not None}
+
+    def file_labels(self) -> dict[str, str]:
+        return {key: source.file_import.label for key, source in self.sources.items()
+                if source.file_import is not None}
+
+    def file_hints(self) -> dict[str, str]:
+        hints = {}
+        for key, source in self.file_sources().items():
+            form = source.file_import
+            assert form is not None
+            for table in self.datasets[source.dataset].tables:
+                hints[table] = f"{form.note}；需手工导入：python -m datahub.intake {key} <xlsx> --load"
+        return hints
 
     def scheduled_sources(self) -> Iterable[tuple[Source, Dataset, Schedule]]:
         for source in self.sources.values():
@@ -116,7 +140,7 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
                   sources: Iterable[Source] | None = None,
                   parsers: Iterable[Parser] | None = None) -> Registry:
     """装配并校验数据集、目标库、源与解析器之间的引用。"""
-    from datahub.imports import wgc_etf, wgc_holdings
+    from datahub.parsers import wgc_etf, wgc_holdings
 
     paths = {key: Path(path) for key, path in
              ({BUSINESS_TARGET: DB_PATH} if targets is None else targets).items()}
@@ -160,3 +184,7 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
             continue
         raise ValueError(f"源 {entry.id} 的输出种类或解析器声明无效")
     return Registry(ds, src, ps, paths)
+
+
+def hint_for(table: str, *, registry: Registry | None = None) -> str | None:
+    return (registry if registry is not None else load_registry()).file_hints().get(table)

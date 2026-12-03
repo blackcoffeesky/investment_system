@@ -36,11 +36,11 @@ def test_intake_table_raises_with_executable_hint():
     """手工表要给出**可直接执行**的命令，而不是一句"更新失败"。"""
     assert TABLE_TO_KEY.get("gold_etf_holdings") == "wgc_etf"
     hint = hint_for("gold_etf_holdings")
-    assert hint and "datahub.fin.intake wgc_etf" in hint, hint
+    assert hint and "datahub.intake wgc_etf" in hint, hint
     try:
         U.run(only=["gold_etf_holdings"])
     except ValueError as e:
-        assert "datahub.fin.intake wgc_etf" in str(e), str(e)
+        assert "datahub.intake wgc_etf" in str(e), str(e)
         return
     raise AssertionError("手工表名必须报错并带导入命令")
 
