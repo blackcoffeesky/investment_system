@@ -318,6 +318,9 @@ python -m datahub.fin.intake wgc_etf <csv> --kind standard --load
 - FRED VIX 可独立执行 `datahub.intake.run_source("vix", "business", params={"start": "2024-06-01", "end": "2024-06-30"}, mode="commit")`。
   省略 `mode` 时只预览。独立结果里的 `written["vix"]` 是实际变更行数，日更仍可用
   `python -m datahub.fin.update --only vix`。
+- 货币供应可用 `run_source("cn_money", "business", params={"start": "2024-05-01", "end": "2024-06-30"}, mode="commit")`
+  独立更新。一次运行涉及 `m1_yoy`、`m2_yoy`、`m1_level`、`m2_level`。
+  `standard` CSV 使用 `date` 和这四列，日期为月初，空值保留库中已有数据。
 - `AWAITED`（源方尚未收到该国数据）按上一期补齐，即持仓不变
 
 ---

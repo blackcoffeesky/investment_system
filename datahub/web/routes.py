@@ -50,8 +50,16 @@ def index(request: Request, only: str = "manual"):
             request, "data_empty.html", {"max_mb": MAX_UPLOAD_MB})
 
     from datahub.fin import metadata
+    from datahub.registration import load_registry
 
     meta = metadata()
+    registry = load_registry()
+    multi_sources: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
+    for source in registry.sources.values():
+        targets = registry.datasets[source.dataset].tables
+        if len(targets) > 1:
+            for table in targets:
+                multi_sources.setdefault(table, []).append((source.id, targets))
     rows = []
     for _, r in meta.iterrows():
         name = str(r["name"])
@@ -63,6 +71,7 @@ def index(request: Request, only: str = "manual"):
             "start": str(r.get("start_date") or ""),
             "end": str(r.get("end_date") or ""),
             "note": str(r.get("note") or ""),
+            "multi_sources": multi_sources.get(name, []),
         })
     if only == "manual":
         keep = {"cb_holdings", "gold_etf_holdings", "insider_net",

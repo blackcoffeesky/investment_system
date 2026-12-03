@@ -70,7 +70,12 @@
     <td>{{ r.market }}</td>
     <td class="muted">{{ r.start }}</td>
     <td class="muted">{{ r.end }}</td>
-    <td class="muted" style="white-space:normal">{{ r.note[:60] }}</td>
+    <td class="muted" style="white-space:normal">
+      {{ r.note[:60] }}
+      {% for source_id, tables in r.multi_sources %}
+      <div>来源 <code>{{ source_id }}</code> 一次运行涉及 {{ tables | join('、') }}</div>
+      {% endfor %}
+    </td>
   </tr>
   {% endfor %}
 </table>

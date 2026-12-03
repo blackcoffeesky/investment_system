@@ -30,7 +30,6 @@ from datahub.fin.sources.akshare import (
     cn_cpi,
     cn_exports,
     cn_industrial,
-    cn_money,
     cn_pmi,
     cn_ppi,
     cn_retail,
@@ -44,7 +43,7 @@ from datahub.fin.sources.akshare import (
     stock_market_cap,
 )
 from datahub.fin.sources import fuyao
-from datahub.sources.api import vix
+from datahub.sources.api import cn_money, vix
 from datahub.fin.sources.other import (
     cot_gold_net,
     fred,
@@ -92,7 +91,8 @@ SOURCES: list[Source] = [
     Source("cpi_yoy", cn_cpi, note="统计局月度"),
     Source("ppi_yoy", cn_ppi, note="统计局月度"),
     Source("pmi", cn_pmi, note="统计局月度"),
-    Source("m1_yoy|m2_yoy|m1_level|m2_level", cn_money, note="货币供应，一并取 4 张表"),
+    Source("|".join(cn_money.DATASET.tables), cn_money.SOURCE.fetch,
+           dict(cn_money.SOURCE.params), note=cn_money.NOTE),
     Source("retail_sales", cn_retail, note="社零累计同比（旧口径）"),
     Source("retail_sales_mom", cn_retail_mom, note="社零当月同比"),
     Source("industrial_yoy", cn_industrial, enabled=False, frozen=True,

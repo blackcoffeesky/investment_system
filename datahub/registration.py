@@ -72,12 +72,12 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
                   parsers: Iterable[Parser] | None = None) -> Registry:
     """装配并校验数据集、目标库、源与解析器之间的引用。"""
     from datahub.fin.intake.wgc_etf import DATASET, PARSER, SOURCE
-    from datahub.sources.api import vix
+    from datahub.sources.api import cn_money, vix
 
     paths = {key: Path(path) for key, path in
              ({BUSINESS_TARGET: DB_PATH} if targets is None else targets).items()}
-    ds = _index((DATASET, vix.DATASET) if datasets is None else datasets)
-    src = _index((SOURCE, vix.SOURCE) if sources is None else sources)
+    ds = _index((DATASET, vix.DATASET, cn_money.DATASET) if datasets is None else datasets)
+    src = _index((SOURCE, vix.SOURCE, cn_money.SOURCE) if sources is None else sources)
     ps = _index((PARSER,) if parsers is None else parsers)
     for entry in ds.values():
         if not entry.targets or set(entry.targets) - paths.keys():

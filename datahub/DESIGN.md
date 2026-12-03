@@ -104,6 +104,7 @@ datahub/
 | `fin/sources/other.py` | FRED / CFTC / 黄金与地缘 JSON / 手工 CSV | `sources/__init__` |
 | `fin/sources/__init__.py` | `SOURCES` 日更调度清单 | update / port |
 | `sources/api/vix.py` | FRED VIX 数据集与来源声明 | registration / 日更调度清单 |
+| `sources/api/cn_money.py` | 货币供应四表数据集、标准输入校验及来源声明 | registration / 日更调度清单 |
 | `fin/update.py` | 选源、到期判定、调用与提交、写后覆盖核对、同步记录、报告及逐批 `backfill` | 人 / 服务层 / port |
 | `fin/check/coverage.py` | `data_health` / `freshness` 读取覆盖与新鲜度 | DataPort |
 | `fin/check/integrity.py` | `run` 扫描完整性，`find_gaps` 提供原始缺口事实 | `fin.run_check` / Fuyao / CLI |
@@ -412,6 +413,11 @@ WGC ETF 手工上传、CLI 和 DataPort 进入 `intake.submit()`。独立文件�
 独立入口使用精确值比较，只写新增和修订。相同非空输入日更仍可计已提交行并推进同步，
 独立入口返回零行。独立导入整批与 metadata 原子提交；日更多表源由 update 按表提交，
 前面已提交的表保留。
+
+`cn_money` 一次获取 `m1_yoy`、`m2_yoy`、`m1_level`、`m2_level`。
+标准输入以不重复的月初日期为主键，须包含四个数值字段。空值跳过，有限值按日期新增
+或覆盖，已有而本次未提供的日期保留。日更按原顺序逐表提交，全部成功后才推进同步记录。
+独立导入在同一事务中写入全部差异及元数据，不推进日更同步记录。
 
 WGC ETF CLI 保留差异 CSV。数据库提交后发现 CSV 写出失败时，先报告实际提交行数，
 再报告产物错误，CLI 退出码为 3。DataPort 返回已提交行数及产物警告，网页显示提交提示。
