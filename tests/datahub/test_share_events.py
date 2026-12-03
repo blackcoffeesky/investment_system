@@ -81,7 +81,7 @@ def test_normalize_merges_same_code_same_date():
 
 def test_asof_shares_takes_the_point_in_time_value():
     """权重取"该年最后一个交易日**当时**的股本"，不是当前快照。"""
-    D = importlib.import_module("datahub.fin.derive")
+    D = importlib.import_module("datahub.derive")
     px = pd.DataFrame({"code": ["sh600519", "sh600519", "sz000001"],
                        "year": [2020, 2024, 2024],
                        "close": [10.0, 10.0, 5.0],
@@ -97,7 +97,7 @@ def test_asof_shares_takes_the_point_in_time_value():
 
 def test_asof_shares_falls_back_to_first_event():
     """早于第一笔事件的年份 → 用该股**最早**一期股本兜底（不是丢行）。"""
-    D = importlib.import_module("datahub.fin.derive")
+    D = importlib.import_module("datahub.derive")
     px = pd.DataFrame({"code": ["sh600000"], "year": [1998],
                        "close": [1.0], "asof_date": ["1998-12-31"]})
     sh = pd.DataFrame({"code": ["sh600000"], "date": ["2001-01-01"], "total_after": [9.0]})
@@ -112,7 +112,7 @@ def test_manual_cadence_is_not_frozen():
     `enabled=False` 的 `shares_history` 被当成冻结表跳过 → 它的"180 天过时"规则
     **永远不可能触发**（守卫形同虚设，比没有守卫更糟：你以为它在看着）。
     """
-    from datahub.fin.check.coverage import _frozen_tables
+    from datahub.check.coverage import _frozen_tables
     from datahub.registration import load_registry
 
     scheduled = list(load_registry().scheduled_sources())

@@ -21,7 +21,7 @@
 
 from __future__ import annotations
 
-from datahub.fin.derive import bare_code
+from datahub.derive import bare_code
 from shared.adapter import Panel, get_data, tables_of
 
 # 允许落后 csi_all 的交易日数：宏观 / ETF 表本身有 lag_days，

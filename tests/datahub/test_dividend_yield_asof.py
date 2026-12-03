@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 import pandas as pd
 
-from datahub.fin.derive import dividend_yield
+from datahub.derive import dividend_yield
 
 
 def _seed(path: Path) -> None:

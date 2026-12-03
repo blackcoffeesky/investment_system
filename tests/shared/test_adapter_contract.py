@@ -114,7 +114,7 @@ def test_state_and_causual_ashare_agree_on_shared_columns():
 
 def test_column_of_and_bare_code_conventions():
     """两个约定 helper：`panel.py` 靠它们把旧映射接到语义列上。"""
-    from datahub.fin.derive import bare_code
+    from datahub.derive import bare_code
 
     assert column_of(("csi_all", "close")) == "close"
     assert column_of("csi300") == "csi300"

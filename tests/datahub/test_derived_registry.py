@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from datahub.fin.derive import DERIVED
+from datahub.derive import DERIVED
 from datahub.port import get_port
 
 #: 运行超过 10 秒（`run_tests.py --fast` 会跳过）

@@ -85,7 +85,7 @@ service/      app.py registry.py ops/(状态机) templates/(共享骨架)
 ```bash
 # 数据
 python -m datahub.update                  # 抓数（重试 transient 失败；低频表自动跳过）
-python -m datahub.fin.check                   # 完整性检查（缺口 / 尾部停更 / 非交易日脏数据）
+python -m datahub.check                   # 完整性检查（缺口 / 尾部停更 / 非交易日脏数据）
 
 # 股本事件历史（源 enabled=False，按季度或手动跑；**必须带 --force**，
 # 否则被 90 天频率判断跳过且不报错）

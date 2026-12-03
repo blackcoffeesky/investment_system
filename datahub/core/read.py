@@ -79,7 +79,7 @@ def read(name: str, *, column: str | None = None,
             f"{name!r} 是 **EAV** 表（登记在 `datahub.core.schema.EAV_TABLES`），"
             f"没有 `code`/`date` 轴，不能用 read()/read_long() 读。\n"
             f"  按实体+期间取：SELECT * FROM {name} WHERE thscode=? AND report=?"
-            f"\n  看覆盖度：`python -m datahub.fin.check` 会给它单独一行")
+            f"\n  看覆盖度：`python -m datahub.check` 会给它单独一行")
     if k == "long":
         return read_long(name, start=start, end=end, codes=codes, path=path)
     if k == "static":

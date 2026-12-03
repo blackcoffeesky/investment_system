@@ -154,7 +154,7 @@ port.series_map(["breadth"], start, end)          # 派生量：市场宽度
 port.series_map(["dividend_yield"])               # 派生量：年度股息率（3.7s，别按年循环）
 port.series_map(["market_cap"], end="2025-06-30", codes=["sh600519"])  # 单日市值截面（元）
 # ⚠️ `port.breadth()` / `port.dividend_yield()` / `port.catalog()` **均已移除**，
-#    派生量一律走 `series_map`（清单见 `fin/derive.py` 的 `DERIVED`）
+#    派生量一律走 `series_map`（清单见 `derive.py` 的 `DERIVED`）
 port.tables()                 # 表名列表
 port.metadata()               # 每张表的 freq / lag_days / 行数 / 起止日期
 port.run_update(...)          # 跑更新（面板缓存按 data_version 自动失效，见 service/DESIGN §3.2）
@@ -219,7 +219,7 @@ python -m datahub.update --only stock_daily     # 收盘后跑
 **历史回补**用 `fuyao` 的 `daily-k` dump（10 年全市场，182 MB / 366 秒，见 DESIGN §18）。
 复权事件 `adj_factor` 也走 Fuyao（`corporate-actions/adjustment-factors`）。细节见 DESIGN §18 / §24。
 
-**失败分两档**（`fin/retry.py`）：`transient`（网络/超时/5xx/限流，含 FRED 的 `RemoteDataError`）
+**失败分两档**（`sources/retry.py`）：`transient`（网络/超时/5xx/限流，含 FRED 的 `RemoteDataError`）
 会自动重试 2 次（1s/3s）；仍失败则明细里标 `kind`，`report.all_transient` 汇总给上层——
 service 据此把"全是临时网络问题"的失败降级成 warn。见 DESIGN §27。
 
@@ -302,8 +302,8 @@ python -m datahub.imports wgc_etf <csv> --kind standard --load
 ## 8. 完整性检查
 
 ```bash
-python -m datahub.fin.check
-python -m datahub.fin.check --ack vix:2026-10-20 --reason "美股休市数据源未更新"
+python -m datahub.check
+python -m datahub.check --ack vix:2026-10-20 --reason "美股休市数据源未更新"
 ```
 
 按 `metadata.freq` + `metadata.market` 用**交易日历**生成"应该存在的日期"，与实际做差，

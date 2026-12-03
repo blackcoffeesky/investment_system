@@ -21,7 +21,7 @@ import pandas as pd
 import requests
 
 from datahub import update as U
-from datahub.fin.retry import call_with_retry, classify_error, is_transient
+from datahub.sources.retry import call_with_retry, classify_error, is_transient
 from datahub.port import UpdateReport
 
 

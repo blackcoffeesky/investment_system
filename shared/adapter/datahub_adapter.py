@@ -181,7 +181,7 @@ _SPECS: dict[str, Mapping[str, Any]] = {
 }
 
 # 宽基 ETF 分组份额：**分组知识与求和都在数据层**
-# （`datahub.fin.derive.DERIVED["etf_group_shares"]`）。这里只留列名，
+# （`datahub.derive.DERIVED["etf_group_shares"]`）。这里只留列名，
 # 不再有 ETF 代码 / `bare_code` / 组内求和逻辑——两侧归一规则不一致会让
 # 不一致、四个派生列整体消失）根因就是这种知识散在消费方。
 _ETF_GROUP_KEYS: tuple[str, ...] = ("sse50", "csi300", "csi1000")
@@ -190,7 +190,7 @@ _ETF_COLS: tuple[str, ...] = tuple(f"etf_{g}" for g in _ETF_GROUP_KEYS)
 _ETF_DERIVED = "etf_group_shares"
 
 # 通用业务派生量 → 面板列：(派生量名, 派生量里的列名, 对齐策略)。
-# 这些量**自己读库**（`datahub.fin.derive`），adapter 只按名字取，不再吃面板列。
+# 这些量**自己读库**（`datahub.derive`），adapter 只按名字取，不再吃面板列。
 _ASHARE_DERIVED: tuple[tuple[str, str, str], ...] = (
     ("etf_dispersion", "dispersion", "daily"),
     ("size_flow", "flow", "daily"),

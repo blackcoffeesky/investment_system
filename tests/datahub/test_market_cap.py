@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import pandas as pd
 
 from datahub.core.schema import DATA_DDL
-from datahub.fin.derive import dividend_yield, market_cap
+from datahub.derive import dividend_yield, market_cap
 from datahub.port import DataPort
 
 

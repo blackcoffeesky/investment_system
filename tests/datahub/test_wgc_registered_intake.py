@@ -47,7 +47,7 @@ def _snapshot(path):
 from shutil import copyfile
 
 from datahub import registration
-from datahub.fin.check import data_health
+from datahub.check import data_health
 from datahub.intake import IntakeError, run_source, submit
 from service.ops.store import OpsStore
 

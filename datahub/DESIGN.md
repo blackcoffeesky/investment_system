@@ -114,10 +114,10 @@ datahub/
 | `fin/check/coverage.py` | `data_health` / `freshness` 读取覆盖与新鲜度 | DataPort |
 | `fin/check/integrity.py` | `run` 扫描完整性，`find_gaps` 提供原始缺口事实 | `fin.run_check` / Fuyao / CLI |
 | `fin/check/acknowledgements.py` | 查询、登记和匹配已确认的缺口 | `fin.missing` / 完整性扫描 / CLI |
-| `fin/retry.py` | `classify_error` / `call_with_retry`（transient 才重试） | `update` |
+| `sources/retry.py` | `classify_error` / `call_with_retry`（transient 才重试） | `update` |
 | `fin/sources/share_events.py` | 股本变动事件：`to_prefixed` / `normalize_events` / `shares_history_events`（**口径只此一份**） | intake / `sources/__init__` |
 | `fin/intake/shares.py` | 首次回填：`data/股本数据/*.csv` → `shares_history` | 人 |
-| `fin/derive.py` | 派生量现算，年度股息率复用按取价日匹配股本的市值计算 | port / 脚本 |
+| `derive.py` | 派生量现算，年度股息率复用按取价日匹配股本的市值计算 | port / 脚本 |
 | `core/write.py` | **所有表写入的实现**：`write_multi` / `write_long` / `write_static` / `write_eav`（**接收连接、不提交**）+ 抓取前独立初始化 `ensure_tables`+ 服务层入口 `upsert_single` / `write_frame`（自有事务） | `update` / `intake` / `web/routes.py` |
 | `fin/intake/` | 旧文件导入 CLI 和 Python 兼容路径 | 既有脚本 |
 | `parsers/wgc_etf.py` | WGC ETF XLSX 解析及解析器声明 | 注册导入 / 旧 CLI |
@@ -131,7 +131,7 @@ datahub/
 
 完整性扫描使用覆盖模块的冻结规则、时间规范化和稀疏表年龄配置，
 并使用缺口确认模块的查询和周期匹配。缺口确认复用同一连接构造。交易日历位于
-`shared/utils/trading_calendar.py`。调用方从 `datahub.fin.check` 导入公开入口。
+`shared/utils/trading_calendar.py`。调用方从 `datahub.check` 导入公开入口。
 
 业务表清单来自 `metadata`。运维状态由 service 的独立 SQLite 库保存。
 
@@ -210,7 +210,7 @@ python -m datahub.update
 ### 5.3 检查
 
 ```
-python -m datahub.fin.check
+python -m datahub.check
   ├─ 按 metadata.freq + market 生成"应有日期"（交易日历）
   ├─ 与实际日期做差（M/Q/Y 按**周期**比，不按天）
   ├─ 减掉 missing 表里已登记的缺口
@@ -839,7 +839,7 @@ long/static writer 使用单条 DDL 语句，建表、补列、索引与行写�
 
 ---
 
-## 15. 失败分类与重试（`fin/retry.py`）
+## 15. 失败分类与重试（`sources/retry.py`）
 
 | kind | 典型异常 |
 |---|---|
@@ -995,3 +995,5 @@ python -m datahub.update --only shares_history             # ✗ 静默跳过
 逐年的新旧对照表属**变更证据**，已迁到 `history/archive/events/`。
 
 存储实现集中在 `core/`，独立加载 SQLite 和表结构。DataPort 的读方法使用自身绑定库。日更、回填和文件导入分别拥有提交事务。
+
+检查入口位于 `check/`，保留旧 check 命令。派生注册位于 `derive.py`，通过 core 连接读取数值。获取重试在 `sources/retry.py`。

@@ -1,4 +1,4 @@
-"""运维视角的数据健康清单（`datahub.fin.check.data_health`）。
+"""运维视角的数据健康清单（`datahub.check.data_health`）。
 
 固定日期 + 临时库，覆盖过去会被**静默跳过**的几类：空表、周频、事件表（SPARSE）、
 按需源、冻结表——service 直接换函数时最容易把这些告警消掉。
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from datahub.fin.check import data_health
+from datahub.check import data_health
 
 TODAY = "2026-11-30 16:00"      # 收盘后：`last_closed_trading_day` 才把当天算进来
 

@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from datahub.fin.check import coverage as C
+from datahub.check import coverage as C
 
 
 def _db_with(rows: list[tuple[str, str | None, str | None, str | None]]) -> Path:

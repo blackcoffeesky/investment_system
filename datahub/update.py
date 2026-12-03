@@ -228,7 +228,7 @@ def run(start: str = "2000-01-01", end: str | None = None,
         stage = "source"
         try:
             # transient 失败（网络抖动）**先重试 2 次**（1s/3s）再判失败
-            from datahub.fin.retry import call_with_retry
+            from datahub.sources.retry import call_with_retry
 
             _params = {**source.params, **(param_override or {})}
             obj = call_with_retry(
@@ -293,7 +293,7 @@ def run(start: str = "2000-01-01", end: str | None = None,
                         con.rollback()
                     except Exception:  # noqa: BLE001
                         pass
-                    from datahub.fin.retry import classify_error
+                    from datahub.sources.retry import classify_error
 
                     done = sum(committed.values())
                     partial = _still_behind(con, tables, today)
@@ -385,7 +385,7 @@ def run(start: str = "2000-01-01", end: str | None = None,
                             "tables": tables, "triggered_by": triggered,
                             "partial": partial, "_called": True})
         except Exception as e:  # noqa: BLE001
-            from datahub.fin.retry import classify_error
+            from datahub.sources.retry import classify_error
 
             # **事务收尾**：回滚当前未提交单元；已提交的数据/同步记录保留
             if con is not None:

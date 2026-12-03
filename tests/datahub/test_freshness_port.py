@@ -24,8 +24,8 @@ from pathlib import Path
 import pandas as pd
 
 from datahub.core.schema import DATA_DDL
-from datahub.fin.check import freshness
-from datahub.fin.check.coverage import _period_end
+from datahub.check import freshness
+from datahub.check.coverage import _period_end
 from shared.adapter import Panel, freshness as adapter_freshness
 
 
@@ -97,7 +97,7 @@ def test_every_panel_returns_rows_with_freq():
 
 def test_frozen_sources_are_skipped():
     """**有意冻结**的表（`SOURCES` 里 `enabled=False`）不进新鲜度。"""
-    from datahub.fin.check.coverage import _frozen_tables
+    from datahub.check.coverage import _frozen_tables
 
     frozen = _frozen_tables()
     assert {"geopolitic_risk", "industrial_yoy", "exports_yoy"} <= frozen

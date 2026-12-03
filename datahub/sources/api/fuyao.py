@@ -300,7 +300,7 @@ def stock_daily_sync(**_ignored) -> pd.DataFrame:
     # ---- 缺哪些交易日：**尾巴缺口 + 中间的洞**都要找 ----
     # 只看 MAX(date) 会漏掉"中间缺一天"（有 11-18、11-20 却缺 11-19 时 MAX 完全正常）。
     # 判定逻辑在 `fin.check.find_gaps`。
-    from datahub.fin.check import find_gaps
+    from datahub.check import find_gaps
 
     missing = [d for d in find_gaps("stock_daily", lookback=20) if d <= target]
     frames: list[pd.DataFrame] = []

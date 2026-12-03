@@ -18,7 +18,7 @@ from pathlib import Path
 import pandas as pd
 
 from datahub.core.schema import DATA_DDL
-from datahub.fin.check import find_gaps
+from datahub.check import find_gaps
 from datahub.fin.sources.guard import write_guard
 from datahub.fin.sources import fuyao as F
 from shared.utils.trading_calendar import is_trading_day, trading_days
@@ -100,8 +100,8 @@ def test_guard_and_calendar_have_single_home():
 
     交易日历来自 `shared.utils.trading_calendar`，缺口检查和写入保护各有独立入口。
     """
-    from datahub.fin import check as C2
-    from datahub.fin.check import coverage, integrity
+    from datahub import check as C2
+    from datahub.check import coverage, integrity
     from datahub.fin.sources import guard as G
 
     assert hasattr(C2, "find_gaps"), "find_gaps 应该在 fin/check"
@@ -177,7 +177,7 @@ def test_expected_dates_us_market():
 def test_find_gaps_agrees_with_check_run():
     """**一致性**：同一张表、同一个洞，`find_gaps` 和 `check.run` 要报同一批日期。"""
     from datahub.core.schema import DATA_DDL
-    from datahub.fin.check import find_gaps, run
+    from datahub.check import find_gaps, run
 
     db = Path(tempfile.gettempdir()) / "dh_gap_agree.sqlite"
     if db.exists():
@@ -217,7 +217,7 @@ def test_check_run_marks_calendar_failure_separately():
     用**临时库**（不放真实库）：跑一遍真实 `check.run()` 要 70+ 秒（它要读每张表
     算行数/空值），单测里不值当，而且结论会随线上数据变。
     """
-    from datahub.fin.check import run
+    from datahub.check import run
 
     # 造一个洞（这样 run() 至少有一行输出；空报告没有 status 列）
     days = [str(d.date()) for d in trading_days("2026-11-02", "2026-11-20")]
@@ -263,7 +263,7 @@ def test_find_gaps_reports_stale_tail():
 
 
 def test_unacked_filters_by_day_and_by_period():
-    from datahub.fin.check import unacked
+    from datahub.check import unacked
 
     # D：按日去掉
     assert unacked(["2026-11-19", "2026-11-20"], {"2026-11-19"}, "D") == ["2026-11-20"]
@@ -283,8 +283,8 @@ def test_run_skips_frozen_tables():
     和 `cpi_yoy`（正常源，真缺数）→ `run()` **只报后者**。
     """
     from datahub.core.schema import DATA_DDL
-    from datahub.fin.check import run
-    from datahub.fin.check.coverage import _frozen_tables
+    from datahub.check import run
+    from datahub.check.coverage import _frozen_tables
 
     assert "industrial_yoy" in _frozen_tables(), "前提：industrial_yoy 是冻结源"
     assert "cpi_yoy" not in _frozen_tables(), "前提：cpi_yoy 不是冻结源"
@@ -383,7 +383,7 @@ def test_sparse_table_uses_its_own_max_age():
 
     `shares_history` 配 180 天（巨潮正常季度内有新增）；没登记的表用 90 天兜底。
     """
-    from datahub.fin.check.coverage import SPARSE_MAX_AGE, SPARSE_MAX_AGE_DEFAULT
+    from datahub.check.coverage import SPARSE_MAX_AGE, SPARSE_MAX_AGE_DEFAULT
 
     assert SPARSE_MAX_AGE.get("shares_history") == 180
     assert SPARSE_MAX_AGE_DEFAULT == 90

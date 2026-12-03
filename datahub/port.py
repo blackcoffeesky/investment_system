@@ -122,7 +122,7 @@ class DataPort:
         """
         import sys
 
-        from datahub.fin.derive import DERIVED
+        from datahub.derive import DERIVED
         from datahub.core.read import _long_columns, kind_of, read, read_long
         from datahub.core.read import pivot as pivot_long
 
@@ -189,7 +189,7 @@ class DataPort:
         `today=None` → 用今天；传固定日期便于测试。
         表名不在 `metadata` 里会**打印告警**（清单漂移 = 监控失效）。
         """
-        from datahub.fin.check import freshness as _freshness
+        from datahub.check import freshness as _freshness
 
         return _freshness(tables, today=today)
 
@@ -199,7 +199,7 @@ class DataPort:
     `ok` / `watch` / `alarm` = "已覆盖" / "落后但在宽限内" / "该报了"；
     **消息级别、阻塞与静音由调用方决定**——数据层只给判定，不做通知策略。
     """
-        from datahub.fin.check import data_health as _data_health
+        from datahub.check import data_health as _data_health
 
         return _data_health(today)
 
@@ -214,14 +214,14 @@ class DataPort:
         return metadata(path=Path(self.db_path))
 
     def check(self) -> pd.DataFrame:
-        import datahub.fin as fin
+        from datahub.check import run
 
-        return fin.run_check()
+        return run(path=Path(self.db_path))
 
     def missing(self) -> pd.DataFrame:
-        import datahub.fin as fin
+        from datahub.check import missing_table
 
-        return fin.missing()
+        return missing_table(path=Path(self.db_path))
 
     def covered_tables(self) -> set[str]:
         """被**启用源**覆盖的表名（含 "a|b" 拆表的每一张）。"""

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from datahub.core import conn
 from datahub.core.schema import DATA_DDL
-from datahub.fin.check import ack, data_health, missing_table, run
+from datahub.check import ack, data_health, missing_table, run
 
 
 def _assert_readonly(write):
