@@ -331,3 +331,6 @@ my_web.register_module()
 ```
 
 模板里 `{% extends "base.html" %}`，Jinja2 的 searchpath 已包含模块目录。
+
+`python -m service.panel_health` 是部署数据的独立鲜度检查入口，通过公开 adapter 查询
+各面板，使用 5 个自然日阈值并输出退出状态。固定输入的 adapter 日期测试负责代码回归。

@@ -3,14 +3,11 @@
 这组测试盯的是**接口**，不是某天的数据：
 1. 四个 `Panel` 都返回非空 DataFrame，**列集合恰好等于** `COLUMNS[p]`（少一列/多一列都算违约）
 2. index 是 `DatetimeIndex`、单调升、无重复
-3. 新鲜度：最后一行不早于「今天 − 5 天」（管线停了要红——这是它的用途）
-4. 无前视：最后一行不晚于今天
+3. 无前视：固定输入中，返回日期不超过查询的参考日
 5. **一致性**：`STATE_ASHARE` 与 `CAUSUAL_ASHARE` 的同名列在同一日期上数值相等
    ——这条保证"底层 builder 只有一份"，两份实现一旦漂移就会红
 6. `import shared` **不许**把 datahub / sqlite 拖进来（纯工具层必须无副作用）
 
-第 3 条用的是自然日而非交易日：它本来就是"管线有没有在跑"的粗检，
-不是行情日历。如果某天故意不更新数据，这条会红——那是正确行为。
 """
 
 from __future__ import annotations
@@ -18,15 +15,13 @@ from __future__ import annotations
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pandas as pd
 
 from shared.adapter import (COLUMNS, Panel, column_of, get_data, tables_of)
 
 ROOT = Path(__file__).resolve().parents[2]
-
-#: 面板最后一行允许落后"今天"的自然日数
-FRESH_DAYS = 5
 
 _CACHE: dict[Panel, pd.DataFrame] = {}
 
@@ -74,15 +69,27 @@ def test_index_is_datetime_ascending_unique():
         assert df.index.tz is None, f"{p.name} 的 index 带时区（应为本地日期）"
 
 
-def test_last_row_is_fresh_and_not_future():
-    today = pd.Timestamp.today().normalize()
-    for p in Panel:
-        last = _panel(p).index[-1]
-        assert last <= today, f"{p.name} 最后一行 {last.date()} 晚于今天（前视）"
-        lag = int((today - last).days)
-        assert lag <= FRESH_DAYS, (
-            f"{p.name} 最后一行停在 {last.date()}，落后今天 {lag} 天"
-            f"（阈值 {FRESH_DAYS}）——数据管线是不是停了？")
+def test_panel_date_range_excludes_future_observations():
+    days = pd.to_datetime(["2024-06-03", "2024-06-04", "2024-06-05"])
+    series = pd.Series([10.0, 11.0, 99.0], index=days)
+
+    class FixedPort:
+        def metadata(self):
+            return pd.DataFrame({"name": ["gold_cny", "usdcny", "vix"], "lag_days": [0, 0, 0]})
+
+        def series_map(self, names, *, start=None, end=None):
+            assert end == "2024-06-04"
+            return {
+                key: series for key in (
+                    "gold_cny:open", "gold_cny:high", "gold_cny:low", "gold_cny:close",
+                    "gold_cny:volume", "usdcny", "vix",
+                )
+            }
+
+    with patch("datahub.port.get_port", return_value=FixedPort()):
+        frame = get_data(Panel.STATE_GOLD, start="2024-06-03", end="2024-06-04")
+    pd.testing.assert_index_equal(frame.index, days[:2], check_names=False)
+    assert frame["close"].tolist() == [10.0, 11.0]
 
 
 def test_state_and_causual_ashare_agree_on_shared_columns():
