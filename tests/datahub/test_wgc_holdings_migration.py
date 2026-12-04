@@ -67,12 +67,11 @@ def test_wgc_holdings_web_cli_port_and_source_share_the_import():
         with (patch.object(registration, "load_registry", side_effect=lambda: original(
                   targets={"business": web_db})),
               patch.object(routes, "RAW_DIR", root / "uploads"),
-              patch.object(cli, "CLEAN_DIR", root / "web-exports"),
               TestClient(app, follow_redirects=False) as client):
             for load in ("0", "1"):
                 response = client.post("/data/upload", data={"source": "wgc", "load": load},
                                        files={"file": (raw.name, raw.read_bytes())})
-                assert response.status_code == 303, response.text
+                assert response.status_code == (303 if load == "1" else 200), response.text
                 if load == "0":
                     assert web_db.read_bytes() == before
             invalid = client.post("/data/upload", data={"source": "wgc", "kind": "standard"},
@@ -88,8 +87,7 @@ def test_wgc_holdings_web_cli_port_and_source_share_the_import():
                 "from datahub import registration\n"
                 "from datahub import intake as cli\n"
                 "_load = registration.load_registry\n"
-                f"registration.load_registry = lambda: _load(targets={{'business': Path({str(db)!r})}})\n"
-                f"cli.CLEAN_DIR = Path({str(root / 'cli-exports')!r})\n",
+                f"registration.load_registry = lambda: _load(targets={{'business': Path({str(db)!r})}})\n",
                 encoding="utf8",
             )
             env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(root), str(ROOT))),
@@ -103,9 +101,8 @@ def test_wgc_holdings_web_cli_port_and_source_share_the_import():
                 else:
                     assert "2 行" in result.stdout
 
-        with patch.object(cli, "CLEAN_DIR", root / "port-exports"):
-            report = DataPort(paths[1]).run_intake("wgc", str(raw))
-            assert report.success and report.written == report.parsed == 2
+        report = DataPort(paths[1]).run_intake("wgc", str(raw))
+        assert report.success and report.written == report.parsed == 2
         report = submit("cb_holdings", "business", kind="raw", format="xlsx", content=raw, provenance={}, mode="commit",
                             registry=original(targets={"business": paths[2]}))
         assert report.written == {"cb_holdings": 2}
@@ -127,11 +124,10 @@ def test_intake_load_rolls_back_rows_when_metadata_refresh_fails():
                 WHEN NEW.name = 'cb_holdings' AND NEW.end_date = '2026-06-30'
                 BEGIN SELECT RAISE(ABORT, 'fixture metadata failure'); END;
             """)
-        with patch.object(cli, "CLEAN_DIR", Path(directory) / "exports"):
-            report = DataPort(db).run_intake("wgc", str(raw))
-            assert not report.success and report.written == 0
-            assert _snapshot(db) == before
-            assert not cli.CLEAN_DIR.exists()
-            with closing(sqlite3.connect(db)) as con, con:
-                con.execute("DROP TRIGGER reject_wgc_refresh")
-            assert DataPort(db).run_intake("wgc", str(raw)).written == 2
+        report = DataPort(db).run_intake("wgc", str(raw))
+        assert not report.success and report.written == 0
+        assert _snapshot(db) == before
+        assert not (Path(directory) / "exports").exists()
+        with closing(sqlite3.connect(db)) as con, con:
+            con.execute("DROP TRIGGER reject_wgc_refresh")
+        assert DataPort(db).run_intake("wgc", str(raw)).written == 2

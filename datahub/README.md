@@ -278,18 +278,19 @@ python -m datahub.update --only shares_history --force --param max_codes=20
 ## 7. 文件导入与本地 CSV
 
 ```bash
-python -m datahub.intake wgc <xlsx> --load
-python -m datahub.intake wgc_etf <xlsx> --dry-run
-python -m datahub.intake wgc_etf <csv> --kind standard --load
+python -m datahub.intake cb_holdings <xlsx> --load
+python -m datahub.intake gold_etf_holdings <xlsx> --dry-run
+python -m datahub.intake gold_etf_holdings <csv> --kind standard --load
 ```
 
 `--dry-run` 仅显示差异。默认
-预览写出差异 CSV，`--load` 在同一个事务写业务表和 metadata，再写出差异 CSV。
+预览直接展示差异，`--load` 在同一个事务写业务表和 metadata。显式指定 `--export <CSV 路径>` 才会导出本次差异。
 若数据库已提交、CSV 写出失败，CLI 显示实际行数并返回退出码 3。
+原命令标识 `wgc` 和 `wgc_etf` 分别是 `cb_holdings` 和 `gold_etf_holdings` 的别名。
 
 - 旧运行时输入归档于 `datahub/archive/manual_csv/`，这两项改用标准导入。
 - `data/imports/raw/` 保存本地原文件和 Web 上传，Git 忽略该目录。
-- `datahub/exports/` 保存央行储备与 ETF 的差异 CSV。只有新增或修订才会进入导出。
+- `datahub/exports/` 保留既有央行储备与 ETF 的差异文件。显式导出路径由调用方指定。
 - `datahub/archive/` 保存退役表快照和比较材料。
 - `wgc` 读取央行储备工作簿，`parsers/cb_basket.txt` 定义固定国家篮子，输出季末吨数。
   篮子内的 `AWAITED` 沿用上一季度值。此入口接受原始 XLSX/XLS。

@@ -22,7 +22,7 @@
 <form method="post" action="/data/upload" enctype="multipart/form-data"
       onsubmit="this.querySelector('button').textContent='上传中…';this.style.pointerEvents='none'">
   <div class="row" style="margin-bottom:8px">
-    <select name="dataset" class="btn">
+    <select name="dataset" class="btn" aria-label="数据集">
       {% for k, v in sources.items() %}
       <option value="{{ k }}">{{ v }}</option>
       {% endfor %}
@@ -31,7 +31,7 @@
       <option value="raw">原始文件</option>
       <option value="standard">标准 CSV</option>
     </select>
-    <input type="file" name="file" accept=".xlsx,.xls,.csv" required>
+    <input type="file" name="file" required>
     <select name="load" class="btn" aria-label="导入模式">
       <option value="1">提交入库</option>
       <option value="0">预览差异</option>

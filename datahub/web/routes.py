@@ -89,10 +89,11 @@ async def upload(request: Request, source: str | None = Form(None),
         raise HTTPException(400, f"未知数据集：{key}")
 
     raw = (file.filename or "upload.xlsx").replace("\\", "_").replace("/", "_")
-    if not raw.lower().endswith((".xlsx", ".xls", ".csv")):
-        raise HTTPException(400, "只接受 .xlsx / .xls / .csv")
-    if kind not in selected.inputs or (kind == "standard" and not raw.lower().endswith(".csv")):
-        raise HTTPException(400, "所选来源不支持此格式，标准输入须为 CSV")
+    formats = {"csv"} if kind == "standard" else {
+        fmt for parser in registry.parsers.values() if parser.dataset == selected.id for fmt in parser.formats
+    }
+    if kind not in selected.inputs or Path(raw).suffix.lower().lstrip(".") not in formats:
+        raise HTTPException(400, "所选数据集不支持此输入格式")
 
     blob = await file.read()
     if len(blob) > MAX_UPLOAD_MB * 1024 * 1024:
@@ -102,14 +103,16 @@ async def upload(request: Request, source: str | None = Form(None),
     target = RAW_DIR / raw
     target.write_bytes(blob)
 
-    from datahub.intake import COMMITTED_ARTIFACT_FAILED, run_report
+    from datahub.intake import run_report
 
-    code, written, _ = run_report(key, str(target), load=load == "1", kind=kind,
+    code, written, parsed, changes = run_report(key, str(target), load=load == "1", kind=kind,
                                   origin="manual_upload", registry=registry)
-    if code == COMMITTED_ARTIFACT_FAILED:
-        return {"message": "数据库已提交，clean CSV 写出失败，详见服务器日志"}
     if code:
         raise HTTPException(400, f"入库失败（退出码 {code}），到服务器日志看原因")
+
+    if load != "1" and changes is not None:
+        records = changes.assign(date=changes["date"].dt.strftime("%Y-%m-%d")).to_dict("records")
+        return {"dataset": selected.id, "parsed": parsed, "written": written, "changes": records}
 
     return RedirectResponse("/data?only=manual", status_code=303,
                             headers={"X-DataHub-Written": str(written)})

@@ -62,6 +62,7 @@ class IntakeReport:
     written: int = 0
     parsed: int = 0
     message: str = ""
+    changes: pd.DataFrame | None = None
 
     @property
     def success(self) -> bool:
@@ -258,19 +259,21 @@ class DataPort:
                             rows=rows, details=details)
 
     def run_intake(self, source: str, path: str, load: bool = True, *,
-                   kind: str | None = None) -> IntakeReport:
+                   kind: str | None = None, export: Path | None = None) -> IntakeReport:
         from datahub import registration
         from datahub.intake import COMMITTED_ARTIFACT_FAILED, run_report
         registry = registration.load_registry(targets={registration.BUSINESS_TARGET: self.db_path})
         dataset = registry.intake_dataset(source)
         table = dataset.tables[0] if dataset is not None else ""
         kind = kind or ("standard" if Path(path).suffix.lower() == ".csv" else "raw")
-        code, written, parsed = run_report(source, path, load=load, kind=kind, origin="script", registry=registry)
+        code, written, parsed, changes = run_report(
+            source, path, load=load, kind=kind, origin="script", registry=registry, export=export
+        )
         if code == COMMITTED_ARTIFACT_FAILED:
-            message = "数据库已提交，clean CSV 写出失败"
+            message = "数据库已提交，CSV 导出失败"
         else:
             message = "成功" if code == 0 else f"失败（code={code}）"
-        return IntakeReport(table=table, written=written, parsed=parsed, message=message)
+        return IntakeReport(table=table, written=written, parsed=parsed, message=message, changes=changes)
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<DataPort {self.db_path}>"

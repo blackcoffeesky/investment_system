@@ -156,7 +156,6 @@ def test_wgc_web_upload_and_legacy_cli_use_registered_pipeline():
                 return original(targets={TARGET: web_db})
             with patch.object(registration, "load_registry", side_effect=bound_registry), \
                  patch.object(routes, "RAW_DIR", raw_dir), \
-                 patch.object(cli, "CLEAN_DIR", root / f"clean-{kind}"), \
                  patch.object(cli, "submit", wraps=submit) as submitted, \
                  TestClient(app, follow_redirects=False) as client:
                 before = web_db.read_bytes()
@@ -175,8 +174,7 @@ def test_wgc_web_upload_and_legacy_cli_use_registered_pipeline():
             "from datahub import registration\n"
             "from datahub import intake as cli\n"
             "_original = registration.load_registry\n"
-            f"registration.load_registry = lambda *a, **k: _original(targets={{'business': Path({str(cli_db)!r})}})\n"
-            f"cli.CLEAN_DIR = Path({str(root / 'clean')!r})\n",
+            f"registration.load_registry = lambda *a, **k: _original(targets={{'business': Path({str(cli_db)!r})}})\n",
             encoding="utf8",
         )
         env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(root), str(Path(__file__).resolve().parents[2]))),
@@ -190,7 +188,7 @@ def test_wgc_web_upload_and_legacy_cli_use_registered_pipeline():
                 assert cli_db.read_bytes() == before
         port_db = root / "port.sqlite"
         copyfile(baseline, port_db)
-        with patch.object(cli, "CLEAN_DIR", root / "clean-port"), patch.object(cli, "submit", wraps=submit) as submitted:
+        with patch.object(cli, "submit", wraps=submit) as submitted:
             assert DataPort(port_db).run_intake("wgc_etf", str(raw)).success
             assert submitted.call_args.kwargs["provenance"]["origin"] == "script"
         assert _snapshot(cli_db) == _snapshot(port_db) == web_snapshots[0] == web_snapshots[1]
@@ -265,13 +263,12 @@ def test_wgc_csv_failure_reports_committed_rows_and_keeps_metadata():
             assert sync == [(TABLE, "sentinel")]
             raise PermissionError("fixture CSV rejected")
 
-        with (patch.object(cli, "CLEAN_DIR", root / "clean"),
-              patch.object(pd.DataFrame, "to_csv", side_effect=fail_after_commit) as csv,
+        with (patch.object(pd.DataFrame, "to_csv", side_effect=fail_after_commit) as csv,
               redirect_stdout(stdout), redirect_stderr(stderr)):
-            report = DataPort(db).run_intake("wgc_etf", str(raw))
+            report = DataPort(db).run_intake("wgc_etf", str(raw), export=root / "clean" / f"{TABLE}.csv")
         csv.assert_called_once()
         assert report.success and report.written == 2 and report.parsed == 2
-        assert "clean CSV" in report.message
+        assert "CSV 导出失败" in report.message
         assert "2 行" in stdout.getvalue()
         assert "fixture CSV rejected" in stderr.getvalue()
         assert not (root / "clean" / f"{TABLE}.csv").exists()

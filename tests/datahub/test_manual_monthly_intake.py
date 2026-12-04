@@ -92,3 +92,27 @@ def test_retired_csv_sources_remain_visible_as_manual_coverage():
             assert entry["actual"] == day
             overdue = health("2026-12-25")[name]
             assert overdue["overdue"] and "--kind standard" in overdue["text"]
+
+
+def test_dataset_preview_returns_differences_and_exports_only_on_request():
+    from datahub import intake
+
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        db = root / "preview.sqlite"
+        raw = root / "sample.csv"
+        export = root / "chosen.csv"
+        raw.write_text("date,value\n2026-10-31,-3\n", encoding="utf8")
+        registry = load_registry(targets={"business": db})
+        report = intake.run_report("insider_net", str(raw), kind="standard", registry=registry)
+        assert report.code == 0 and report.written == 0
+        assert report.changes is not None and report.changes["value"].tolist() == [-3.0]
+        assert set(root.iterdir()) == {raw}
+        assert intake.main(["insider_net", str(raw), "--kind", "standard", "--export", str(export)],
+                           registry=registry) == 0
+        assert export.read_text(encoding="utf-8-sig").splitlines() == ["date,value", "2026-10-31,-3.0"]
+        blocked = intake.run_report("insider_net", str(raw), kind="standard", registry=registry, export=root)
+        assert blocked.code == 1 and blocked.written == 0 and not db.exists()
+        export.unlink()
+        report = intake.run_report("insider_net", str(raw), load=True, kind="standard", registry=registry)
+        assert report.code == 0 and report.written == 1 and not export.exists()
