@@ -99,6 +99,9 @@ datahub/
 | `check/acknowledgements.py` | 查询、登记和匹配已确认的缺口 | `fin.missing` / 完整性扫描 / CLI |
 | `sources/retry.py` | `classify_error` / `call_with_retry`（transient 才重试） | `update` |
 | `derive.py` | 派生量现算，年度股息率复用按取价日匹配股本的市值计算 | port / 脚本 |
+| `sources/manual/monthly.py` | 股票融资和内部人净增持的标准导入、校验和写入声明 | `registration.py` |
+| `sources/manual/wgc.py` | ETF 与央行黄金持仓的导入契约、别名、校验与写入声明 | `registration.py` |
+| `parsers/wgc_etf.py`、`parsers/wgc_holdings.py` | 解读 WGC 工作簿并返回持仓序列，央行解析器读取同目录国家篮子 | `sources/manual/wgc.py` |
 | `core/write.py` | **所有表写入的实现**：`write_multi` / `write_long` / `write_static` / `write_eav`（**接收连接、不提交**）+ 抓取前独立初始化 `ensure_tables`+ 服务层入口 `upsert_single` / `write_frame`（自有事务） | `update` / `intake` / `web/routes.py` |
 | `parsers/wgc_etf.py` | WGC ETF XLSX 解析及解析器声明 | 注册导入 / 旧 CLI |
 | `core/write.py` | 单值差异比较、持仓写入与 metadata 同事务刷新 | WGC / VIX / AkShare |
@@ -211,7 +214,7 @@ d = read("csi_all")           # DataFrame
 |---|---|
 | 新自动源 | 在提供方模块声明取数函数、目标表、返回形状和调度配置；新提供方由 `registration.api_declarations()` 显式装配 |
 | 新的 long/static 表 | `read.py` 的 `LONG_SCHEMAS` / `STATIC_SCHEMAS` 登记列与类型 |
-| 新手工源 | `intake/parsers/` 加解析函数 → `registry.py` 注册一行 |
+| 新手工数据集 | `sources/manual/` 声明数据集，有原始格式时在 `parsers/` 声明解析器 |
 | 新元信息字段 | `schema.py` 的 `METADATA_DDL` + `update._ensure_meta` + `_apply_note` |
 | 新市场日历 | `shared/utils/trading_calendar.py` |
 
@@ -365,11 +368,11 @@ def xyz(start: str, end: str, *, table: str = "", **_) -> pd.Series | pd.DataFra
 **非 200 必须抛**（`_get()` 统一做：UA + 超时重试一次 + 非 200 抛 `RuntimeError` 带响应前 120 字）。
 **不许写"只在 200 时做事、其余静默 continue"**——那会把 403 吞成"没有数据"。
 
-### 10.4 手工源（`intake/`）
+### 10.4 独立导入（`intake.py`）
 
 `wgc`（WGC 季报 → `cb_holdings`）、`wgc_etf`（WGC 月报 → `gold_etf_holdings`）。
 **文件导入表没有日更调度声明**，`update --only` 碰到它们会报错并给出可执行命令；
-`intake.registry.hint_for(table)` 是唯一出典。
+`registration.hint_for(table)` 是唯一出典。
 
 `registration.load_registry()` 将目标 ID `business` 映射到默认库，测试可注入临时库。
 各提供方提供显式声明，`registration.api_declarations()` 装配。API 来源声明含目标集合、
@@ -381,8 +384,8 @@ def xyz(start: str, end: str, *, table: str = "", **_) -> pd.Series | pd.DataFra
 ID 和无效引用。手工原始文件按数据集和格式选择解析器，存在多个候选时由调用方指定
 `parser_id`。标准 CSV 解码后和内存标准数据共用校验。
 
-WGC 季报与 ETF 月报的手工上传、CLI 和 DataPort 进入 `intake.submit()`。独立文件源通过
-`intake.run_source()` 读取文件并按声明的解析器进入同一链路。结果包含规范化数据、
+WGC 季报与 ETF 月报的手工上传、CLI 和 DataPort 进入 `intake.submit()`。WGC 的数据集由
+`sources/manual/wgc.py` 声明，按注册的格式选用 `parsers/` 中的解析器。结果包含规范化数据、
 逐表差异、提交计数和来源。失败阶段包括获取、解析、校验与写入。预览用只读连接，
 新库路径不会被创建。预览和提交都调用数据集的差异规则；提交在写事务内重新比较，
 再更新业务表与元数据。两项 WGC 持仓使用 `core/write.py` 的按日期单值比较，
@@ -973,6 +976,6 @@ python -m datahub.update --only shares_history             # ✗ 静默跳过
 
 检查入口位于 `check/`，派生注册位于 `derive.py`，通过 core 连接读取数值。获取重试在 `sources/retry.py`。
 
-`manual_monthly.py` 声明两个标准导入数据集。股票融资接受月初和月末，内部人净增持接受月末。
+`sources/manual/monthly.py` 声明两个标准导入数据集。股票融资接受月初和月末，内部人净增持接受月末。
 数据与 metadata 同事务提交，差异比较按日期，覆盖时不删除未提供的历史；不推进日更同步或整轮状态。
 `Dataset` 的输入契约独立于抓取来源。文件入口按数据集查询，WGC 旧命令标识是数据集别名。

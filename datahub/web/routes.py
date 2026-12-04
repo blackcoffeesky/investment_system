@@ -89,10 +89,8 @@ async def upload(request: Request, source: str | None = Form(None),
         raise HTTPException(400, f"未知数据集：{key}")
 
     raw = (file.filename or "upload.xlsx").replace("\\", "_").replace("/", "_")
-    formats = {"csv"} if kind == "standard" else {
-        fmt for parser in registry.parsers.values() if parser.dataset == selected.id for fmt in parser.formats
-    }
-    if kind not in selected.inputs or Path(raw).suffix.lower().lstrip(".") not in formats:
+    formats = registry.intake_formats(selected, kind)
+    if Path(raw).suffix.lower().lstrip(".") not in formats:
         raise HTTPException(400, "所选数据集不支持此输入格式")
 
     blob = await file.read()

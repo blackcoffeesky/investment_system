@@ -116,3 +116,33 @@ def test_dataset_preview_returns_differences_and_exports_only_on_request():
         export.unlink()
         report = intake.run_report("insider_net", str(raw), load=True, kind="standard", registry=registry)
         assert report.code == 0 and report.written == 1 and not export.exists()
+
+
+
+def test_intake_options_follow_dataset_inputs_and_support_multi_table_csv():
+    from datahub.port import DataPort
+
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        db = root / "business.sqlite"
+        registry = load_registry(targets={"business": db})
+        datasets = registry.intake_datasets()
+        manual = {"cb_holdings", "gold_etf_holdings", "equity_fin_monthly", "insider_net"}
+        assert set(datasets) == manual | {"vix", "cn_money"}
+        assert not manual.intersection(source.dataset for source in registry.sources.values())
+        assert registry.intake_dataset("wgc") == datasets["cb_holdings"]
+        assert registry.intake_dataset("wgc_etf") == datasets["gold_etf_holdings"]
+        tables = datasets["cn_money"].tables
+
+        raw = root / "money.csv"
+        raw.write_text(f"date,{','.join(tables)}\n2026-10-01,1,2,3,4\n", encoding="utf-8")
+        port = DataPort(db)
+        preview = port.run_intake(source="cn_money", path=str(raw), load=False)
+        assert preview.success and preview.written == 0 and not db.exists()
+        assert preview.changes is not None and preview.changes["table"].tolist() == list(tables)
+        assert port.run_intake(source="cn_money", path=str(raw)).written == len(tables)
+        assert port.run_intake(source="cn_money", path=str(raw)).written == 0
+        with closing(sqlite3.connect(db)) as con:
+            assert [con.execute(f"SELECT value FROM {table}").fetchone() for table in tables] == [
+                (1.0,), (2.0,), (3.0,), (4.0,)
+            ]

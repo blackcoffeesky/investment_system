@@ -139,9 +139,6 @@ class RegisteredRun(NamedTuple):
 
 def _run_registered(dataset: Dataset, path: Path, *, load: bool,
                     dry_run: bool, kind: str, origin: str, registry: Registry, export: Path | None) -> RegisteredRun:
-    table, = dataset.tables
-    form = dataset.file_import
-    assert form is not None
     mode = "commit" if load and not dry_run else "preview"
     try:
         result = submit(dataset.id, registration.BUSINESS_TARGET, kind=kind, content=path,
@@ -151,18 +148,26 @@ def _run_registered(dataset: Dataset, path: Path, *, load: bool,
     except IntakeError as exc:
         print(f"导入失败（{exc.stage}）：{exc}", file=sys.stderr)
         return RegisteredRun(1)
-    data = result.data
-    assert isinstance(data, pd.DataFrame)
-    changes = result.changes[table]
-    print(f"数据集 {dataset.id} → 表 {table}（{form.freq}）")
-    print(f"  解析出 {len(data)} 行：{data['date'].iloc[0].date()} ~ {data['date'].iloc[-1].date()}")
-    print(f"  新增/修订 {len(changes)} 行" + ("" if len(changes) else "（库已是最新）"))
-    display = changes.tail(6) if mode == "commit" else changes
-    for day, value in display.itertuples(index=False, name=None):
-        print(f"    {day.date()}  {value:,.12g}")
-    written = result.written[table]
+    multi = len(dataset.tables) > 1
+    frames = result.data if isinstance(result.data, dict) else {dataset.tables[0]: result.data}
+    parsed = sum(len(frame) for frame in frames.values())
+    changes = pd.concat([result.changes[table].assign(table=table) for table in dataset.tables],
+                        ignore_index=True) if multi else result.changes[dataset.tables[0]]
+    print(f"数据集 {dataset.id} → 表 {', '.join(dataset.tables)}")
+    for table in dataset.tables:
+        data = frames[table]
+        rows = result.changes[table]
+        if not data.empty:
+            print(f"  解析出 {len(data)} 行：{data['date'].iloc[0].date()} ~ {data['date'].iloc[-1].date()}")
+        if multi:
+            print(f"  {table}")
+        print(f"  新增/修订 {len(rows)} 行" + ("" if len(rows) else "（库已是最新）"))
+        display = rows.tail(6) if mode == "commit" else rows
+        for day, value in display[["date", "value"]].itertuples(index=False, name=None):
+            print(f"    {day.date()}  {value:,.12g}")
+    written = sum(result.written.values())
     if mode == "commit":
-        print(f"  已写入数据库 {table}（{written} 行）")
+        print(f"  已写入数据库 {', '.join(dataset.tables)}（{written} 行）")
     else:
         print("  （未入库；加 --load 写入数据库）")
     if export is not None:
@@ -174,9 +179,9 @@ def _run_registered(dataset: Dataset, path: Path, *, load: bool,
             status = "数据库已提交" if mode == "commit" else "本次未写入数据库"
             print(f"  CSV 导出失败，{status}（{written} 行）：{export}：{exc}", file=sys.stderr)
             return RegisteredRun(COMMITTED_ARTIFACT_FAILED if mode == "commit" else 1,
-                                 written, len(data), changes)
+                                 written, parsed, changes)
         print(f"  写出 {export}")
-    return RegisteredRun(0, written, len(data), changes)
+    return RegisteredRun(0, written, parsed, changes)
 
 
 def run_report(key: str, raw: str, load: bool = False, dry_run: bool = False, *,

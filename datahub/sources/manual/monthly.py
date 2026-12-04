@@ -8,7 +8,7 @@ import pandas as pd
 from datahub.core.metadata_maintenance import ensure_metadata, refresh_metadata
 from datahub.core.schema import DATA_SCHEMA_STATEMENTS
 from datahub.core.write import single_value_differences, write_multi
-from datahub.registration import BUSINESS_TARGET, Dataset, FileImport
+from datahub.registration import BUSINESS_TARGET, Dataset
 
 
 def _monthly_frame(content, *, allow_month_start):
@@ -53,7 +53,7 @@ def _write(con, changes, *, table, display, note):
 def _declare(table, display, note, validate):
     return Dataset(table, (BUSINESS_TARGET,), (table,), validate, single_value_differences,
                    partial(_write, table=table, display=display, note=f"手工维护；{note}"),
-                   inputs=("standard",), file_import=FileImport(display, "M", note))
+                   inputs=("standard",), intake_label=display, intake_note=note)
 
 
 DECLARATIONS = (

@@ -25,7 +25,8 @@ class Dataset:
                           dict[str, pd.DataFrame]] | None = None
     write: Callable[[sqlite3.Connection, dict[str, pd.DataFrame]], dict[str, int]] | None = None
     inputs: tuple[str, ...] = ()
-    file_import: FileImport | None = None
+    intake_label: str = ""
+    intake_note: str = ""
     intake_aliases: tuple[str, ...] = ()
 
 
@@ -39,13 +40,6 @@ class Schedule:
     declares_unchanged: bool = False
     note: str = ""
     backfill: Callable[..., Any] | None = None
-
-
-@dataclass(frozen=True)
-class FileImport:
-    label: str
-    freq: str
-    note: str
 
 
 @dataclass(frozen=True)
@@ -93,7 +87,7 @@ class Registry:
 
     def intake_datasets(self) -> dict[str, Dataset]:
         return {key: dataset for key, dataset in self.datasets.items()
-                if dataset.inputs and dataset.file_import is not None}
+                if dataset.inputs}
 
     def intake_dataset(self, key: str) -> Dataset | None:
         datasets = self.intake_datasets()
@@ -102,17 +96,26 @@ class Registry:
         )
 
     def file_labels(self) -> dict[str, str]:
-        return {key: dataset.file_import.label for key, dataset in self.intake_datasets().items()
-                if dataset.file_import is not None}
+        return {key: dataset.intake_label or key
+                for key, dataset in self.intake_datasets().items()}
+
+    def intake_formats(self, dataset: Dataset, kind: str) -> tuple[str, ...]:
+        if kind not in dataset.inputs:
+            return ()
+        if kind == "standard":
+            return ("csv",)
+        return tuple(dict.fromkeys(fmt for parser in self.parsers.values()
+                                   if parser.dataset == dataset.id for fmt in parser.formats))
 
     def file_hints(self) -> dict[str, str]:
         hints = {}
         for key, dataset in self.intake_datasets().items():
-            form = dataset.file_import
-            assert form is not None
-            args = "<csv> --kind standard" if dataset.inputs == ("standard",) else "<xlsx>"
+            kind = "raw" if "raw" in dataset.inputs else "standard"
+            formats = self.intake_formats(dataset, kind)
+            args = f"<{formats[0]}>" + (" --kind standard" if kind == "standard" else "")
+            note = f"{dataset.intake_note}；" if dataset.intake_note else ""
             for table in dataset.tables:
-                hints[table] = f"{form.note}；需手工导入：python -m datahub.intake {key} {args} --load"
+                hints[table] = f"{note}需手工导入：python -m datahub.intake {key} {args} --load"
         return hints
 
     def scheduled_sources(self) -> Iterable[tuple[Source, Dataset, Schedule]]:
@@ -149,21 +152,20 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
                   sources: Iterable[Source] | None = None,
                   parsers: Iterable[Parser] | None = None) -> Registry:
     """装配并校验数据集、目标库、源与解析器之间的引用。"""
-    from datahub.parsers import wgc_etf, wgc_holdings
-    from datahub.manual_monthly import DECLARATIONS as MONTHLY
+    from datahub.sources.manual import monthly, wgc
 
     paths = {key: Path(path) for key, path in
              ({BUSINESS_TARGET: DB_PATH} if targets is None else targets).items()}
     declarations = api_declarations() if datasets is None or sources is None else ()
-    files = (wgc_holdings, wgc_etf)
-    ds = _index((*(file.DATASET for file in files), *(d for d, _ in declarations), *MONTHLY)
+    ds = _index((*wgc.DATASETS, *(d for d, _ in declarations), *monthly.DECLARATIONS)
                 if datasets is None else datasets)
     src = _index((s for _, s in declarations)
                  if sources is None else sources)
     if sources is None:
         ordered = {key: src.pop(key) for key in _UPDATE_ORDER}
         src = {**ordered, **src}
-    ps = _index((file.PARSER for file in files) if parsers is None else parsers)
+    ps = _index((parser for parser in wgc.PARSERS if parser.dataset in ds)
+                if parsers is None else parsers)
     for entry in ds.values():
         if not entry.targets or set(entry.targets) - paths.keys():
             raise ValueError(f"数据集 {entry.id} 引用了未知目标")
@@ -180,7 +182,7 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
             raise ValueError(f"解析器 {entry.id} 的数据集或格式声明无效")
     raw_datasets = {parser.dataset for parser in ps.values()}
     for entry in ds.values():
-        if entry.file_import and "raw" in entry.inputs and entry.id not in raw_datasets:
+        if "raw" in entry.inputs and entry.id not in raw_datasets:
             raise ValueError(f"数据集 {entry.id} 缺少原始输入解析器")
     for entry in src.values():
         if entry.dataset not in ds:

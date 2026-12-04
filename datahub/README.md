@@ -283,6 +283,10 @@ python -m datahub.intake gold_etf_holdings <xlsx> --dry-run
 python -m datahub.intake gold_etf_holdings <csv> --kind standard --load
 ```
 
+独立导入清单由注册数据集的 `inputs` 决定。WGC 命令也接受原有的 `wgc` 和
+`wgc_etf` 别名。预览和提交完成后可显式指定 `--export <csv>` 输出差异。
+
+
 `--dry-run` 仅显示差异。默认
 预览直接展示差异，`--load` 在同一个事务写业务表和 metadata。显式指定 `--export <CSV 路径>` 才会导出本次差异。
 若数据库已提交、CSV 写出失败，CLI 显示实际行数并返回退出码 3。

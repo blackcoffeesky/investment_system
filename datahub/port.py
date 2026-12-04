@@ -264,7 +264,7 @@ class DataPort:
         from datahub.intake import COMMITTED_ARTIFACT_FAILED, run_report
         registry = registration.load_registry(targets={registration.BUSINESS_TARGET: self.db_path})
         dataset = registry.intake_dataset(source)
-        table = dataset.tables[0] if dataset is not None else ""
+        table = ", ".join(dataset.tables) if dataset is not None else ""
         kind = kind or ("standard" if Path(path).suffix.lower() == ".csv" else "raw")
         code, written, parsed, changes = run_report(
             source, path, load=load, kind=kind, origin="script", registry=registry, export=export
