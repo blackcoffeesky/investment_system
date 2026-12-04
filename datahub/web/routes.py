@@ -78,18 +78,20 @@ def index(request: Request, only: str = "manual"):
 
 
 @router.post("/data/upload")
-async def upload(request: Request, source: str = Form(...),
+async def upload(request: Request, source: str | None = Form(None),
+                 dataset: str | None = Form(None),
                  file: UploadFile = File(...), load: str = Form("1"),
                  kind: str = Form("raw")):
     registry = registration.load_registry()
-    file_source = registry.file_sources().get(source)
-    if file_source is None:
-        raise HTTPException(400, f"未知数据源：{source}")
+    key = dataset or source or ""
+    selected = registry.intake_dataset(key)
+    if selected is None:
+        raise HTTPException(400, f"未知数据集：{key}")
 
     raw = (file.filename or "upload.xlsx").replace("\\", "_").replace("/", "_")
     if not raw.lower().endswith((".xlsx", ".xls", ".csv")):
         raise HTTPException(400, "只接受 .xlsx / .xls / .csv")
-    if kind not in registry.datasets[file_source.dataset].inputs or (kind == "standard" and not raw.lower().endswith(".csv")):
+    if kind not in selected.inputs or (kind == "standard" and not raw.lower().endswith(".csv")):
         raise HTTPException(400, "所选来源不支持此格式，标准输入须为 CSV")
 
     blob = await file.read()
@@ -102,7 +104,7 @@ async def upload(request: Request, source: str = Form(...),
 
     from datahub.intake import COMMITTED_ARTIFACT_FAILED, run_report
 
-    code, written, _ = run_report(source, str(target), load=load == "1", kind=kind,
+    code, written, _ = run_report(key, str(target), load=load == "1", kind=kind,
                                   origin="manual_upload", registry=registry)
     if code == COMMITTED_ARTIFACT_FAILED:
         return {"message": "数据库已提交，clean CSV 写出失败，详见服务器日志"}

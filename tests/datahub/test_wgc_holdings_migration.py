@@ -18,7 +18,7 @@ from openpyxl import Workbook
 from datahub import registration
 from datahub.core.schema import DATA_DDL
 from datahub import intake as cli
-from datahub.intake import run_source
+from datahub.intake import submit
 from datahub.parsers import wgc_holdings
 from datahub.port import DataPort
 from datahub.web import routes
@@ -106,7 +106,7 @@ def test_wgc_holdings_web_cli_port_and_source_share_the_import():
         with patch.object(cli, "CLEAN_DIR", root / "port-exports"):
             report = DataPort(paths[1]).run_intake("wgc", str(raw))
             assert report.success and report.written == report.parsed == 2
-        report = run_source("wgc", "business", params={"path": raw}, mode="commit",
+        report = submit("cb_holdings", "business", kind="raw", format="xlsx", content=raw, provenance={}, mode="commit",
                             registry=original(targets={"business": paths[2]}))
         assert report.written == {"cb_holdings": 2}
         assert all(_snapshot(db) == _snapshot(web_db) for db in paths)

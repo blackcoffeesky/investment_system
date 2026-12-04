@@ -22,7 +22,7 @@
 <form method="post" action="/data/upload" enctype="multipart/form-data"
       onsubmit="this.querySelector('button').textContent='上传中…';this.style.pointerEvents='none'">
   <div class="row" style="margin-bottom:8px">
-    <select name="source" class="btn">
+    <select name="dataset" class="btn">
       {% for k, v in sources.items() %}
       <option value="{{ k }}">{{ v }}</option>
       {% endfor %}

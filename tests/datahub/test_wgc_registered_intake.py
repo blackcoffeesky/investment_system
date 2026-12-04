@@ -72,7 +72,8 @@ def test_wgc_three_inputs_share_preview_write_and_coverage():
 
             def no_op(mode):
                 if kind == "registered":
-                    return run_source("wgc_etf", TARGET, params={"path": raw}, mode=mode, registry=registry)
+                    return submit(DATASET, TARGET, kind="raw", content=raw.read_bytes(), format="xlsx",
+                                  provenance={"origin": "bytes"}, mode=mode, registry=registry)
                 return submit(DATASET, TARGET, kind=kind, content=raw if kind == "raw" else standard,
                               provenance={"origin": kind}, mode=mode,
                               format="xlsx" if kind == "raw" else None, registry=registry)
@@ -212,9 +213,9 @@ def test_wgc_registry_and_processing_errors_identify_the_stage():
         try:
             registration.load_registry(targets={TARGET: db}, parsers=(registry.parsers["wgc_holdings_xlsx"],))
         except ValueError as exc:
-            assert "wgc_etf" in str(exc)
+            assert DATASET in str(exc)
         else:
-            raise AssertionError("unresolved source parser accepted")
+            raise AssertionError("missing file parser accepted")
         ambiguous = registration.load_registry(
             targets={TARGET: db}, parsers=(*registry.parsers.values(), replace(parser, id="extra_xlsx")),
         )
@@ -228,8 +229,6 @@ def test_wgc_registry_and_processing_errors_identify_the_stage():
         assert len(submit(DATASET, TARGET, kind="raw", content=raw, format="xlsx",
                           parser_id=parser.id, provenance={}, registry=ambiguous).data) == 2
         cases = [
-            ("fetch", lambda: run_source("wgc_etf", TARGET,
-                                        params={"path": root / "absent.xlsx"}, registry=registry)),
             ("parse", lambda: submit(DATASET, TARGET, kind="raw", content=root / "absent.xlsx",
                                     format="xlsx", provenance={}, registry=registry)),
             ("validate", lambda: submit(DATASET, TARGET, kind="standard",
@@ -287,7 +286,9 @@ def test_invalid_source_requests_do_not_fetch():
         registry = registration.load_registry(targets={TARGET: db, "other": root / "other.sqlite"})
         fetch = Mock()
         sources = dict(registry.sources)
-        sources["wgc_etf"] = replace(sources["wgc_etf"], fetch=fetch)
+        assert not any(source.dataset == DATASET for source in sources.values())
+        sources["wgc_etf"] = registration.Source("wgc_etf", DATASET, "api", "raw", fetch,
+                                                    parser_id="wgc_etf_xlsx", schedule=registration.Schedule("series"))
         registry = replace(registry, sources=sources)
         before = db.read_bytes()
         for target, mode in (("missing", "commit"), ("other", "commit"), (TARGET, "invalid")):
@@ -297,5 +298,8 @@ def test_invalid_source_requests_do_not_fetch():
                 assert exc.stage == "validate"
             else:
                 raise AssertionError(f"accepted invalid request: {target}/{mode}")
+        result = submit(DATASET, TARGET, kind="raw", format="xlsx", content=raw,
+                        provenance={"origin": "manual"}, registry=registry)
+        assert len(result.changes[TABLE]) == 2
         fetch.assert_not_called()
         assert db.read_bytes() == before and not (root / "other.sqlite").exists()

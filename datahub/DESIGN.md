@@ -980,3 +980,4 @@ python -m datahub.update --only shares_history             # ✗ 静默跳过
 
 `manual_monthly.py` 声明两个标准导入数据集。股票融资接受月初和月末，内部人净增持接受月末。
 数据与 metadata 同事务提交，差异比较按日期，覆盖时不删除未提供的历史；不推进日更同步或整轮状态。
+`Dataset` 的输入契约独立于抓取来源。文件入口按数据集查询，WGC 旧命令标识是数据集别名。

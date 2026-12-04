@@ -26,6 +26,7 @@ class Dataset:
     write: Callable[[sqlite3.Connection, dict[str, pd.DataFrame]], dict[str, int]] | None = None
     inputs: tuple[str, ...] = ()
     file_import: FileImport | None = None
+    intake_aliases: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -57,7 +58,6 @@ class Source:
     parser_id: str | None = None
     params: Mapping[str, Any] = field(default_factory=dict)
     schedule: Schedule | None = None
-    file_import: FileImport | None = None
 
 
 def scheduled(source_id: str, tables: tuple[str, ...], fetch: Callable[..., Any],
@@ -85,37 +85,33 @@ class Parser:
 
 
 @dataclass(frozen=True)
-class FileOption:
-    id: str
-    dataset: str
-    file_import: FileImport
-    parser_id: str | None = None
-
-
-@dataclass(frozen=True)
 class Registry:
     datasets: Mapping[str, Dataset]
     sources: Mapping[str, Source]
     parsers: Mapping[str, Parser]
     targets: Mapping[str, Path]
 
-    def file_sources(self) -> dict[str, FileOption]:
-        options = {key: FileOption(key, source.dataset, source.file_import, source.parser_id)
-                   for key, source in self.sources.items() if source.file_import is not None}
-        options.update({key: FileOption(key, key, dataset.file_import)
-                        for key, dataset in self.datasets.items() if dataset.file_import is not None})
-        return options
+    def intake_datasets(self) -> dict[str, Dataset]:
+        return {key: dataset for key, dataset in self.datasets.items()
+                if dataset.inputs and dataset.file_import is not None}
+
+    def intake_dataset(self, key: str) -> Dataset | None:
+        datasets = self.intake_datasets()
+        return datasets.get(key) or next(
+            (dataset for dataset in datasets.values() if key in dataset.intake_aliases), None
+        )
 
     def file_labels(self) -> dict[str, str]:
-        return {key: option.file_import.label for key, option in self.file_sources().items()}
+        return {key: dataset.file_import.label for key, dataset in self.intake_datasets().items()
+                if dataset.file_import is not None}
 
     def file_hints(self) -> dict[str, str]:
         hints = {}
-        for key, source in self.file_sources().items():
-            form = source.file_import
-            for table in self.datasets[source.dataset].tables:
-                dataset = self.datasets[source.dataset]
-                args = "<csv> --kind standard" if dataset.inputs == ("standard",) else "<xlsx>"
+        for key, dataset in self.intake_datasets().items():
+            form = dataset.file_import
+            assert form is not None
+            args = "<csv> --kind standard" if dataset.inputs == ("standard",) else "<xlsx>"
+            for table in dataset.tables:
                 hints[table] = f"{form.note}；需手工导入：python -m datahub.intake {key} {args} --load"
         return hints
 
@@ -162,7 +158,7 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
     files = (wgc_holdings, wgc_etf)
     ds = _index((*(file.DATASET for file in files), *(d for d, _ in declarations), *MONTHLY)
                 if datasets is None else datasets)
-    src = _index((*(file.SOURCE for file in files), *(s for _, s in declarations))
+    src = _index((s for _, s in declarations)
                  if sources is None else sources)
     if sources is None:
         ordered = {key: src.pop(key) for key in _UPDATE_ORDER}
@@ -182,6 +178,10 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
     for entry in ps.values():
         if entry.dataset not in ds or "raw" not in ds[entry.dataset].inputs or not entry.formats:
             raise ValueError(f"解析器 {entry.id} 的数据集或格式声明无效")
+    raw_datasets = {parser.dataset for parser in ps.values()}
+    for entry in ds.values():
+        if entry.file_import and "raw" in entry.inputs and entry.id not in raw_datasets:
+            raise ValueError(f"数据集 {entry.id} 缺少原始输入解析器")
     for entry in src.values():
         if entry.dataset not in ds:
             raise ValueError(f"源 {entry.id} 引用了未知数据集")

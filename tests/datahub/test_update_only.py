@@ -34,13 +34,13 @@ def test_unknown_table_raises_and_lists_sources():
 
 def test_intake_table_raises_with_executable_hint():
     """手工表要给出**可直接执行**的命令，而不是一句"更新失败"。"""
-    assert load_registry().file_sources()["wgc_etf"].dataset == "gold_etf_holdings"
+    assert load_registry().intake_dataset("wgc_etf").id == "gold_etf_holdings"
     hint = hint_for("gold_etf_holdings")
-    assert hint and "datahub.intake wgc_etf" in hint, hint
+    assert hint and "datahub.intake gold_etf_holdings" in hint, hint
     try:
         U.run(only=["gold_etf_holdings"])
     except ValueError as e:
-        assert "datahub.intake wgc_etf" in str(e), str(e)
+        assert "datahub.intake gold_etf_holdings" in str(e), str(e)
         return
     raise AssertionError("手工表名必须报错并带导入命令")
 

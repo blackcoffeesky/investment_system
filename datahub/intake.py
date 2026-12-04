@@ -137,23 +137,24 @@ class RegisteredRun(NamedTuple):
     parsed: int = 0
 
 
-def _run_registered(src: registration.FileOption, dataset: Dataset, path: Path, *, load: bool,
+def _run_registered(dataset: Dataset, path: Path, *, load: bool,
                     dry_run: bool, kind: str, origin: str, registry: Registry) -> RegisteredRun:
     table, = dataset.tables
-    form = src.file_import
+    form = dataset.file_import
+    assert form is not None
     mode = "commit" if load and not dry_run else "preview"
     try:
         result = submit(dataset.id, registration.BUSINESS_TARGET, kind=kind, content=path,
                         provenance={"origin": origin, "path": str(path)},
                         mode=mode, format="csv" if kind == "standard" else path.suffix,
-                        parser_id=src.parser_id if kind == "raw" else None, registry=registry)
+                        registry=registry)
     except IntakeError as exc:
         print(f"导入失败（{exc.stage}）：{exc}", file=sys.stderr)
         return RegisteredRun(1)
     data = result.data
     assert isinstance(data, pd.DataFrame)
     changes = result.changes[table]
-    print(f"源 {src.id} → 表 {table}（{form.freq}）")
+    print(f"数据集 {dataset.id} → 表 {table}（{form.freq}）")
     print(f"  解析出 {len(data)} 行：{data['date'].iloc[0].date()} ~ {data['date'].iloc[-1].date()}")
     print(f"  新增/修订 {len(changes)} 行" + ("" if len(changes) else "（库已是最新）"))
     for day, value in changes.tail(6).itertuples(index=False, name=None):
@@ -181,20 +182,18 @@ def run_report(key: str, raw: str, load: bool = False, dry_run: bool = False, *,
                kind: str = "raw", origin: str = "manual_cli",
                registry: Registry | None = None) -> RegisteredRun:
     registry = registry if registry is not None else registration.load_registry()
-    sources = registry.file_sources()
-    src = sources.get(key)
-    if src is None:
-        print(f"未知数据源：{key}；可用：{', '.join(sources)}", file=sys.stderr)
+    dataset = registry.intake_dataset(key)
+    if dataset is None:
+        print(f"未知数据集：{key}；可用：{', '.join(registry.intake_datasets())}", file=sys.stderr)
         return RegisteredRun(2)
     path = Path(raw)
     if not path.exists():
         print(f"文件不存在：{path}", file=sys.stderr)
         return RegisteredRun(2)
-    dataset = registry.datasets[src.dataset]
     if kind not in dataset.inputs:
-        print(f"数据源 {key} 不接受 {kind} 输入", file=sys.stderr)
+        print(f"数据集 {key} 不接受 {kind} 输入", file=sys.stderr)
         return RegisteredRun(2)
-    return _run_registered(src, dataset, path, load=load, dry_run=dry_run, kind=kind,
+    return _run_registered(dataset, path, load=load, dry_run=dry_run, kind=kind,
                           origin=origin, registry=registry)
 
 
@@ -207,14 +206,14 @@ def run(key: str, raw: str, load: bool = False, dry_run: bool = False, *,
 def main(argv: list[str] | None = None, *, origin: str = "manual_cli",
          registry: Registry | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m datahub.intake")
-    ap.add_argument("source", help="数据源标识，如 wgc")
+    ap.add_argument("dataset", help="数据集标识，如 cb_holdings")
     ap.add_argument("raw", help="原始文件路径")
     ap.add_argument("--load", action="store_true", help="解析后写入数据库")
     ap.add_argument("--dry-run", action="store_true", help="只解析、不写 clean")
     ap.add_argument("--kind", choices=("raw", "standard"), default="raw",
                     help="输入类型（按注册数据集选择）")
     a = ap.parse_args(argv)
-    return run(a.source, a.raw, load=a.load, dry_run=a.dry_run, kind=a.kind, origin=origin, registry=registry)
+    return run(a.dataset, a.raw, load=a.load, dry_run=a.dry_run, kind=a.kind, origin=origin, registry=registry)
 
 
 if __name__ == "__main__":

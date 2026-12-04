@@ -19,7 +19,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import pandas as pd
 
-from datahub.registration import BUSINESS_TARGET, Dataset, FileImport, Parser, Source
+from datahub.registration import BUSINESS_TARGET, Dataset, FileImport, Parser
 from datahub.core.write import single_value_differences, write_holdings
 
 SHEET = "Fund flows by month"
@@ -93,12 +93,7 @@ def _validate(content: pd.Series | pd.DataFrame) -> pd.DataFrame:
         "date", ignore_index=True)
 
 
-def _fetch_file(path: str | Path) -> bytes:
-    return Path(path).read_bytes()
-
-
 DATASET = Dataset(TABLE, (BUSINESS_TARGET,), (TABLE,), _validate, single_value_differences,
-                  partial(write_holdings, table=TABLE, freq=FREQ, note=NOTE), inputs=("raw", "standard"))
+                  partial(write_holdings, table=TABLE, freq=FREQ, note=NOTE), inputs=("raw", "standard"),
+                  file_import=FileImport(LABEL, FREQ, NOTE), intake_aliases=(KEY,))
 PARSER = declaration(DATASET.id)
-SOURCE = Source(KEY, DATASET.id, "file", "raw", _fetch_file, PARSER.id,
-                file_import=FileImport(LABEL, FREQ, NOTE))

@@ -22,7 +22,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pandas as pd
-from datahub.registration import BUSINESS_TARGET, Dataset, FileImport, Parser, Source
+from datahub.registration import BUSINESS_TARGET, Dataset, FileImport, Parser
 from datahub.core.write import single_value_differences, write_holdings
 
 BASKET_FILE = Path(__file__).parent / "cb_basket.txt"
@@ -113,12 +113,7 @@ def _validate(content: pd.Series) -> pd.DataFrame:
         "date", ignore_index=True)
 
 
-def _fetch_file(path: str | Path) -> bytes:
-    return Path(path).read_bytes()
-
-
 DATASET = Dataset(TABLE, (BUSINESS_TARGET,), (TABLE,), _validate, single_value_differences,
-                  partial(write_holdings, table=TABLE, freq=FREQ, note=NOTE), inputs=("raw",))
+                  partial(write_holdings, table=TABLE, freq=FREQ, note=NOTE), inputs=("raw",),
+                  file_import=FileImport(LABEL, FREQ, NOTE), intake_aliases=(KEY,))
 PARSER = declaration(DATASET.id)
-SOURCE = Source(KEY, DATASET.id, "file", "raw", _fetch_file, PARSER.id,
-                file_import=FileImport(LABEL, FREQ, NOTE))

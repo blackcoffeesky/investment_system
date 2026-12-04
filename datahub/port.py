@@ -257,13 +257,15 @@ class DataPort:
         return UpdateReport(ok=ok, failed=failed, skipped=skipped, unchanged=unchanged,
                             rows=rows, details=details)
 
-    def run_intake(self, source: str, path: str, load: bool = True) -> IntakeReport:
+    def run_intake(self, source: str, path: str, load: bool = True, *,
+                   kind: str | None = None) -> IntakeReport:
         from datahub import registration
         from datahub.intake import COMMITTED_ARTIFACT_FAILED, run_report
         registry = registration.load_registry(targets={registration.BUSINESS_TARGET: self.db_path})
-        src = registry.file_sources().get(source)
-        table = registry.datasets[src.dataset].tables[0] if src is not None else ""
-        code, written, parsed = run_report(source, path, load=load, origin="script", registry=registry)
+        dataset = registry.intake_dataset(source)
+        table = dataset.tables[0] if dataset is not None else ""
+        kind = kind or ("standard" if Path(path).suffix.lower() == ".csv" else "raw")
+        code, written, parsed = run_report(source, path, load=load, kind=kind, origin="script", registry=registry)
         if code == COMMITTED_ARTIFACT_FAILED:
             message = "数据库已提交，clean CSV 写出失败"
         else:
