@@ -19,8 +19,8 @@ import pandas as pd
 
 from datahub.core.schema import DATA_DDL
 from datahub.check import find_gaps
-from datahub.fin.sources.guard import write_guard
-from datahub.fin.sources import fuyao as F
+from datahub.sources.guard import write_guard
+from datahub.sources.api import fuyao as F
 from shared.utils.trading_calendar import is_trading_day, trading_days
 
 
@@ -102,7 +102,7 @@ def test_guard_and_calendar_have_single_home():
     """
     from datahub import check as C2
     from datahub.check import coverage, integrity
-    from datahub.fin.sources import guard as G
+    from datahub.sources import guard as G
 
     assert hasattr(C2, "find_gaps"), "find_gaps 应该在 fin/check"
     assert hasattr(G, "write_guard"), "write_guard 应该在 sources/guard.py"

@@ -13,7 +13,7 @@ import importlib
 
 import pandas as pd
 
-from datahub.fin.sources.akshare import (NOT_EVENT, _prefixed,
+from datahub.sources.api.akshare import (NOT_EVENT, _prefixed,
                                         share_change_normalize as normalize_events)
 
 

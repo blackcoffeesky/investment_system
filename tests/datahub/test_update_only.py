@@ -18,7 +18,7 @@ from __future__ import annotations
 from tests.datahub.update_fixtures import fixture_registry, source as make_source
 
 import datahub.update as U
-from datahub.fin.intake.registry import TABLE_TO_KEY, hint_for
+from datahub.registration import hint_for, load_registry
 
 
 def test_unknown_table_raises_and_lists_sources():
@@ -34,7 +34,7 @@ def test_unknown_table_raises_and_lists_sources():
 
 def test_intake_table_raises_with_executable_hint():
     """手工表要给出**可直接执行**的命令，而不是一句"更新失败"。"""
-    assert TABLE_TO_KEY.get("gold_etf_holdings") == "wgc_etf"
+    assert load_registry().file_sources()["wgc_etf"].dataset == "gold_etf_holdings"
     hint = hint_for("gold_etf_holdings")
     assert hint and "datahub.intake wgc_etf" in hint, hint
     try:

@@ -1,7 +1,6 @@
-"""Core reads use the DataPort database, including the legacy read entry."""
+"""Core reads use the DataPort database, through the public port."""
 
 from contextlib import closing
-from importlib import import_module
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -27,7 +26,3 @@ def test_storage_ports_read_their_bound_database():
             assert port.read("sample").iloc[0] == value
             assert port.read_many(["sample"]).iloc[0, 0] == value
             assert port.series_map(["sample"])["sample"].iloc[0] == value
-        for name in ("read", "write", "metadata_maintenance"):
-            assert import_module(f"datahub.fin.{name}") is import_module(f"datahub.core.{name}")
-        from datahub.fin import read
-        assert read("sample", path=Path(ports[0].db_path)).iloc[0] == 11

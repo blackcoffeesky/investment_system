@@ -38,7 +38,7 @@ service/        app.py registry.py ops/(状态机) templates/(共享骨架)
 |---|---|
 | **service 内部**（状态机、app、路由） | 必须走 `service_port_factory`：`ctx.services["datahub"]`、`request.app.state.services["causual"]` |
 | **模块内部**（causual 想用 datahub） | 可以直接 `from datahub.port import get_port` |
-| **任何地方** | ❌ 不许 import 别的模块的内部实现（`datahub.fin.read` 之类） |
+| **任何地方** | ❌ 不许 import 别的模块的内部实现（`datahub.core.read` 之类） |
 
 命令行入口是例外中的例外：`causual/causual_core/cli.py` 可以直接用 `datahub.port`，
 因为它不在 service 里跑，没有 `Context`。
@@ -113,7 +113,7 @@ app._manager()          → 复用 app.state.services（不再自建）
 | `fresh=True` | 跳过命中检查，仍做构建前后的版本核对 |
 
 **为什么用 `data_version`**：它随**别的连接/进程的提交**递增，回滚不变；
-本进程的写入走的是另一个连接（`datahub.fin.read` 的连接），所以同样能被观察到。
+本进程的写入走的是另一个连接（`datahub.core.read` 的连接），所以同样能被观察到。
 实测：第二个连接看到 `2 → 3 → 4`；`BEGIN/INSERT/ROLLBACK` 后版本不变。
 
 **读取流程**（构建在锁外，发布前复核版本）：
@@ -291,7 +291,7 @@ cards.generate(asset, panel, date=date, state=view, freshness=rows)
 ## 8. 关键约束
 
 1. **模块不 import 别的模块的内部实现**；对外只用 `<module>/port.py`
-2. **service 内部必须通过 `ServiceBag` 拿端口**，不许 `from datahub.fin import ...`
+2. **service 内部必须通过 `ServiceBag` 拿端口**，跨模块访问通过公开端口
 3. **页面加载不写库**：`Manager.__init__` 只读快照，恢复只在启动和 `run()`
 4. **长任务不上 HTTP 线程**：起后台线程，页面轮询 `ops_run_log`
 5. **消息结构不动**：展示层可按 `(state, level)` 分组折叠，但 `Message` 仍是 `(key, period)` 粒度

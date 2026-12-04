@@ -211,7 +211,7 @@ regime（状态） / signal（边） / narrative（卡片）
 
 ### 4.3 派生列（数据层现算，不落表）
 
-这七列**全部由数据层算好**（`datahub/fin/derive.py` 的 `DERIVED` 注册表），
+这七列**全部由数据层算好**（`datahub/derive.py` 的 `DERIVED` 注册表），
 adapter 落成面板列；causual 只读列，不再自己算：
 
 | 列 | 算法 |
@@ -233,7 +233,7 @@ adapter 落成面板列；causual 只读列，不再自己算：
 | `DataPort.dividend_yield()` / `DataPort.breadth()` | 数据层专用方法 | `DERIVED` 注册表里的普通条目 |
 
 > **改标识符前先全仓 grep。** 裸码（`510300`）与带前缀（`sh510300`）混用，会让按字符串匹配的
-> 派生列**整体消失且不报错**；归一逻辑只有一份，在 `datahub/fin/derive.py` 的 `bare_code`
+> 派生列**整体消失且不报错**；归一逻辑只有一份，在 `datahub/derive.py` 的 `bare_code`
 > （分组知识归数据层），causual 不碰代码格式。`tests/causual/test_causual_panel_derived.py`
 > 盯着"列还在不在、新不新鲜"。
 
@@ -243,10 +243,10 @@ adapter 落成面板列；causual 只读列，不再自己算：
 ### 4.4 更新数据
 
 ```bash
-python -m datahub.fin.update                       # 自动源（FRED / akshare / CFTC / XAUS / WTM）
+python -m datahub.update                       # 自动源（FRED / akshare / CFTC / XAUS / WTM）
 python -m datahub.intake wgc <xlsx> --load     # 手工源：WGC 季报
 python -m datahub.intake wgc_etf <xlsx> --load # 手工源：WGC ETF 月报
-python -m datahub.fin.check                        # 完整性（按交易日历判缺）
+python -m datahub.check                        # 完整性（按交易日历判缺）
 ```
 
 ### 4.5 已知数据问题
@@ -474,8 +474,8 @@ python -m causual.causual_core.cli daily --asset ashare
 python -m causual.causual_core.cli daily --asset gold
 
 # 数据（在 datahub 里）
-python -m datahub.fin.update
-python -m datahub.fin.check
+python -m datahub.update
+python -m datahub.check
 
 # 维护
 python -m causual.causual_core.cli regime --asset ashare   # 重拟状态模型
@@ -496,7 +496,7 @@ python -m causual.causual_core.cli audit  --asset ashare   # 方向一致性审�
 | `datahub/sources/manual/equity_fin_monthly.csv` | 人行社融表解析后导出 | 手工追加行 |
 
 `data/manual/structural_state.csv` 是结构层的定性判断来源（文本、不入库），**当前未录入**；
-其余早年手工数据（`cb_gold_monthly.csv` 等）已迁进数据层 `datahub/fin/intake/`，本模块不再读文件。
+其余早年手工数据（`cb_gold_monthly.csv` 等）已迁进数据层 `datahub/intake.py`，本模块不再读文件。
 
 ---
 

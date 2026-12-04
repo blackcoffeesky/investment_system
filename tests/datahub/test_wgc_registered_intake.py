@@ -182,7 +182,7 @@ def test_wgc_web_upload_and_legacy_cli_use_registered_pipeline():
                    DATAHUB_TEST="1", PYTHONIOENCODING="utf8")
         before = cli_db.read_bytes()
         for mode in ("--dry-run", "--load"):
-            result = subprocess.run([sys.executable, "-m", "datahub.fin.intake", "wgc_etf", str(raw), mode],
+            result = subprocess.run([sys.executable, "-m", "datahub.intake", "wgc_etf", str(raw), mode],
                                     env=env, capture_output=True, encoding="utf8", timeout=30)
             assert result.returncode == 0, (result.stdout, result.stderr)
             if mode == "--dry-run":

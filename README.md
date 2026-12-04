@@ -54,7 +54,7 @@ datahub（表 / 派生量）  →  shared/adapter.get_data(Panel)  →  DataFram
 
 ```
 原语（diff_bp / rolling_z …）              → shared/utils/data_processing
-通用业务派生（breadth / etf_dispersion …）   → datahub/fin/derive.py 的 DERIVED 注册表
+通用业务派生（breadth / etf_dispersion …）   → datahub/derive.py 的 DERIVED 注册表
 资产专属特征                                 → state_layer/state_assets/<asset>/features.py
 ```
 

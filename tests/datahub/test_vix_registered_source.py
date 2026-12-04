@@ -15,7 +15,7 @@ import pandas as pd
 from datahub import registration
 from datahub.core.schema import DATA_DDL
 from datahub import update
-from datahub.fin.sources.other import fred
+from datahub.sources.api.fred import fred
 from datahub.intake import IntakeError, run_source
 
 PARAMS = {"start": "2024-06-01", "end": "2024-06-30"}

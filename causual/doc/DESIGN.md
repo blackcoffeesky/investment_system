@@ -362,11 +362,11 @@ estimators 逐边重估 → causual/data/snapshots/{asset}/edges_YYYYMMDD.json
 ### 6.4 数据更新（在 datahub 里）
 
 ```bash
-python -m datahub.fin.update      # 日更
-python -m datahub.fin.check       # 完整性检查
+python -m datahub.update      # 日更
+python -m datahub.check       # 完整性检查
 ```
 
-手工源走 `python -m datahub.fin.intake <source> <raw 文件>`（当前支持 `wgc` / `wgc_etf`）。
+手工源走 `python -m datahub.intake <source> <raw 文件>`（当前支持 `wgc` / `wgc_etf`）。
 causual 侧**没有任何取数命令**——`causual_assets/*.fetch` 这类入口不存在。
 
 ---

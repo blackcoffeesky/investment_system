@@ -23,7 +23,6 @@ datahub/
 ├── __init__.py      ROOT / DB_PATH / __version__
 ├── port.py          DataPort —— 其他模块只准通过它拿数据（AGENTS §2①）
 ├── core/            conn.py（连接与事务） schema.py（DDL + 老库补列） errors.py
-├── fin/             金融数据：read / update / sources / check / intake
 └── web/             /data 页（表清单 + 手工录入）
 ```
 
@@ -114,7 +113,8 @@ NULL**。`csi_all` 的源只回 5 列，于是每次刷新都把 `amount`/`turno
 ## 5. 读接口（唯一对外暴露的部分）
 
 ```python
-from datahub.fin import read, metadata, tables, run_check, missing
+from datahub.core.read import read, metadata, tables
+from datahub.check import run as run_check, missing_table as missing
 
 tables()                        # 表名列表（= metadata 里登记过的表）
 metadata()                      # name/display/freq/unit/start/end/n_rows/note/
@@ -127,16 +127,14 @@ run_check()                     # 完整性检查，空 = 通过
 missing()                       # 已人工确认的正常缺口
 ```
 
-注意**不要**写 `from datahub.fin import check`：`check` 是子模块名，
-`datahub/fin/__init__.py` 里已把它换成 `run_check` / `missing` 两个函数名。
 
 派生量（不落表、现算）：
 
 ```python
-from datahub.fin.derive import breadth
+from datahub.derive import breadth
 breadth("2026-11-10", "2026-11-10")   # 市场宽度：adv/dec/flat/limit_up/limit_down/total
 
-from datahub.fin.derive import dividend_yield
+from datahub.derive import dividend_yield
 dividend_yield()   # 年度股息率（%）：yield_mcap_weighted / yield_median / n_stocks
 dividend_yield(year=2025, asof="2025-06-30")  # 年中截止，包含当日
 ```
@@ -183,7 +181,7 @@ port.series_map(["breadth"], start="2025-01-01", end="2025-12-31")
 port.series_map(["dividend_yield"])   # → {"dividend_yield:yield_mcap_weighted": …}
 ```
 
-派生量注册在 `datahub/fin/derive.py` 的 `DERIVED`（不落表、不进 metadata），
+派生量注册在 `datahub/derive.py` 的 `DERIVED`（不落表、不进 metadata），
 区间型派生量遵守窗口切片规则。市值截面要求 `end`，`start` 可省略或等于 `end`。
 
 现有 10 个派生量：`market_cap` / `breadth` / `dividend_yield` / `etf_group_shares` /
@@ -229,7 +227,7 @@ API 来源按提供方声明在 `datahub/sources/api/`。当前计划更新清�
 `tables()` = **40** 张表；`DERIVED` = **9** 条派生量。
 
 提供方模块导出 `DECLARATIONS`。日更按统一注册顺序执行带 `schedule` 的来源。
-`--only` 按表选择，多表来源一次获取。旧命令 `python -m datahub.fin.update` 转发到新入口。
+`--only` 按表选择，多表来源一次获取。
 `--backfill stock_daily` 仍由日更获取函数补历史并取快照，结果作为一批提交。
 `--backfill adj_factor` 使用来源回调分批提交，当前提供方按 200 只触发回调。
 
@@ -286,7 +284,7 @@ python -m datahub.intake wgc_etf <xlsx> --dry-run
 python -m datahub.intake wgc_etf <csv> --kind standard --load
 ```
 
-旧命令 `python -m datahub.fin.intake` 和 `python -m datahub.imports` 都转发到同一流程。`--dry-run` 仅显示差异。默认
+`--dry-run` 仅显示差异。默认
 预览写出差异 CSV，`--load` 在同一个事务写业务表和 metadata，再写出差异 CSV。
 若数据库已提交、CSV 写出失败，CLI 显示实际行数并返回退出码 3。
 
@@ -379,11 +377,11 @@ find_gaps("stock_daily", lookback=None, max_age_days=None, today=None, path=None
 ## 11. long 表的读法
 
 `long` 用于"标的是数据而不是结构"的场景（五千只股票没法一列一只）。
-schema 登记在 `datahub/fin/read.py` 的 `LONG_SCHEMAS` / `STATIC_SCHEMAS`，建表按登记来。
+schema 登记在 `datahub/core/read.py` 的 `LONG_SCHEMAS` / `STATIC_SCHEMAS`，建表按登记来。
 
 ```python
-from datahub.fin import read_long
-from datahub.fin.read import pivot        # 注意：pivot 在 read 模块里，不在包级
+from datahub.core.read import read_long
+from datahub.core.read import pivot        # 注意：pivot 在 read 模块里，不在包级
 
 df = read_long("stock_daily", start="2026-01-01", codes=["000001"])
 wide = pivot(df, "close")                 # long → 日期 × 代码

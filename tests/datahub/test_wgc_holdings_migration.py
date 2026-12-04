@@ -80,10 +80,10 @@ def test_wgc_holdings_web_cli_port_and_source_share_the_import():
                                   files={"file": ("holdings.csv", b"date,value\n")})
             assert invalid.status_code == 400
 
-        paths = [root / f"{name}.sqlite" for name in ("cli", "compat", "port", "source")]
+        paths = [root / f"{name}.sqlite" for name in ("cli", "port", "source")]
         for path in paths:
             copyfile(seed, path)
-        for entry, db in zip(("datahub.intake", "datahub.fin.intake"), paths):
+        for entry, db in zip(("datahub.intake",), paths):
             (root / "sitecustomize.py").write_text(
                 "from pathlib import Path\n"
                 "from datahub import registration\n"
@@ -105,10 +105,10 @@ def test_wgc_holdings_web_cli_port_and_source_share_the_import():
                     assert "2 行" in result.stdout
 
         with patch.object(cli, "CLEAN_DIR", root / "port-exports"):
-            report = DataPort(paths[2]).run_intake("wgc", str(raw))
+            report = DataPort(paths[1]).run_intake("wgc", str(raw))
             assert report.success and report.written == report.parsed == 2
         report = run_source("wgc", "business", params={"path": raw}, mode="commit",
-                            registry=original(targets={"business": paths[3]}))
+                            registry=original(targets={"business": paths[2]}))
         assert report.written == {"cb_holdings": 2}
         assert all(_snapshot(db) == _snapshot(web_db) for db in paths)
         rows, metadata, sync = _snapshot(web_db)

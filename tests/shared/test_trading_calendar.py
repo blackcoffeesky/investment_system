@@ -1,6 +1,6 @@
 """`shared.utils.trading_calendar` 的单元测试。
 
-从 `datahub/fin/check.py` 搬出来（2026-11-22），顺手补了两个它一直没测到的边界：
+从 `原完整性检查模块` 搬出来（2026-11-22），顺手补了两个它一直没测到的边界：
 
 1. `expected_periods` 的四种频率 + `market="NONE"`（不挂交易日历）
 2. `last_closed_trading_day` 的四种时刻：周末 / 盘中 / 收盘后 / 非交易日

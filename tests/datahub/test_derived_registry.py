@@ -1,7 +1,7 @@
 """派生量注册表 + 窗口不变量。
 
 2026-11-16 起派生量（`breadth` / `dividend_yield`）注册在
-`datahub/fin/derive.DERIVED`，并且**自己能处理窗口**：`func(start, end)` 恒等于
+`datahub/derive.DERIVED`，并且**自己能处理窗口**：`func(start, end)` 恒等于
 `func()` 再 `.loc[start:end]`。`series_map` 见到注册表里的名字就现算，
 形态和普通表完全同构（`{名:列: Series}`）——调用方分不出哪个是算出来的。
 

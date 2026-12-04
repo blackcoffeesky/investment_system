@@ -31,7 +31,7 @@ def build_services() -> ServiceBag:
     from shared.adapter import freshness as _freshness
     from shared.adapter import get_data as _get_data
 
-    # **版本与面板必须同源**：adapter 读的是 `datahub.fin.read` 里的 `DB_PATH`，
+    # **版本与面板必须同源**：adapter 读的是 `datahub.core.read` 里的 `DB_PATH`，
     # 这里把同一个路径交给 PanelService 做 `PRAGMA data_version` 观察。
     # 若将来 DataPort 用自定义库路径，这里要一起传，否则缓存永远"看起来有效"。
     bag: dict[str, Any] = dict(ports())

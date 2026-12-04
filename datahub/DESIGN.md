@@ -70,8 +70,6 @@ datahub/
 │   ├── read.py            表读取、列类型及 pivot
 │   ├── write.py           writer、单值差异与持仓写入
 │   └── metadata_maintenance.py  新表登记和覆盖范围刷新
-├── fin/                   旧命令、旧 Python 路径和便捷导出
-├── imports.py             旧文件导入命令转发
 └── web/
     └── routes.py          /data 页（表清单 + 手工录入），经 port 取数
 ```
@@ -92,22 +90,17 @@ datahub/
 | `sources/api/fuyao.py` | 同花顺：`stock_daily` 日更/补历史、`finances`、`adj_factor`（**所有 fuyao 调用只走它**） | `sources/__init__` / intake |
 | `sources/guard.py` | `write_guard()`：四条写库闸（今天 / 已收盘 / 是交易日 / 库里没有更新） | `fuyao` / 将来的快照源 |
 | `sources/csv_files.py` | 从 `sources/manual/` 读取两个日更 CSV 的临时兼容入口 | registration |
-| `fin/sources/other.py` | 旧来源的 Python 导入路径 | 旧调用方 |
 | `update.py` | 直接消费统一注册，日更逐表提交、回填逐批提交 | DataPort / CLI |
 | `core/metadata_maintenance.py` | 业务表登记和 metadata 刷新，事务由入口控制 | update / intake |
 | `sources/api/fred.py` | FRED 客户端与序列声明，含 VIX 标准输入 | registration / 日更调度清单 |
 | `sources/api/{cftc,world_tension,xaus}.py` | 各提供方 API 获取与声明 | registration / 日更调度清单 |
 | `sources/api/_http.py` | World Tension Meter 与 XAUS 的 HTTP 请求和错误处理 | 各 JSON API 来源 |
-| `fin/update.py` | 旧命令和 Python 更新入口转发 | 既有脚本 |
 | `check/coverage.py` | `data_health` / `freshness` 读取覆盖与新鲜度 | DataPort |
 | `check/integrity.py` | `run` 扫描完整性，`find_gaps` 提供原始缺口事实 | `fin.run_check` / Fuyao / CLI |
 | `check/acknowledgements.py` | 查询、登记和匹配已确认的缺口 | `fin.missing` / 完整性扫描 / CLI |
 | `sources/retry.py` | `classify_error` / `call_with_retry`（transient 才重试） | `update` |
-| `fin/sources/share_events.py` | 股本变动事件：`to_prefixed` / `normalize_events` / `shares_history_events`（**口径只此一份**） | intake / `sources/__init__` |
-| `fin/intake/shares.py` | 首次回填：`data/股本数据/*.csv` → `shares_history` | 人 |
 | `derive.py` | 派生量现算，年度股息率复用按取价日匹配股本的市值计算 | port / 脚本 |
 | `core/write.py` | **所有表写入的实现**：`write_multi` / `write_long` / `write_static` / `write_eav`（**接收连接、不提交**）+ 抓取前独立初始化 `ensure_tables`+ 服务层入口 `upsert_single` / `write_frame`（自有事务） | `update` / `intake` / `web/routes.py` |
-| `fin/intake/` | 旧文件导入 CLI 和 Python 兼容路径 | 既有脚本 |
 | `parsers/wgc_etf.py` | WGC ETF XLSX 解析及解析器声明 | 注册导入 / 旧 CLI |
 | `core/write.py` | 单值差异比较、持仓写入与 metadata 同事务刷新 | WGC / VIX / AkShare |
 | `web/routes.py` | `/data` 页：清单 + 上传 + 录一个数 | `service.registry` |
@@ -209,7 +202,7 @@ python -m datahub.check
 ### 5.4 消费方
 
 ```
-from datahub.fin import read
+from datahub.core.read import read
 s = read("vix")               # Series
 d = read("csi_all")           # DataFrame
 ```
@@ -984,4 +977,4 @@ python -m datahub.update --only shares_history             # ✗ 静默跳过
 
 存储实现集中在 `core/`，独立加载 SQLite 和表结构。DataPort 的读方法使用自身绑定库。日更、回填和文件导入分别拥有提交事务。
 
-检查入口位于 `check/`，保留旧 check 命令。派生注册位于 `derive.py`，通过 core 连接读取数值。获取重试在 `sources/retry.py`。
+检查入口位于 `check/`，派生注册位于 `derive.py`，通过 core 连接读取数值。获取重试在 `sources/retry.py`。
