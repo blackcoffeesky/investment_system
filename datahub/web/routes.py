@@ -90,7 +90,7 @@ async def upload(request: Request, source: str = Form(...),
     if not raw.lower().endswith((".xlsx", ".xls", ".csv")):
         raise HTTPException(400, "只接受 .xlsx / .xls / .csv")
     if kind not in registry.datasets[file_source.dataset].inputs or (kind == "standard" and not raw.lower().endswith(".csv")):
-        raise HTTPException(400, "标准输入只支持 WGC ETF 的 CSV 文件")
+        raise HTTPException(400, "所选来源不支持此格式，标准输入须为 CSV")
 
     blob = await file.read()
     if len(blob) > MAX_UPLOAD_MB * 1024 * 1024:
@@ -100,21 +100,17 @@ async def upload(request: Request, source: str = Form(...),
     target = RAW_DIR / raw
     target.write_bytes(blob)
 
-    from datahub.intake import COMMITTED_ARTIFACT_FAILED, main as intake_main
+    from datahub.intake import COMMITTED_ARTIFACT_FAILED, run_report
 
-    argv = [source, str(target), "--kind", kind]
-    if load == "1":
-        argv.append("--load")
-    try:
-        code = intake_main(argv, origin="manual_upload", registry=registry)
-    except SystemExit as e:              # argparse 出错时
-        raise HTTPException(400, f"解析失败：{e}") from e
+    code, written, _ = run_report(source, str(target), load=load == "1", kind=kind,
+                                  origin="manual_upload", registry=registry)
     if code == COMMITTED_ARTIFACT_FAILED:
         return {"message": "数据库已提交，clean CSV 写出失败，详见服务器日志"}
     if code:
         raise HTTPException(400, f"入库失败（退出码 {code}），到服务器日志看原因")
 
-    return RedirectResponse("/data?only=manual", status_code=303)
+    return RedirectResponse("/data?only=manual", status_code=303,
+                            headers={"X-DataHub-Written": str(written)})
 
 
 @router.post("/data/manual")

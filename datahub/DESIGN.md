@@ -978,3 +978,6 @@ python -m datahub.update --only shares_history             # ✗ 静默跳过
 存储实现集中在 `core/`，独立加载 SQLite 和表结构。DataPort 的读方法使用自身绑定库。日更、回填和文件导入分别拥有提交事务。
 
 检查入口位于 `check/`，派生注册位于 `derive.py`，通过 core 连接读取数值。获取重试在 `sources/retry.py`。
+
+`manual_monthly.py` 声明两个标准导入数据集。股票融资接受月初和月末，内部人净增持接受月末。
+数据与 metadata 同事务提交，差异比较按日期，覆盖时不删除未提供的历史；不推进日更同步或整轮状态。

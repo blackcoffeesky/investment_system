@@ -103,7 +103,9 @@ class Registry:
             form = source.file_import
             assert form is not None
             for table in self.datasets[source.dataset].tables:
-                hints[table] = f"{form.note}；需手工导入：python -m datahub.intake {key} <xlsx> --load"
+                dataset = self.datasets[source.dataset]
+                args = "<csv> --kind standard" if dataset.inputs == ("standard",) else "<xlsx>"
+                hints[table] = f"{form.note}；需手工导入：python -m datahub.intake {key} {args} --load"
         return hints
 
     def scheduled_sources(self) -> Iterable[tuple[Source, Dataset, Schedule]]:
@@ -141,6 +143,7 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
                   parsers: Iterable[Parser] | None = None) -> Registry:
     """装配并校验数据集、目标库、源与解析器之间的引用。"""
     from datahub.parsers import wgc_etf, wgc_holdings
+    from datahub.manual_monthly import DECLARATIONS as MONTHLY
 
     paths = {key: Path(path) for key, path in
              ({BUSINESS_TARGET: DB_PATH} if targets is None else targets).items()}
@@ -148,11 +151,15 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
 
     declarations = api_declarations() + CSV_DECLARATIONS if datasets is None or sources is None else ()
     files = (wgc_holdings, wgc_etf)
-    ds = _index((*(file.DATASET for file in files), *(d for d, _ in declarations))
+    ds = _index((*(file.DATASET for file in files), *(d for d, _ in declarations if d.id not in {item.id for item, _ in MONTHLY}), *(d for d, _ in MONTHLY))
                 if datasets is None else datasets)
     src = _index((*(file.SOURCE for file in files), *(s for _, s in declarations))
                  if sources is None else sources)
     if sources is None:
+        from dataclasses import replace
+
+        for _, form_source in MONTHLY:
+            src[form_source.id] = replace(src[form_source.id], file_import=form_source.file_import)
         ordered = {key: src.pop(key) for key in _UPDATE_ORDER}
         src = {**ordered, **src}
     ps = _index((file.PARSER for file in files) if parsers is None else parsers)

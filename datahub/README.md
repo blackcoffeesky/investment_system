@@ -392,3 +392,7 @@ wide = pivot(df, "close")                 # long → 日期 × 代码
 **上层别直接调**——那等于把装配做两遍。
 
 `freq="SPARSE"` 的表（事件表、份额快照）不做逐日缺口检查，只看是否很久没更新。
+
+股票融资月度增量和内部人净增持可用 `python -m datahub.intake <表名> <csv> --kind standard --load`
+或 Web 上传的「标准 CSV」。省略 `--load` 预览，`--dry-run` 只显示差异。两表接受
+`date,value` 和以 # 开头的注释。数值为亿元，日期按原标签保留，重复日期和非有限值会被拒绝。

@@ -41,7 +41,7 @@ def _parse(registry: Registry, dataset_id: str, kind: str, content: Any,
             raise ValueError("标准输入无需解析器")
         if input_format == "csv":
             stream = BytesIO(content) if isinstance(content, bytes) else content
-            return pd.read_csv(stream, encoding="utf-8-sig", dtype={"date": str})
+            return pd.read_csv(stream, encoding="utf-8-sig", comment="#", dtype={"date": str})
         if input_format is not None:
             raise ValueError(f"未知标准格式：{input_format}")
         return content
@@ -213,7 +213,7 @@ def main(argv: list[str] | None = None, *, origin: str = "manual_cli",
     ap.add_argument("--load", action="store_true", help="解析后写入数据库")
     ap.add_argument("--dry-run", action="store_true", help="只解析、不写 clean")
     ap.add_argument("--kind", choices=("raw", "standard"), default="raw",
-                    help="输入类型（WGC ETF 可使用标准 CSV）")
+                    help="输入类型（按注册数据集选择）")
     a = ap.parse_args(argv)
     return run(a.source, a.raw, load=a.load, dry_run=a.dry_run, kind=a.kind, origin=origin, registry=registry)
 
