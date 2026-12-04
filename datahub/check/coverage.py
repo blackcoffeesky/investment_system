@@ -280,6 +280,8 @@ def data_health(today: "str | pd.Timestamp | None" = None,
             else:
                 item.update(empty=True, stale=True, overdue=True, level="alarm",
                             text=f"{name} 没有 metadata 记录（未建表或丢了登记）")
+                if category == "manual":
+                    item["text"] += f"（{manual[name]}）"
             out.append(item)
             continue
 
@@ -314,8 +316,10 @@ def data_health(today: "str | pd.Timestamp | None" = None,
                 item["text"] = f"{name} 的频率 {freq!r} 没有'该有'的定义"
                 out.append(item)
                 continue
-            behind = max(0, (expect - actual).days)
-            stale = bool(actual < expect)
+            # 手工月表可用月初或月末标记同一观测期，展示仍用库中的原日期。
+            covered_through = actual + pd.offsets.MonthEnd(0) if freq == "M" and category == "manual" else actual
+            behind = max(0, (expect - covered_through).days)
+            stale = bool(covered_through < expect)
             if freq == "D":
                 # 日频的"该有"就是今天，但**今天还没跑**不是逾期。
                 #

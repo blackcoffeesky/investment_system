@@ -30,6 +30,17 @@ def test_standard_monthly_import_is_atomic_and_updates_coverage():
                     assert exc.stage == "validate"
                 else:
                     raise AssertionError("invalid value accepted")
+            for invalid_csv in (
+                f"date,value\n{day},1\n{day},2\n",
+                "date,value\n2026-10-15,1\n",
+            ):
+                try:
+                    submit(table, "business", kind="standard", format="csv",
+                           content=invalid_csv.encode(), provenance={}, registry=registry)
+                except IntakeError as exc:
+                    assert exc.stage == "validate"
+                else:
+                    raise AssertionError("invalid date accepted")
             with closing(sqlite3.connect(path)) as con, con:
                 assert con.execute("SELECT freq, unit, lag_days, end_date FROM metadata WHERE name=?",
                                    (table,)).fetchone() == ("M", "亿元", 15, day)
@@ -45,3 +56,39 @@ def test_standard_monthly_import_is_atomic_and_updates_coverage():
             with closing(sqlite3.connect(path)) as con, con:
                 assert con.execute(f"SELECT value FROM {table}").fetchone() == (-4.0,)
                 con.execute(f"DROP TRIGGER fail_{table}")
+
+
+def test_retired_csv_sources_remain_visible_as_manual_coverage():
+    from datahub.check import data_health
+    from datahub.core.schema import DATA_DDL
+    from datahub.update import run
+
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "coverage.sqlite"
+        registry = load_registry(targets={"business": path})
+        names = ("equity_fin_monthly", "insider_net")
+        with closing(sqlite3.connect(path)) as con, con:
+            con.executescript(DATA_DDL)
+
+        def health(day):
+            return {item["table"]: item for item in data_health(today=day, path=path)}
+
+        for name in names:
+            entry = health("2026-11-25")[name]
+            assert entry["category"] == "manual" and entry["missing_meta"]
+            assert "--kind standard" in entry["text"]
+            try:
+                run(only=[name], dry_run=True, registry=registry)
+            except ValueError as exc:
+                assert f"datahub.intake {name} <csv> --kind standard" in str(exc)
+            else:
+                raise AssertionError("manual source remained scheduled")
+
+        for name, day in zip(names, ("2026-10-01", "2026-10-31")):
+            submit(name, "business", kind="standard", format="csv", mode="commit",
+                   content=f"date,value\n{day},1\n".encode(), registry=registry, provenance={})
+            entry = health("2026-11-25")[name]
+            assert entry["category"] == "manual" and entry["level"] == "ok"
+            assert entry["actual"] == day
+            overdue = health("2026-12-25")[name]
+            assert overdue["overdue"] and "--kind standard" in overdue["text"]

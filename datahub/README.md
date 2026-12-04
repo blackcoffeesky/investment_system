@@ -221,8 +221,7 @@ python -m datahub.update --only stock_daily     # 收盘后跑
 会自动重试 2 次（1s/3s）；仍失败则明细里标 `kind`，`report.all_transient` 汇总给上层——
 service 据此把"全是临时网络问题"的失败降级成 warn。见 DESIGN §27。
 
-API 来源按提供方声明在 `datahub/sources/api/`。当前计划更新清单包含 31 条 API 来源和
-2 条本地 CSV。可通过 `datahub.registration.load_registry().sources` 查来源、参数与节奏，
+API 来源按提供方声明在 `datahub/sources/api/`。当前计划更新清单包含 31 条 API 来源。可通过 `datahub.registration.load_registry().sources` 查来源、参数与节奏，
 通过注册项的 `dataset` 查目标表。数据集声明了导入规则才接受独立导入。
 `tables()` = **40** 张表；`DERIVED` = **9** 条派生量。
 
@@ -288,8 +287,7 @@ python -m datahub.intake wgc_etf <csv> --kind standard --load
 预览写出差异 CSV，`--load` 在同一个事务写业务表和 metadata，再写出差异 CSV。
 若数据库已提交、CSV 写出失败，CLI 显示实际行数并返回退出码 3。
 
-- `sources/manual/` 和 `sources/csv_files.py` 是两个日更 CSV 的临时兼容入口。
-  标准导入和覆盖检查通过、部署脚本迁完后，再移除这两条文件来源。
+- 旧运行时输入归档于 `datahub/archive/manual_csv/`，这两项改用标准导入。
 - `data/imports/raw/` 保存本地原文件和 Web 上传，Git 忽略该目录。
 - `datahub/exports/` 保存央行储备与 ETF 的差异 CSV。只有新增或修订才会进入导出。
 - `datahub/archive/` 保存退役表快照和比较材料。

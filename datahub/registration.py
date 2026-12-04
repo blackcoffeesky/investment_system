@@ -25,6 +25,7 @@ class Dataset:
                           dict[str, pd.DataFrame]] | None = None
     write: Callable[[sqlite3.Connection, dict[str, pd.DataFrame]], dict[str, int]] | None = None
     inputs: tuple[str, ...] = ()
+    file_import: FileImport | None = None
 
 
 @dataclass(frozen=True)
@@ -84,24 +85,34 @@ class Parser:
 
 
 @dataclass(frozen=True)
+class FileOption:
+    id: str
+    dataset: str
+    file_import: FileImport
+    parser_id: str | None = None
+
+
+@dataclass(frozen=True)
 class Registry:
     datasets: Mapping[str, Dataset]
     sources: Mapping[str, Source]
     parsers: Mapping[str, Parser]
     targets: Mapping[str, Path]
 
-    def file_sources(self) -> dict[str, Source]:
-        return {key: source for key, source in self.sources.items() if source.file_import is not None}
+    def file_sources(self) -> dict[str, FileOption]:
+        options = {key: FileOption(key, source.dataset, source.file_import, source.parser_id)
+                   for key, source in self.sources.items() if source.file_import is not None}
+        options.update({key: FileOption(key, key, dataset.file_import)
+                        for key, dataset in self.datasets.items() if dataset.file_import is not None})
+        return options
 
     def file_labels(self) -> dict[str, str]:
-        return {key: source.file_import.label for key, source in self.sources.items()
-                if source.file_import is not None}
+        return {key: option.file_import.label for key, option in self.file_sources().items()}
 
     def file_hints(self) -> dict[str, str]:
         hints = {}
         for key, source in self.file_sources().items():
             form = source.file_import
-            assert form is not None
             for table in self.datasets[source.dataset].tables:
                 dataset = self.datasets[source.dataset]
                 args = "<csv> --kind standard" if dataset.inputs == ("standard",) else "<xlsx>"
@@ -120,7 +131,7 @@ _UPDATE_ORDER = (
     "gold_cny", "gold_open_interest", "gold_cot_net_long", "margin_balance",
     "cpi_yoy", "ppi_yoy", "pmi", "cn_money", "retail_sales", "retail_sales_mom",
     "industrial_yoy", "exports_yoy", "stock_market_cap", "gold_cpi_surprise",
-    "equity_fin_monthly", "insider_net", "etf_shares", "company", "stock_daily",
+    "etf_shares", "company", "stock_daily",
     "adj_factor", "finances",
 )
 
@@ -147,19 +158,13 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
 
     paths = {key: Path(path) for key, path in
              ({BUSINESS_TARGET: DB_PATH} if targets is None else targets).items()}
-    from datahub.sources.csv_files import CSV_DECLARATIONS
-
-    declarations = api_declarations() + CSV_DECLARATIONS if datasets is None or sources is None else ()
+    declarations = api_declarations() if datasets is None or sources is None else ()
     files = (wgc_holdings, wgc_etf)
-    ds = _index((*(file.DATASET for file in files), *(d for d, _ in declarations if d.id not in {item.id for item, _ in MONTHLY}), *(d for d, _ in MONTHLY))
+    ds = _index((*(file.DATASET for file in files), *(d for d, _ in declarations), *MONTHLY)
                 if datasets is None else datasets)
     src = _index((*(file.SOURCE for file in files), *(s for _, s in declarations))
                  if sources is None else sources)
     if sources is None:
-        from dataclasses import replace
-
-        for _, form_source in MONTHLY:
-            src[form_source.id] = replace(src[form_source.id], file_import=form_source.file_import)
         ordered = {key: src.pop(key) for key in _UPDATE_ORDER}
         src = {**ordered, **src}
     ps = _index((file.PARSER for file in files) if parsers is None else parsers)

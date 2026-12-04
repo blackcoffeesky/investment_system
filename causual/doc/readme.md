@@ -492,8 +492,8 @@ python -m causual.causual_core.cli audit  --asset ashare   # 方向一致性审�
 |---|---|---|
 | `data/imports/raw/ETF_Flows_*.xlsx` | WGC ETF 月报 | `python -m datahub.intake wgc_etf <file> --load` |
 | `data/imports/raw/` 下的 WGC 季报 | WGC 央行储备季报 | `python -m datahub.intake wgc <file> --load` |
-| `datahub/sources/manual/insider_net.csv` | 内部人净增持（东财导出） | 手工追加行 |
-| `datahub/sources/manual/equity_fin_monthly.csv` | 人行社融表解析后导出 | 手工追加行 |
+| `datahub/archive/manual_csv/insider_net.csv` | 内部人净增持（东财导出） | 通过 `datahub.intake --kind standard` 导入新 CSV |
+| `datahub/archive/manual_csv/equity_fin_monthly.csv` | 人行社融表解析后导出 | 通过 `datahub.intake --kind standard` 导入新 CSV |
 
 `data/manual/structural_state.csv` 是结构层的定性判断来源（文本、不入库），**当前未录入**；
 其余早年手工数据（`cb_gold_monthly.csv` 等）已迁进数据层 `datahub/intake.py`，本模块不再读文件。

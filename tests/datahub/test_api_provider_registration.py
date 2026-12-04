@@ -10,11 +10,11 @@ from datahub.registration import load_registry
 def test_all_scheduled_api_sources_project_without_opening_unconfigured_intake():
     registry = load_registry()
     scheduled = {source.id: (dataset, rule) for source, dataset, rule in registry.scheduled_sources()}
-    assert len(scheduled) == 33
-    assert list(scheduled)[25:31] == [
-        "gold_cpi_surprise", "equity_fin_monthly", "insider_net", "etf_shares", "company", "stock_daily",
+    assert len(scheduled) == 31
+    assert list(scheduled)[25:29] == [
+        "gold_cpi_surprise", "etf_shares", "company", "stock_daily",
     ]
-    assert all(registry.sources[key].method == "file" for key in ("equity_fin_monthly", "insider_net"))
+    assert all(key not in registry.sources for key in ("equity_fin_monthly", "insider_net"))
     assert {entry.id for entry in registry.datasets.values() if entry.inputs} == {
         "vix", "cn_money", "gold_etf_holdings", "cb_holdings", "equity_fin_monthly", "insider_net",
     }

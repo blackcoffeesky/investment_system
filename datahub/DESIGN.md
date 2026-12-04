@@ -89,7 +89,6 @@ datahub/
 | `sources/api/akshare.py` | akshare 的全部取数（含 `INDEX_ETFS` / `ALL_ETFS`） | `sources/__init__` |
 | `sources/api/fuyao.py` | 同花顺：`stock_daily` 日更/补历史、`finances`、`adj_factor`（**所有 fuyao 调用只走它**） | `sources/__init__` / intake |
 | `sources/guard.py` | `write_guard()`：四条写库闸（今天 / 已收盘 / 是交易日 / 库里没有更新） | `fuyao` / 将来的快照源 |
-| `sources/csv_files.py` | 从 `sources/manual/` 读取两个日更 CSV 的临时兼容入口 | registration |
 | `update.py` | 直接消费统一注册，日更逐表提交、回填逐批提交 | DataPort / CLI |
 | `core/metadata_maintenance.py` | 业务表登记和 metadata 刷新，事务由入口控制 | update / intake |
 | `sources/api/fred.py` | FRED 客户端与序列声明，含 VIX 标准输入 | registration / 日更调度清单 |
@@ -379,7 +378,7 @@ def xyz(start: str, end: str, *, table: str = "", **_) -> pd.Series | pd.DataFra
 
 `registration.load_registry()` 将目标 ID `business` 映射到默认库，测试可注入临时库。
 各提供方提供显式声明，`registration.api_declarations()` 装配。API 来源声明含目标集合、
-返回形状、参数、启用和冻结状态、事件节流与适用的回填入口。统一注册保留 33 条既有日更顺序，含两条本地 CSV。计划更新和覆盖检查直接读取这份声明。
+返回形状、参数、启用和冻结状态、事件节流与适用的回填入口。统一注册保留 31 条日更来源顺序。计划更新和覆盖检查直接读取这份声明。
 
 `Dataset` 声明允许目标和写入表。开放独立导入时再声明输入、校验器、差异规则与写入器。
 `Source` 声明目标数据集、

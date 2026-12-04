@@ -15,13 +15,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
-from datahub import registration, update
+from datahub import registration
 from datahub.core.schema import DATA_DDL
 from datahub import intake as cli
 from datahub.intake import run_source
 from datahub.parsers import wgc_holdings
 from datahub.port import DataPort
-from datahub.sources import csv_files
 from datahub.web import routes
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -136,25 +135,3 @@ def test_intake_load_rolls_back_rows_when_metadata_refresh_fails():
             with closing(sqlite3.connect(db)) as con, con:
                 con.execute("DROP TRIGGER reject_wgc_refresh")
             assert DataPort(db).run_intake("wgc", str(raw)).written == 2
-
-
-def test_daily_reads_both_relocated_csv_files():
-    names = ("equity_fin_monthly", "insider_net")
-    with TemporaryDirectory() as directory:
-        db = Path(directory) / "csv.sqlite"
-        registry = registration.load_registry(targets={"business": db})
-        expected = {}
-        for table in names:
-            source = registry.sources[table]
-            assert source.fetch is csv_files.manual_table
-            data = pd.read_csv(csv_files.CLEAN_DIR / f"{table}.csv", comment="#")
-            expected[table] = data[["date", "value"]].dropna().sort_values("date")
-        report = update.run(start="2000-01-01", end="2026-12-03", only=list(names), force=True,
-                            today="2026-12-03", registry=registry)
-        assert report["table"].tolist() == list(names)
-        assert report["status"].tolist() == ["ok", "ok"]
-        with closing(sqlite3.connect(db)) as con:
-            for table in names:
-                actual = pd.read_sql_query(f"SELECT date,value FROM {table} ORDER BY date", con)
-                frame = expected[table].loc[expected[table]["date"] <= "2026-12-03"].reset_index(drop=True)
-                pd.testing.assert_frame_equal(actual, frame, check_dtype=False, atol=1e-12, rtol=0)

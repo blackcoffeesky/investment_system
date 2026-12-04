@@ -137,11 +137,10 @@ class RegisteredRun(NamedTuple):
     parsed: int = 0
 
 
-def _run_registered(src: registration.Source, dataset: Dataset, path: Path, *, load: bool,
+def _run_registered(src: registration.FileOption, dataset: Dataset, path: Path, *, load: bool,
                     dry_run: bool, kind: str, origin: str, registry: Registry) -> RegisteredRun:
     table, = dataset.tables
     form = src.file_import
-    assert form is not None
     mode = "commit" if load and not dry_run else "preview"
     try:
         result = submit(dataset.id, registration.BUSINESS_TARGET, kind=kind, content=path,
