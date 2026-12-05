@@ -362,7 +362,7 @@ estimators 逐边重估 → causual/data/snapshots/{asset}/edges_YYYYMMDD.json
 ### 6.4 数据更新（在 datahub 里）
 
 ```bash
-python -m datahub.update      # 日更
+python -m datahub.sync      # 日更
 python -m datahub.check       # 完整性检查
 ```
 

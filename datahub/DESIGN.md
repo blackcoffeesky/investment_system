@@ -28,7 +28,7 @@
         │  registration.py      │  自动源注册表
         │  intake/ (parsers)     │  手工源解析
         └───────────┬────────────┘
-                    │  update.py / intake/cli.py
+                    │  sync.py / intake/cli.py
                     ▼
           datahub.sqlite
           ├── metadata   每个变量的元信息
@@ -41,7 +41,7 @@
               任何消费方
 ```
 
-**关键分界**：`sources/api/` 提供取数实现与来源声明，`update.py` 只负责"怎么写"。
+**关键分界**：`sources/api/` 提供取数实现与来源声明，`sync.py` 只负责"怎么写"。
 两者之间只有 `Series / DataFrame` 一种约定，没有别的情感纠葛。
 
 ---
@@ -64,7 +64,8 @@ datahub/
 ├── derive.py              派生计算与注册
 ├── pipeline.py            数据集解析、校验、差异与事务执行
 ├── intake.py              注册式获取、解析、校验、差异预览与事务提交
-├── update.py              按统一注册选源、日更、分批回填与报告
+├── sync.py                按统一注册选源、日更、分批回填与报告
+├── update.py              旧同步命令的转发入口
 ├── core/
 │   ├── conn.py            SQLite 连接、事务和测试库守卫
 │   ├── schema.py          DDL 与旧库迁移
@@ -90,7 +91,7 @@ datahub/
 | `sources/api/akshare.py` | akshare 的全部取数（含 `INDEX_ETFS` / `ALL_ETFS`） | `sources/__init__` |
 | `sources/api/fuyao.py` | 同花顺：`stock_daily` 日更/补历史、`finances`、`adj_factor`（**所有 fuyao 调用只走它**） | `sources/__init__` / intake |
 | `sources/guard.py` | `write_guard()`：四条写库闸（今天 / 已收盘 / 是交易日 / 库里没有更新） | `fuyao` / 将来的快照源 |
-| `update.py` | 直接消费统一注册，日更逐表提交、回填逐批提交 | DataPort / CLI |
+| `sync.py` | 直接消费统一注册，日更逐表提交、回填逐批提交 | DataPort / CLI |
 | `core/metadata_maintenance.py` | 业务表登记和 metadata 刷新，事务由入口控制 | update / intake |
 | `sources/api/fred.py` | FRED 客户端与序列声明，含 VIX 标准输入 | registration / 日更调度清单 |
 | `sources/api/{cftc,world_tension,xaus}.py` | 各提供方 API 获取与声明 | registration / 日更调度清单 |
@@ -163,7 +164,7 @@ datahub/
 ### 5.1 每天（自动源）
 
 ```
-python -m datahub.update
+python -m datahub.sync
   │
   ├─ for source, dataset, schedule in registry.scheduled_sources():
   │     obj = source.fetch(start=, end=, table=, **source.params)
@@ -248,7 +249,7 @@ d = read("csi_all")           # DataFrame
 
 - **列名与类型**在 `read.py` 的 `LONG_SCHEMAS` / `STATIC_SCHEMAS` 里，是唯一出处
   （`metadata.columns` 只有列名、没有类型，建表需要类型）
-- **写库**在 `update.py`：`pipeline` 调用 `Dataset.write_table`，事务内复用底层 writer
+- **写库**在 `sync.py`：`pipeline` 调用 `Dataset.write_table`，事务内复用底层 writer
 - `multi` 用于"列是写死的"场景；`long` 用于"标的是数据"（五千只股票没法一列一只）
 - **`code` 一律带市场前缀**：`sh600519` / `sz000001` / `bj920045`。
   `stock_daily`(1040 万行) / `adj_factor` / `etf_shares` 已从 Fuyao 的裸 6 位迁过来。
@@ -393,7 +394,7 @@ ID 和无效引用。手工原始文件按数据集和格式选择解析器，�
 有自然日期的表按请求截止日截窗。日更借用调用方的空闲 SQLite 连接，pipeline 只提交
 自己开启的逐表事务，连接仍由调用方关闭。`company` 和 `finances` 沿用各自的写入键，不按自然日截窗。
 上市日期只是静态属性，财报报告期沿用来源请求配置；指标值仍按文本保存。
-日更同步记录和轮末元数据由 `update.py` 维护。计划来源必须声明数据集校验和逐表 writer。
+日更同步记录和轮末元数据由 `sync.py` 维护。计划来源必须声明数据集校验和逐表 writer。
 `--dry-run` 只调用来源并生成预演报告，保留原响应规模。它与独立导入的差异预览分别执行。
 
 原 `auto` 来源按返回结构分为单值 Series、单表宽表和多目标表。这三类计划来源
@@ -733,7 +734,7 @@ find_gaps(table, *, lookback=None, max_age_days=None, today=None, path=None) -> 
 现在：**任一张表"应到而未到" → 调一次**，`details.triggered_by` 记落后的表；
 全部已覆盖才跳过（`msg` 写明哪张表覆盖到哪天）。
 
-`update.py` 负责选源、`--force` 和 `--dry-run` 的控制、调用与写入，
+`sync.py` 负责选源、`--force` 和 `--dry-run` 的控制、调用与写入，
 并维护 `sync_log`。抓取到期判定与写后覆盖核对都使用本轮更新连接：
 抓取前读 `metadata.end_date`，事件型表读取 `sync_log.last_at`。
 写入后从 metadata 读取频率和发布滞后，再查询周期表的实际 `MAX(date)`。
@@ -948,7 +949,7 @@ long/static writer 使用单条 DDL 语句，建表、补列、索引与行写�
 | 场景 | 用什么 | 成本 |
 |---|---|---|
 | 首次回填（1990 起全历史） | `python history/legacy_code/intake_shares.py …`（**一次性脚本在本地 `history/legacy_code/`，gitignored 不入库**） | 约 20 秒 |
-| 日常增量 | `python -m datahub.update --only shares_history --force`（**`--force` 必须带**：否则会被 90 天频率判断跳过，且不报错） | 5,658 只 × ~0.4s **串行 ≈ 40 分钟** |
+| 日常增量 | `python -m datahub.sync --only shares_history --force`（**`--force` 必须带**：否则会被 90 天频率判断跳过，且不报错） | 5,658 只 × ~0.4s **串行 ≈ 40 分钟** |
 
 ⚠️ **不能多线程**：akshare 的巨潮接口内部用 `py_mini_racer`（V8）算请求签名，那个引擎
 **不是线程安全的**——8 线程实测直接 **native crash**（`mini_racer.dll` 栈溢出，进程挂掉，
@@ -958,7 +959,7 @@ long/static writer 使用单条 DDL 语句，建表、补列、索引与行写�
 **限量验证**（不跑全市场）：
 
 ```bash
-python -m datahub.update --only shares_history --force --param max_codes=20
+python -m datahub.sync --only shares_history --force --param max_codes=20
 # --param 只影响本轮，不改 SOURCES 注册值；值都是字符串，源函数自己转类型
 ```
 
@@ -976,8 +977,8 @@ python -m datahub.update --only shares_history --force --param max_codes=20
 ### 18.4.2 `--only shares_history` **必须带 `--force`**
 
 ```bash
-python -m datahub.update --only shares_history --force     # ✓
-python -m datahub.update --only shares_history             # ✗ 静默跳过
+python -m datahub.sync --only shares_history --force     # ✓
+python -m datahub.sync --only shares_history             # ✗ 静默跳过
 ```
 
 不带 `--force` 会被 90 天频率判断跳过，输出 `汇总: 跳过 1`，**而且不报错**——

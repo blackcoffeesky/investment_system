@@ -61,7 +61,7 @@ def test_standard_monthly_import_is_atomic_and_updates_coverage():
 def test_retired_csv_sources_remain_visible_as_manual_coverage():
     from datahub.check import data_health
     from datahub.core.schema import DATA_DDL
-    from datahub.update import run
+    from datahub.sync import run
 
     with TemporaryDirectory() as directory:
         path = Path(directory) / "coverage.sqlite"

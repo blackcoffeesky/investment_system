@@ -422,7 +422,7 @@ def finances_delta(*, table: str = "finances", reports: list[str] | None = None,
     （≈ 31 分钟 @3 req/s）。库里已经有 **2017-1 ~ 2026-3**（4,096,812 行，
     最新两期 5,560 / 5,572 只），所以**正常增量只需要当期**：
 
-        python -m datahub.update --only finances
+        python -m datahub.sync --only finances
 
     `reports` 不传时只抓 `2026-4` 以来（下一期是年报）；已有行由
     `ON CONFLICT … DO UPDATE` 覆盖，重复跑不会写重。

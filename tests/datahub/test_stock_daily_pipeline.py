@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 
-from datahub import check, pipeline, update
+from datahub import check, pipeline, sync as update
 from datahub.core import conn
 from datahub.registration import load_registry
 from datahub.sources.api import fuyao

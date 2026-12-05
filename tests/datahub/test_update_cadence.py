@@ -30,7 +30,7 @@ import pandas as pd
 from datahub.core.schema import DATA_DDL
 from datahub.port import DataPort
 
-U = importlib.import_module("datahub.update")
+U = importlib.import_module("datahub.sync")
 W = importlib.import_module("datahub.core.write")
 
 

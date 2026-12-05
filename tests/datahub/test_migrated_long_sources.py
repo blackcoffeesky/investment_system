@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 
-from datahub import registration, update
+from datahub import registration, sync as update
 
 
 def test_registered_event_retries_failed_response_and_preserves_unreturned_columns():

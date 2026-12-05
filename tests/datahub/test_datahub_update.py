@@ -1,7 +1,7 @@
-"""`datahub.update` 的命令行契约。
+"""`datahub.sync` 的命令行契约。
 
 2026-11-15 的坑：`if __name__ == "__main__":` 块排在 `write_long` 定义**之前**。
-`python -m datahub.update --backfill <表>` 时主块先执行，
+`python -m datahub.sync --backfill <表>` 时主块先执行，
 `backfill()` 的 `flush` 去调 `write_long` → `NameError`。
 而 `--backfill` 是"先打 10 次接口再落库"，于是**100 次接口额度白烧、一行没写**。
 
@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_main_block_is_last_definition():
     """`__main__` 块必须是文件末尾——它一执行就会调 `backfill`，而 `backfill` 要用
     后面定义的 `write_long` / `write_static`。"""
-    import datahub.update as U
+    import datahub.sync as U
 
     lines = inspect.getsource(U).splitlines()
     start = next((i for i, ln in enumerate(lines)
@@ -33,7 +33,7 @@ def test_main_block_is_last_definition():
     later = [(i + 1, ln) for i, ln in enumerate(lines[start + 1:], start + 1)
              if ln.startswith("def ")]
     assert not later, (
-        "主块之后还有模块级定义，`python -m datahub.update` 会在它们定义之前"
+        "主块之后还有模块级定义，`python -m datahub.sync` 会在它们定义之前"
         f"执行主块 → NameError。位置：{later[:3]}")
 
 
@@ -44,11 +44,16 @@ def test_module_runs_as_script():
     帮助文本里有非 GBK 字符 → 读线程抛 UnicodeDecodeError，`stdout` 变成 None
     （表现为 `TypeError: argument of type 'NoneType' is not iterable`）。
     """
-    r = subprocess.run([sys.executable, "-m", "datahub.update", "--help"],
+    r = subprocess.run([sys.executable, "-m", "datahub.sync", "--help"],
                        cwd=str(ROOT), capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=120)
     assert r.returncode == 0, f"--help 都跑不通：{(r.stderr or '').strip()[:400]}"
     assert "--backfill" in (r.stdout or ""), "帮助里没有 --backfill，参数定义是不是丢了？"
+    legacy = subprocess.run([sys.executable, "-m", "datahub.update", "--help"],
+                            cwd=ROOT, capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", timeout=120)
+    assert legacy.returncode == 0
+    assert legacy.stdout == r.stdout
 
 
 def test_real_registry_selects_stock_and_adjustment_backfill_callbacks():
@@ -60,7 +65,7 @@ def test_real_registry_selects_stock_and_adjustment_backfill_callbacks():
 
     import pandas as pd
 
-    from datahub.update import backfill
+    from datahub.sync import backfill
     from datahub.registration import load_registry
     from datahub.sources.api import ashare, fuyao
 
@@ -112,7 +117,7 @@ def test_cli_parameter_override_and_dry_run_use_registered_source():
 
     import pandas as pd
 
-    from datahub import update
+    from datahub import sync as update
     from tests.datahub.update_fixtures import fixture_registry, source
 
     fetch = Mock(__name__="fixture", return_value=pd.Series(

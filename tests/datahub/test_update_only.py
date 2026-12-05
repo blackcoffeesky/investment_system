@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from tests.datahub.update_fixtures import fixture_registry, source as make_source
 
-import datahub.update as U
+import datahub.sync as U
 from datahub.registration import hint_for, load_registry
 
 

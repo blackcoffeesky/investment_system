@@ -243,7 +243,7 @@ adapter 落成面板列；causual 只读列，不再自己算：
 ### 4.4 更新数据
 
 ```bash
-python -m datahub.update                       # 自动源（FRED / akshare / CFTC / XAUS / WTM）
+python -m datahub.sync                       # 自动源（FRED / akshare / CFTC / XAUS / WTM）
 python -m datahub.intake wgc <xlsx> --load     # 手工源：WGC 季报
 python -m datahub.intake wgc_etf <xlsx> --load # 手工源：WGC ETF 月报
 python -m datahub.check                        # 完整性（按交易日历判缺）
@@ -474,7 +474,7 @@ python -m causual.causual_core.cli daily --asset ashare
 python -m causual.causual_core.cli daily --asset gold
 
 # 数据（在 datahub 里）
-python -m datahub.update
+python -m datahub.sync
 python -m datahub.check
 
 # 维护

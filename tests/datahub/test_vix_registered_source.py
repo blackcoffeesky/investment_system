@@ -14,7 +14,7 @@ import pandas as pd
 
 from datahub import registration
 from datahub.core.schema import DATA_DDL
-from datahub import update
+from datahub import sync as update
 from datahub.sources.api.fred import fred
 from datahub.intake import IntakeError, run_source
 

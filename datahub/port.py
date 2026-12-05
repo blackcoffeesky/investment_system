@@ -233,7 +233,7 @@ class DataPort:
     # ---------------- 受控动作
     def run_update(self, start: str = "2000-01-01", end: str | None = None,
                    only: list[str] | None = None) -> UpdateReport:
-        from datahub.update import run
+        from datahub.sync import run
 
         # 缓存失效不在这里做：面板缓存归 `service/panels.py::PanelService`，
         # 它按 `PRAGMA data_version` 发现自己库有新提交后清空（跨进程同样有效）。

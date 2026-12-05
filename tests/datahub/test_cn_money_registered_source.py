@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 import pandas as pd
 
 from datahub.core.schema import DATA_DDL
-from datahub import update
+from datahub import sync as update
 from datahub.intake import IntakeError, run_source, submit
 from datahub.registration import load_registry
 from datahub.sources.api.akshare import MONEY_TABLES

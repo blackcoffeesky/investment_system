@@ -139,7 +139,7 @@ def test_explicit_only_runs_disabled_source(tmp_path=None):
     """
     import importlib
 
-    U = importlib.import_module("datahub.update")
+    U = importlib.import_module("datahub.sync")
 
     called: list[str] = []
 

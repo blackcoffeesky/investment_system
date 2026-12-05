@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 
-from datahub import pipeline, update
+from datahub import pipeline, sync as update
 from datahub.registration import load_registry
 
 

@@ -33,9 +33,9 @@ datahub/
 
 | 脚本 | 用途 | 什么时候跑 |
 |---|---|---|
-| `update.py` | **日常更新**：按 `SOURCES` 注册表抓取、upsert、刷新元数据 | 每天 |
+| `sync.py` | **日常更新**：按统一注册表的同步计划抓取、upsert、刷新元数据 | 每天 |
 
-日常唯一入口是 `update.py`；手工数据走 `intake`。
+日常同步用 `python -m datahub.sync`，手工数据走 `intake`。旧命令 `python -m datahub.update` 暂时转发到同步入口。
 
 **当前表结构的两个要点**（历史沿革见 [DESIGN §17 变更记录](DESIGN.md)）：
 
@@ -190,17 +190,17 @@ port.series_map(["dividend_yield"])   # → {"dividend_yield:yield_mcap_weighted
 （派生量自己读库；`shared/utils/features.py` **已删**，不要再往那儿加特征）；
 A 股面板直接多出 `etf_dispersion` 等 4 列，黄金面板多出 `cb_gold_buy` / `etf_flow`。
 
-**写接口不对外。** 写库只发生在 `update.py` / `intake` 内部。
+**写接口不对外。** 写库只发生在 `sync.py` / `intake` 内部。
 
 ---
 
 ## 6. 更新数据（自动源）
 
 ```bash
-python -m datahub.update                    # 全部启用项，更新到今天
-python -m datahub.update --start 2024-01-01 --end 2026-10-01
-python -m datahub.update --only vix,csi_all
-python -m datahub.update --dry-run          # 只抓不写
+python -m datahub.sync                    # 全部启用项，更新到今天
+python -m datahub.sync --start 2024-01-01 --end 2026-10-01
+python -m datahub.sync --only vix,csi_all
+python -m datahub.sync --dry-run          # 只抓不写
 ```
 
 **日更（`stock_daily`）**：源 = `fuyao.stock_daily_sync()` —— **先补历史、再取最新**：
@@ -211,7 +211,7 @@ python -m datahub.update --dry-run          # 只抓不写
    日期==今天 / 已收盘（≥15:30）/ **是交易日** / 库里没有该日或更新。
 
 ```bash
-python -m datahub.update --only stock_daily     # 收盘后跑
+python -m datahub.sync --only stock_daily     # 收盘后跑
 ```
 
 **历史回补**用 `fuyao` 的 `daily-k` dump（10 年全市场，182 MB / 366 秒，见 DESIGN §18）。
@@ -258,10 +258,10 @@ python history/legacy_code/intake_shares.py "data/股本数据/股本变动历�
 
 # 日常增量（源 enabled=False，手动/季度跑）。**--force 必须带**：
 #   不带会被 90 天频率判断跳过，而且**不报错**（看起来像什么都没做）
-python -m datahub.update --only shares_history --force          # 五、六千只串行约 40 分钟
+python -m datahub.sync --only shares_history --force          # 五、六千只串行约 40 分钟
 
 # 只想验证链路：限量 20 只
-python -m datahub.update --only shares_history --force --param max_codes=20
+python -m datahub.sync --only shares_history --force --param max_codes=20
 ```
 
 三条口径（错了会**静默错**，见 [DESIGN §18](DESIGN.md)）：

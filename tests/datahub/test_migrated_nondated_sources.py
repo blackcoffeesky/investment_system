@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 
-from datahub import registration, update
+from datahub import registration, sync as update
 
 
 def test_static_and_eav_keep_source_range_and_rollback_failed_commit():

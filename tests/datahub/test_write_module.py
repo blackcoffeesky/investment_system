@@ -16,7 +16,7 @@ import pandas as pd
 from datahub.core.schema import DATA_DDL
 
 W = importlib.import_module("datahub.core.write")
-U = importlib.import_module("datahub.update")
+U = importlib.import_module("datahub.sync")
 
 
 def _con():
