@@ -5,6 +5,7 @@ from __future__ import annotations
 import pandas as pd
 
 from datahub.sources.base import _clip
+from datahub.sources.base import series_dataset
 from datahub.registration import Schedule, scheduled
 
 def cot_gold_net(start: str, end: str, timeout: int = 60, **_) -> pd.Series:
@@ -66,5 +67,5 @@ def cot_gold_net(start: str, end: str, timeout: int = 60, **_) -> pd.Series:
 
 DECLARATIONS = (
     scheduled('gold_cot_net_long', ('gold_cot_net_long',), cot_gold_net,
-              Schedule('series', note='CFTC Legacy：非商业净多头/未平仓量（%）')),
+              Schedule('series', note='CFTC Legacy：非商业净多头/未平仓量（%）'), dataset=series_dataset('gold_cot_net_long')),
 )

@@ -12,6 +12,7 @@ import sqlite3
 from datahub.core.schema import DATA_SCHEMA_STATEMENTS
 from datahub.core.write import single_value_differences, write_dated_series
 from datahub.core.write import write_multi
+from datahub.sources.base import series_dataset
 from datahub.registration import BUSINESS_TARGET, Dataset, IntakeOptions, Schedule, scheduled
 
 VIX_TABLE = "vix"
@@ -109,13 +110,13 @@ DECLARATIONS = (
     scheduled('usdcny', ('usdcny',), fred,
               Schedule('series', note='FRED'), params={'series_id': 'DEXCHUS'}, dataset=USDCNY_DATASET),
     scheduled('usd_index', ('usd_index',), fred,
-              Schedule('series', note='FRED 广义美元指数'), params={'series_id': 'DTWEXBGS'}),
+              Schedule('series', note='FRED 广义美元指数'), params={'series_id': 'DTWEXBGS'}, dataset=series_dataset('usd_index')),
     scheduled('fed_rate', ('fed_rate',), fred,
-              Schedule('series', note='FRED 联邦基金有效利率'), params={'series_id': 'DFF'}),
+              Schedule('series', note='FRED 联邦基金有效利率'), params={'series_id': 'DFF'}, dataset=series_dataset('fed_rate')),
     scheduled('real_yield_10y', ('real_yield_10y',), fred,
-              Schedule('series', note='FRED 10 年 TIPS'), params={'series_id': 'DFII10'}),
+              Schedule('series', note='FRED 10 年 TIPS'), params={'series_id': 'DFII10'}, dataset=series_dataset('real_yield_10y')),
     scheduled('geopolitic_risk', ('geopolitic_risk',), fred,
-              Schedule('series', enabled=False, frozen=True, note='FRED 无此序列；旧数据冻结，新数据改用 world_tension'), params={'series_id': 'GPRC'}),
+              Schedule('series', enabled=False, frozen=True, note='FRED 无此序列；旧数据冻结，新数据改用 world_tension'), params={'series_id': 'GPRC'}, dataset=series_dataset('geopolitic_risk')),
     scheduled('gold_cpi_surprise', ('gold_cpi_surprise',), us_cpi_surprise,
-              Schedule('series', note='FRED CPIAUCSL → 同比 − AR(1) 预期')),
+              Schedule('series', note='FRED CPIAUCSL → 同比 − AR(1) 预期'), dataset=series_dataset('gold_cpi_surprise')),
 )

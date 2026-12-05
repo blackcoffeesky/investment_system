@@ -5,6 +5,7 @@ from __future__ import annotations
 import pandas as pd
 
 from datahub.sources.base import _clip
+from datahub.sources.base import series_dataset
 from datahub.registration import Schedule, scheduled
 
 from datahub.sources.api._http import _get
@@ -23,5 +24,5 @@ def xaus_gold(start: str, end: str, **_) -> pd.Series:
 
 DECLARATIONS = (
     scheduled('xau_usd', ('xau_usd',), xaus_gold,
-              Schedule('series', note='XAUS Gold API；2021-11 之前保留旧值')),
+              Schedule('series', note='XAUS Gold API；2021-11 之前保留旧值'), dataset=series_dataset('xau_usd')),
 )

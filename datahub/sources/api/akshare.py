@@ -13,6 +13,7 @@ from datahub.core.schema import DATA_SCHEMA_STATEMENTS
 from datahub.core.write import single_value_differences
 from datahub.core.metadata_maintenance import MONEY_TABLES
 from datahub.core.write import write_dated_series, write_dated_wide, write_multi
+from datahub.sources.base import series_dataset
 from datahub.registration import BUSINESS_TARGET, Dataset, IntakeOptions, Schedule, scheduled
 
 import random
@@ -484,37 +485,43 @@ STOCK_MARKET_CAP_DATASET = Dataset(
 )
 
 
+GOLD_CNY_DATASET = Dataset(
+    "gold_cny", (BUSINESS_TARGET,), ("gold_cny",), _validate_ohlcv,
+    inputs=("standard",), write_table=write_dated_wide,
+)
+
+
 DECLARATIONS = (
     scheduled('shares_history', ('shares_history',), share_change,
               Schedule('long', shape='long', enabled=False, min_interval_days=90, note='股本变动事件（巨潮）；季度或手动跑，约 5-7 分钟')),
     scheduled('csi_all', ('csi_all',), index_tx,
               Schedule('wide', note='腾讯指数 OHLCV'), params={'symbol': 'sh000985'}, dataset=CSI_ALL_DATASET),
     scheduled('csi300', ('csi300',), index_sina,
-              Schedule('series', note='新浪指数收盘'), params={'symbol': 'sh000300'}),
+              Schedule('series', note='新浪指数收盘'), params={'symbol': 'sh000300'}, dataset=series_dataset('csi300')),
     scheduled('csi1000', ('csi1000',), index_sina,
-              Schedule('series', note='新浪指数收盘'), params={'symbol': 'sh000852'}),
+              Schedule('series', note='新浪指数收盘'), params={'symbol': 'sh000852'}, dataset=series_dataset('csi1000')),
     scheduled('gold_cny', ('gold_cny',), fut_daily,
-              Schedule('wide', note='上期所主力连续'), params={'symbol': 'AU0'}),
+              Schedule('wide', note='上期所主力连续'), params={'symbol': 'AU0'}, dataset=GOLD_CNY_DATASET),
     scheduled('gold_open_interest', ('gold_open_interest',), fut_hold,
-              Schedule('series', note='上期所持仓量'), params={'symbol': 'AU0'}),
+              Schedule('series', note='上期所持仓量'), params={'symbol': 'AU0'}, dataset=series_dataset('gold_open_interest')),
     scheduled('margin_balance', ('margin_balance',), margin_total,
-              Schedule('series', note='沪深两融合计')),
+              Schedule('series', note='沪深两融合计'), dataset=series_dataset('margin_balance')),
     scheduled('cpi_yoy', ('cpi_yoy',), cn_cpi,
-              Schedule('series', note='统计局月度')),
+              Schedule('series', note='统计局月度'), dataset=series_dataset('cpi_yoy')),
     scheduled('ppi_yoy', ('ppi_yoy',), cn_ppi,
-              Schedule('series', note='统计局月度')),
+              Schedule('series', note='统计局月度'), dataset=series_dataset('ppi_yoy')),
     scheduled('pmi', ('pmi',), cn_pmi,
-              Schedule('series', note='统计局月度')),
+              Schedule('series', note='统计局月度'), dataset=series_dataset('pmi')),
     scheduled('cn_money', MONEY_TABLES, cn_money,
               Schedule('split', note=MONEY_NOTE), dataset=MONEY_DATASET),
     scheduled('retail_sales', ('retail_sales',), cn_retail,
-              Schedule('series', note='社零累计同比（旧口径）')),
+              Schedule('series', note='社零累计同比（旧口径）'), dataset=series_dataset('retail_sales')),
     scheduled('retail_sales_mom', ('retail_sales_mom',), cn_retail_mom,
-              Schedule('series', note='社零当月同比')),
+              Schedule('series', note='社零当月同比'), dataset=series_dataset('retail_sales_mom')),
     scheduled('industrial_yoy', ('industrial_yoy',), cn_industrial,
-              Schedule('series', enabled=False, frozen=True, note='仅财经日历接口，已停更（2025-08）')),
+              Schedule('series', enabled=False, frozen=True, note='仅财经日历接口，已停更（2025-08）'), dataset=series_dataset('industrial_yoy')),
     scheduled('exports_yoy', ('exports_yoy',), cn_exports,
-              Schedule('series', enabled=False, frozen=True, note='同上')),
+              Schedule('series', enabled=False, frozen=True, note='同上'), dataset=series_dataset('exports_yoy')),
     scheduled('stock_market_cap', MARKET_CAP_TABLES, stock_market_cap,
               Schedule('split', note='交易所月度统计'), dataset=STOCK_MARKET_CAP_DATASET),
     scheduled('etf_shares', ('etf_shares',), etf_shares,

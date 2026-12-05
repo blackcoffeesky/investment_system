@@ -6,6 +6,9 @@ from typing import Any, Callable
 
 import pandas as pd
 
+from datahub.core.write import write_dated_series
+from datahub.registration import BUSINESS_TARGET, Dataset
+
 
 def _clip(s: pd.Series, start: str, end: str) -> pd.Series:
     s = s.dropna()
@@ -33,6 +36,11 @@ def dated_series(content: pd.Series) -> pd.DataFrame:
     if not isinstance(content, pd.Series):
         raise ValueError("单值源须返回带日期索引的 Series")
     return dated_values(content.to_frame("value"))
+
+
+def series_dataset(table: str) -> Dataset:
+    return Dataset(table, (BUSINESS_TARGET,), (table,), dated_series,
+                   inputs=("standard",), write_table=write_dated_series)
 
 
 def _num(v):
