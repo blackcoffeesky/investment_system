@@ -258,20 +258,17 @@ class DataPort:
                             rows=rows, details=details)
 
     def run_intake(self, source: str, path: str, load: bool = True, *,
-                   kind: str | None = None, export: Path | None = None) -> IntakeReport:
+                   kind: str | None = None) -> IntakeReport:
         from datahub import registration
-        from datahub.intake import COMMITTED_ARTIFACT_FAILED, run_report
+        from datahub.intake import run_report
         registry = registration.load_registry(targets={registration.BUSINESS_TARGET: self.db_path})
         dataset = registry.intake_dataset(source)
         table = ", ".join(dataset.tables) if dataset is not None else ""
         kind = kind or ("standard" if Path(path).suffix.lower() == ".csv" else "raw")
         code, written, parsed, changes = run_report(
-            source, path, load=load, kind=kind, origin="script", registry=registry, export=export
+            source, path, load=load, kind=kind, origin="script", registry=registry
         )
-        if code == COMMITTED_ARTIFACT_FAILED:
-            message = "数据库已提交，CSV 导出失败"
-        else:
-            message = "成功" if code == 0 else f"失败（code={code}）"
+        message = "成功" if code == 0 else f"失败（code={code}）"
         return IntakeReport(table=table, written=written, parsed=parsed, message=message, changes=changes)
 
     def __repr__(self) -> str:  # pragma: no cover

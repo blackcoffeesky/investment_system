@@ -244,34 +244,21 @@ def test_wgc_registry_and_processing_errors_identify_the_stage():
         assert db.read_bytes() == before
 
 
-def test_wgc_csv_failure_reports_committed_rows_and_keeps_metadata():
-    from contextlib import redirect_stderr, redirect_stdout
-    from io import StringIO
-
-    from datahub import intake as cli
+def test_wgc_port_reports_committed_rows_and_keeps_metadata():
     from datahub.port import DataPort
 
     with TemporaryDirectory() as directory:
         root = Path(directory)
         raw, db = _fixture(root)
-        stdout, stderr = StringIO(), StringIO()
-
-        def fail_after_commit(*args, **kwargs):
-            rows, meta, sync = _snapshot(db)
-            assert rows == [("2026-09-30", 101.0), ("2026-10-31", 102.0)]
-            assert any(row[0] == TABLE and "2026-10-31" in row for row in meta)
-            assert sync == [(TABLE, "sentinel")]
-            raise PermissionError("fixture CSV rejected")
-
-        with (patch.object(pd.DataFrame, "to_csv", side_effect=fail_after_commit) as csv,
-              redirect_stdout(stdout), redirect_stderr(stderr)):
-            report = DataPort(db).run_intake("wgc_etf", str(raw), export=root / "clean" / f"{TABLE}.csv")
-        csv.assert_called_once()
+        before = set(root.glob("*.csv"))
+        report = DataPort(db).run_intake("wgc_etf", str(raw))
         assert report.success and report.written == 2 and report.parsed == 2
-        assert "CSV 导出失败" in report.message
-        assert "2 行" in stdout.getvalue()
-        assert "fixture CSV rejected" in stderr.getvalue()
-        assert not (root / "clean" / f"{TABLE}.csv").exists()
+        rows, meta, sync = _snapshot(db)
+        assert rows == [("2026-09-30", 101.0), ("2026-10-31", 102.0)]
+        assert any(row[0] == TABLE and "2026-10-31" in row for row in meta)
+        assert sync == [(TABLE, "sentinel")]
+        assert DataPort(db).run_intake("wgc_etf", str(raw)).written == 0
+        assert set(root.glob("*.csv")) == before
 
 
 def test_invalid_source_requests_do_not_fetch():

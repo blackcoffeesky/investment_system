@@ -73,7 +73,6 @@ def run_source(source_id: str, target_id: str, *, params: Mapping[str, Any],
 
 
 RAW_DIR = ROOT / "data" / "imports" / "raw"
-COMMITTED_ARTIFACT_FAILED = 3
 
 
 class RegisteredRun(NamedTuple):
@@ -84,7 +83,7 @@ class RegisteredRun(NamedTuple):
 
 
 def _run_registered(dataset: Dataset, path: Path, *, load: bool,
-                    dry_run: bool, kind: str, origin: str, registry: Registry, export: Path | None) -> RegisteredRun:
+                    dry_run: bool, kind: str, origin: str, registry: Registry) -> RegisteredRun:
     mode = "commit" if load and not dry_run else "preview"
     try:
         result = submit(dataset.id, registration.BUSINESS_TARGET, kind=kind, content=path,
@@ -116,23 +115,12 @@ def _run_registered(dataset: Dataset, path: Path, *, load: bool,
         print(f"  已写入数据库 {', '.join(dataset.tables)}（{written} 行）")
     else:
         print("  （未入库；加 --load 写入数据库）")
-    if export is not None:
-        out = changes.assign(date=changes["date"].dt.strftime("%Y-%m-%d"))
-        try:
-            export.parent.mkdir(parents=True, exist_ok=True)
-            out.to_csv(export, index=False, encoding="utf-8-sig")
-        except OSError as exc:
-            status = "数据库已提交" if mode == "commit" else "本次未写入数据库"
-            print(f"  CSV 导出失败，{status}（{written} 行）：{export}：{exc}", file=sys.stderr)
-            return RegisteredRun(COMMITTED_ARTIFACT_FAILED if mode == "commit" else 1,
-                                 written, parsed, changes)
-        print(f"  写出 {export}")
     return RegisteredRun(0, written, parsed, changes)
 
 
 def run_report(key: str, raw: str, load: bool = False, dry_run: bool = False, *,
                kind: str = "raw", origin: str = "manual_cli",
-               registry: Registry | None = None, export: Path | None = None) -> RegisteredRun:
+               registry: Registry | None = None) -> RegisteredRun:
     registry = registry if registry is not None else registration.load_registry()
     dataset = registry.intake_dataset(key)
     if dataset is None:
@@ -146,13 +134,13 @@ def run_report(key: str, raw: str, load: bool = False, dry_run: bool = False, *,
         print(f"数据集 {key} 不接受 {kind} 输入", file=sys.stderr)
         return RegisteredRun(2)
     return _run_registered(dataset, path, load=load, dry_run=dry_run, kind=kind,
-                          origin=origin, registry=registry, export=export)
+                          origin=origin, registry=registry)
 
 
 def run(key: str, raw: str, load: bool = False, dry_run: bool = False, *,
         kind: str = "raw", origin: str = "manual_cli",
-        registry: Registry | None = None, export: Path | None = None) -> int:
-    return run_report(key, raw, load, dry_run, kind=kind, origin=origin, registry=registry, export=export).code
+        registry: Registry | None = None) -> int:
+    return run_report(key, raw, load, dry_run, kind=kind, origin=origin, registry=registry).code
 
 
 def main(argv: list[str] | None = None, *, origin: str = "manual_cli",
@@ -164,9 +152,8 @@ def main(argv: list[str] | None = None, *, origin: str = "manual_cli",
     ap.add_argument("--dry-run", action="store_true", help="仅预览，优先于 --load")
     ap.add_argument("--kind", choices=("raw", "standard"), default="raw",
                     help="输入类型（按注册数据集选择）")
-    ap.add_argument("--export", type=Path, metavar="CSV", help="显式导出本次差异")
     a = ap.parse_args(argv)
-    return run(a.dataset, a.raw, load=a.load, dry_run=a.dry_run, kind=a.kind, origin=origin, registry=registry, export=a.export)
+    return run(a.dataset, a.raw, load=a.load, dry_run=a.dry_run, kind=a.kind, origin=origin, registry=registry)
 
 
 if __name__ == "__main__":
