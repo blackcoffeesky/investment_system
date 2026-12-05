@@ -15,17 +15,18 @@ def test_all_scheduled_api_sources_project_without_opening_unconfigured_intake()
         "gold_cpi_surprise", "etf_shares", "company", "stock_daily",
     ]
     assert all(key not in registry.sources for key in ("equity_fin_monthly", "insider_net"))
-    assert {entry.id for entry in registry.datasets.values() if entry.inputs} == {
+    assert set(registry.intake_datasets()) == {
         "vix", "cn_money", "gold_etf_holdings", "cb_holdings", "equity_fin_monthly", "insider_net",
     }
 
-    fetch = Mock()
-    sources = {**registry.sources, "company": replace(registry.sources["company"], fetch=fetch)}
-    try:
-        run_source("company", "business", params={}, mode="commit",
-                   registry=replace(registry, sources=sources))
-    except IntakeError as exc:
-        assert exc.stage == "validate"
-    else:
-        raise AssertionError("scheduled-only company source was accepted for intake")
-    fetch.assert_not_called()
+    for source_id in ("company", "stock_daily"):
+        fetch = Mock()
+        sources = {**registry.sources, source_id: replace(registry.sources[source_id], fetch=fetch)}
+        try:
+            run_source(source_id, "business", params={}, mode="commit",
+                       registry=replace(registry, sources=sources))
+        except IntakeError as exc:
+            assert exc.stage == "validate"
+        else:
+            raise AssertionError(f"scheduled-only {source_id} source was accepted for intake")
+        fetch.assert_not_called()

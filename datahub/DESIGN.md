@@ -386,7 +386,7 @@ ID 和无效引用。手工原始文件按数据集和格式选择解析器，�
 `parser_id`。标准 CSV 解码后和内存标准数据共用校验。
 
 独立导入入口读取 `Dataset.intake` 的开放范围，来源运行直接使用数据集的输入契约。
-`intake.submit()` 调用 `pipeline.execute()`。VIX 和 cn_money 日更也调用该入口，先校验整体响应，再按请求
+`intake.submit()` 调用 `pipeline.execute()`。VIX、cn_money 和 stock_daily 日更也调用该入口，先校验整体响应，再按请求
 截止日截取，逐表提交并记录已提交行数。独立提交在事务内重算差异，数据与 metadata 整批提交。
 日更处理需要校验和逐表 writer，独立预览与提交还需差异规则。当前日更 pipeline 仅接收含
 规范化 `date` 的表，按截止日截窗。日更借用调用方的空闲 SQLite 连接，pipeline 只提交
@@ -452,6 +452,11 @@ INSERT INTO t (date, c1, c2) … ON CONFLICT(date) DO UPDATE SET c1=excluded.c1,
 来自**"现在"**（快照/实时行情）**必须**走。
 
 ### 11.3 日更入口：先补历史、再取最新（`fuyao.stock_daily_sync`）
+
+`stock_daily` 数据集校验交易所代码、无时区日期、`(code, date)` 唯一性和价格数值，
+再将不晚于请求 `end` 的行交给 `write_long()`。同次日更获取的历史缺口行也参与，
+无需达到请求 `start`。收盘价必须存在，其他数值字段可缺失；已有价格和成交量单位沿用来源。
+
 
 1. `find_gaps()` 找缺口（**含中间的洞**，不只是尾巴）；
 2. `historical_batch()` 补（每批 ≤10 码）；

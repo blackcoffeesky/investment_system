@@ -61,7 +61,7 @@ def run_source(source_id: str, target_id: str, *, params: Mapping[str, Any],
     if source is None:
         raise IntakeError("fetch", f"未知数据源：{source_id}")
     dataset = _validate_request(registry, source.dataset, target_id, mode)
-    if source.output not in dataset.inputs:
+    if source.output not in dataset.inputs or dataset.differences is None:
         raise IntakeError("validate", f"数据集 {dataset.id} 未配置独立导入")
     try:
         content = source.fetch(**{**source.params, **params})
