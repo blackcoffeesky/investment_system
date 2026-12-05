@@ -12,7 +12,7 @@ import pandas as pd
 
 from datahub.core.schema import DATA_DDL
 from datahub import sync as update
-from datahub.intake import IntakeError, run_source, submit
+from datahub.intake import IntakeError, submit
 from datahub.registration import load_registry
 from datahub.sources.api.akshare import MONEY_TABLES
 
@@ -79,15 +79,15 @@ def test_cn_money_registration_due_and_independent_commit():
         assert result["triggered_by"] == [TABLES[1]] and result["partial"] == []
         registry = _registry(independent, fetch)
         before = independent.read_bytes()
-        preview = run_source("cn_money", "business", params=PARAMS, registry=registry)
+        preview = submit("cn_money", "business", kind="standard", content=fetch.return_value, registry=registry)
         assert independent.read_bytes() == before
-        committed = run_source("cn_money", "business", params=PARAMS, mode="commit", registry=registry)
-        assert fetch.call_count == 3
+        committed = submit("cn_money", "business", kind="standard", content=fetch.return_value, mode="commit", registry=registry)
+        assert fetch.call_count == 1
         direct = submit("cn_money", "business", kind="standard", content=_input(),
-                        mode="commit", provenance={"origin": "fixture"}, registry=_registry(standard, fetch))
+                        mode="commit", registry=_registry(standard, fetch))
         for table in TABLES:
             pd.testing.assert_frame_equal(preview.changes[table], direct.changes[table], check_exact=True)
-        assert committed.written == direct.written == dict.fromkeys(TABLES, 1)
+        assert committed.committed == direct.committed == dict.fromkeys(TABLES, 1)
         assert _snapshot(independent) == _snapshot(standard)
         assert _snapshot(independent)[0] == _snapshot(daily)[0]
         for path in (daily, independent):
@@ -118,7 +118,7 @@ def test_cn_money_missing_column_and_second_table_failure():
         for content, stage in ((fetch.return_value, "validate"), (_input(), "write")):
             fetch.return_value = content
             try:
-                run_source("cn_money", "business", params=PARAMS, mode="commit", registry=registry)
+                submit("cn_money", "business", kind="standard", content=fetch.return_value, mode="commit", registry=registry)
             except IntakeError as exc:
                 assert exc.stage == stage, exc
                 if stage == "write":
@@ -194,7 +194,7 @@ def test_cn_money_validates_entire_response_before_any_write():
                                    force=True, registry=registry).iloc[0]
                 assert daily["stage"] == "validate" and daily["rows"] == 0 and daily["committed"] == {}
                 try:
-                    run_source("cn_money", "business", params=PARAMS, mode="commit", registry=registry)
+                    submit("cn_money", "business", kind="standard", content=fetch.return_value, mode="commit", registry=registry)
                 except IntakeError as exc:
                     assert exc.stage == "validate"
                 else:

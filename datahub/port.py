@@ -260,16 +260,17 @@ class DataPort:
     def run_intake(self, source: str, path: str, load: bool = True, *,
                    kind: str | None = None) -> IntakeReport:
         from datahub import registration
-        from datahub.intake import run_report
+        from datahub.intake import IntakeError, submit_file
         registry = registration.load_registry(targets={registration.BUSINESS_TARGET: self.db_path})
         dataset = registry.intake_dataset(source)
         table = ", ".join(dataset.tables) if dataset is not None else ""
         kind = kind or ("standard" if Path(path).suffix.lower() == ".csv" else "raw")
-        code, written, parsed, changes = run_report(
-            source, path, load=load, kind=kind, origin="script", registry=registry
-        )
-        message = "成功" if code == 0 else f"失败（code={code}）"
-        return IntakeReport(table=table, written=written, parsed=parsed, message=message, changes=changes)
+        try:
+            result = submit_file(source, path, load=load, kind=kind, registry=registry)
+        except IntakeError as exc:
+            return IntakeReport(table=table, written=0, parsed=0, message=f"失败（{exc.stage}）：{exc}")
+        return IntakeReport(table=table, written=result.written_rows, parsed=result.parsed_rows,
+                            message="成功", changes=result.flat_changes())
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<DataPort {self.db_path}>"

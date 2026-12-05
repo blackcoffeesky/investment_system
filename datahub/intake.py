@@ -1,28 +1,17 @@
-"""注册式导入：输入获取、格式解析、校验、预览和原子提交。"""
+"""注册式导入：格式解析、校验、预览和原子提交。"""
 
 from __future__ import annotations
 
 import argparse
 import sys
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, NamedTuple
+from typing import Any, Literal
 
 import pandas as pd
 
 from datahub import ROOT, pipeline, registration
 from datahub.pipeline import IntakeError as IntakeError
 from datahub.registration import Dataset, Registry
-
-
-@dataclass(frozen=True)
-class IntakeResult:
-    dataset_id: str
-    target_id: str
-    data: pd.DataFrame | dict[str, pd.DataFrame]
-    changes: dict[str, pd.DataFrame]
-    written: dict[str, int]
-    provenance: Mapping[str, Any]
 
 
 def _validate_request(registry: Registry, dataset_id: str, target_id: str, mode: str) -> Dataset:
@@ -35,8 +24,8 @@ def _validate_request(registry: Registry, dataset_id: str, target_id: str, mode:
 
 
 def submit(dataset_id: str, target_id: str, *, kind: str, content: Any,
-           provenance: Mapping[str, Any], mode: str = "preview", format: str | None = None,
-           parser_id: str | None = None, registry: Registry | None = None) -> IntakeResult:
+           mode: Literal["preview", "commit"] = "preview", format: str | None = None,
+           parser_id: str | None = None, registry: Registry | None = None) -> pipeline.Execution:
     """使用注册声明导入内容。默认只比较，提交时在同一写事务内重新比较。"""
     registry = registry if registry is not None else registration.load_registry()
     dataset = _validate_request(registry, dataset_id, target_id, mode)
@@ -47,103 +36,30 @@ def submit(dataset_id: str, target_id: str, *, kind: str, content: Any,
             raise ValueError("标准输入无需解析器")
     except ValueError as exc:
         raise IntakeError("parse", str(exc)) from exc
-    result = pipeline.execute(dataset, registry.targets[target_id],
-                              pipeline.Input(kind, content, input_format, parser), mode=mode)
-    return IntakeResult(dataset_id, target_id, result.data, result.changes,
-                        {**dict.fromkeys(dataset.tables, 0), **result.committed}, provenance)
-
-
-def run_source(source_id: str, target_id: str, *, params: Mapping[str, Any],
-               mode: str = "preview", registry: Registry | None = None) -> IntakeResult:
-    """获取注册源的内容，再交给同一条导入链。"""
-    registry = registry if registry is not None else registration.load_registry()
-    source = registry.sources.get(source_id)
-    if source is None:
-        raise IntakeError("fetch", f"未知数据源：{source_id}")
-    dataset = _validate_request(registry, source.dataset, target_id, mode)
-    if source.output not in dataset.inputs or dataset.differences is None:
-        raise IntakeError("validate", f"数据集 {dataset.id} 未配置独立导入")
-    try:
-        content = source.fetch(**{**source.params, **params})
-    except Exception as exc:
-        raise IntakeError("fetch", str(exc)) from exc
-    return submit(source.dataset, target_id, kind=source.output, content=content, mode=mode,
-                  provenance={"source_id": source_id, "method": source.method, "params": dict(params)},
-                  parser_id=source.parser_id, registry=registry)
+    return pipeline.execute(dataset, registry.targets[target_id],
+                            pipeline.Input(kind, content, input_format, parser), mode=mode)
 
 
 RAW_DIR = ROOT / "data" / "imports" / "raw"
 
 
-class RegisteredRun(NamedTuple):
-    code: int
-    written: int = 0
-    parsed: int = 0
-    changes: pd.DataFrame | None = None
-
-
-def _run_registered(dataset: Dataset, path: Path, *, load: bool,
-                    dry_run: bool, kind: str, origin: str, registry: Registry) -> RegisteredRun:
-    mode = "commit" if load and not dry_run else "preview"
-    try:
-        result = submit(dataset.id, registration.BUSINESS_TARGET, kind=kind, content=path,
-                        provenance={"origin": origin, "path": str(path)},
-                        mode=mode, format="csv" if kind == "standard" else path.suffix,
-                        registry=registry)
-    except IntakeError as exc:
-        print(f"导入失败（{exc.stage}）：{exc}", file=sys.stderr)
-        return RegisteredRun(1)
-    multi = len(dataset.tables) > 1
-    frames = result.data if isinstance(result.data, dict) else {dataset.tables[0]: result.data}
-    parsed = sum(len(frame) for frame in frames.values())
-    changes = pd.concat([result.changes[table].assign(table=table) for table in dataset.tables],
-                        ignore_index=True) if multi else result.changes[dataset.tables[0]]
-    print(f"数据集 {dataset.id} → 表 {', '.join(dataset.tables)}")
-    for table in dataset.tables:
-        data = frames[table]
-        rows = result.changes[table]
-        if not data.empty:
-            print(f"  解析出 {len(data)} 行：{data['date'].iloc[0].date()} ~ {data['date'].iloc[-1].date()}")
-        if multi:
-            print(f"  {table}")
-        print(f"  新增/修订 {len(rows)} 行" + ("" if len(rows) else "（库已是最新）"))
-        display = rows.tail(6) if mode == "commit" else rows
-        for day, value in display[["date", "value"]].itertuples(index=False, name=None):
-            print(f"    {day.date()}  {value:,.12g}")
-    written = sum(result.written.values())
-    if mode == "commit":
-        print(f"  已写入数据库 {', '.join(dataset.tables)}（{written} 行）")
-    else:
-        print("  （未入库；加 --load 写入数据库）")
-    return RegisteredRun(0, written, parsed, changes)
-
-
-def run_report(key: str, raw: str, load: bool = False, dry_run: bool = False, *,
-               kind: str = "raw", origin: str = "manual_cli",
-               registry: Registry | None = None) -> RegisteredRun:
+def submit_file(source: str, path: str | Path, *, kind: str = "raw",
+                load: bool = False, registry: Registry | None = None) -> pipeline.Execution:
     registry = registry if registry is not None else registration.load_registry()
-    dataset = registry.intake_dataset(key)
+    dataset = registry.intake_dataset(source)
     if dataset is None:
-        print(f"未知数据集：{key}；可用：{', '.join(registry.intake_datasets())}", file=sys.stderr)
-        return RegisteredRun(2)
-    path = Path(raw)
-    if not path.exists():
-        print(f"文件不存在：{path}", file=sys.stderr)
-        return RegisteredRun(2)
+        raise IntakeError("request", f"未知数据集：{source}；可用：{', '.join(registry.intake_datasets())}")
+    path = Path(path)
+    if not path.is_file():
+        raise IntakeError("request", f"文件不存在：{path}")
     if dataset.intake is None or kind not in dataset.intake.inputs:
-        print(f"数据集 {key} 不接受 {kind} 输入", file=sys.stderr)
-        return RegisteredRun(2)
-    return _run_registered(dataset, path, load=load, dry_run=dry_run, kind=kind,
-                          origin=origin, registry=registry)
+        raise IntakeError("request", f"数据集 {source} 不接受 {kind} 输入")
+    return submit(dataset.id, registration.BUSINESS_TARGET, kind=kind, content=path,
+                  mode="commit" if load else "preview",
+                  format="csv" if kind == "standard" else path.suffix, registry=registry)
 
 
-def run(key: str, raw: str, load: bool = False, dry_run: bool = False, *,
-        kind: str = "raw", origin: str = "manual_cli",
-        registry: Registry | None = None) -> int:
-    return run_report(key, raw, load, dry_run, kind=kind, origin=origin, registry=registry).code
-
-
-def main(argv: list[str] | None = None, *, origin: str = "manual_cli",
+def main(argv: list[str] | None = None, *,
          registry: Registry | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m datahub.intake")
     ap.add_argument("dataset", help="数据集标识，如 cb_holdings")
@@ -153,11 +69,21 @@ def main(argv: list[str] | None = None, *, origin: str = "manual_cli",
     ap.add_argument("--kind", choices=("raw", "standard"), default="raw",
                     help="输入类型（按注册数据集选择）")
     a = ap.parse_args(argv)
-    return run(a.dataset, a.raw, load=a.load, dry_run=a.dry_run, kind=a.kind, origin=origin, registry=registry)
+    load = a.load and not a.dry_run
+    try:
+        result = submit_file(a.dataset, a.raw, kind=a.kind, load=load, registry=registry)
+    except IntakeError as exc:
+        print(f"导入失败（{exc.stage}）：{exc}", file=sys.stderr)
+        return 2 if exc.stage == "request" else 1
+    print(f"数据集 {a.dataset}，解析 {result.parsed_rows} 行")
+    for table, changes in result.changes.items():
+        print(f"  {table} 新增/修订 {len(changes)} 行")
+        rows = changes.tail(6) if load else changes
+        for day, value in rows[["date", "value"]].itertuples(index=False, name=None):
+            print(f"    {day.date()}  {value:,.12g}")
+    print(f"  已写入数据库（{result.written_rows} 行）" if load else "  （未入库；加 --load 写入数据库）")
+    return 0
 
 
 if __name__ == "__main__":
-    sys.modules.setdefault("datahub.intake", sys.modules[__name__])
-    from datahub.intake import main as _main
-
-    raise SystemExit(_main())
+    raise SystemExit(main())

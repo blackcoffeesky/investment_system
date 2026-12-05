@@ -48,7 +48,7 @@ from shutil import copyfile
 
 from datahub import registration
 from datahub.check import data_health
-from datahub.intake import IntakeError, run_source, submit
+from datahub.intake import IntakeError, submit
 from service.ops.store import OpsStore
 
 DATASET = TABLE
@@ -73,21 +73,20 @@ def test_wgc_three_inputs_share_preview_write_and_coverage():
             def no_op(mode):
                 if kind == "registered":
                     return submit(DATASET, TARGET, kind="raw", content=raw.read_bytes(), format="xlsx",
-                                  provenance={"origin": "bytes"}, mode=mode, registry=registry)
+                                  mode=mode, registry=registry)
                 return submit(DATASET, TARGET, kind=kind, content=raw if kind == "raw" else standard,
-                              provenance={"origin": kind}, mode=mode,
+                              mode=mode,
                               format="xlsx" if kind == "raw" else None, registry=registry)
 
             before = db.read_bytes()
             preview = no_op("preview")
             assert db.read_bytes() == before
-            assert len(preview.changes[TABLE]) == 2 and not preview.written.get(TABLE)
+            assert len(preview.changes[TABLE]) == 2 and not preview.committed
             result = no_op("commit")
-            assert result.written[TABLE] == 2
-            assert result.provenance == preview.provenance
+            assert result.committed[TABLE] == 2
             pd.testing.assert_frame_equal(preview.changes[TABLE], result.changes[TABLE], check_exact=True)
             repeat = no_op("commit")
-            assert repeat.changes[TABLE].empty and not repeat.written.get(TABLE)
+            assert repeat.changes[TABLE].empty and not repeat.committed
             rows, _, synced = _snapshot(db)
             assert rows == [("2026-09-30", 101.0), ("2026-10-31", 102.0)]
             assert synced == [(TABLE, "sentinel")]
@@ -100,7 +99,6 @@ def test_wgc_three_inputs_share_preview_write_and_coverage():
             pd.testing.assert_frame_equal(outputs[0].data, result.data, check_exact=True)
             pd.testing.assert_frame_equal(outputs[0].changes[TABLE], result.changes[TABLE], check_exact=True)
         assert outcome[0] == outcome[1] == outcome[2]
-        assert all(outputs[i].provenance != outputs[j].provenance for i in range(3) for j in range(i))
         assert ops.read_bytes() == ops_before
 
 
@@ -117,7 +115,7 @@ def test_wgc_write_failure_rolls_back_business_rows_and_metadata():
         registry = registration.load_registry(targets={TARGET: db})
         try:
             submit(DATASET, TARGET, kind="raw", content=raw, format="xlsx",
-                   provenance={"origin": "fixture"}, mode="commit", registry=registry)
+                   mode="commit", registry=registry)
         except IntakeError as exc:
             assert exc.stage == "write" and "metadata fixture rejected" in str(exc)
         else:
@@ -125,7 +123,7 @@ def test_wgc_write_failure_rolls_back_business_rows_and_metadata():
         assert _snapshot(db) == before
 
 
-def test_wgc_web_upload_and_legacy_cli_use_registered_pipeline():
+def test_wgc_web_upload_and_cli_use_registered_pipeline():
     import os
     import subprocess
     import sys
@@ -163,7 +161,6 @@ def test_wgc_web_upload_and_legacy_cli_use_registered_pipeline():
                     response = client.post("/data/upload", data={"source": "wgc_etf", "load": load, "kind": kind},
                                            files={"file": (filename, blob)})
                     assert response.status_code in (200, 303), response.text
-                    assert submitted.call_args.kwargs["provenance"]["origin"] == "manual_upload"
                     if load == "0":
                         assert web_db.read_bytes() == before
             web_snapshots.append(_snapshot(web_db))
@@ -190,7 +187,6 @@ def test_wgc_web_upload_and_legacy_cli_use_registered_pipeline():
         copyfile(baseline, port_db)
         with patch.object(cli, "submit", wraps=submit) as submitted:
             assert DataPort(port_db).run_intake("wgc_etf", str(raw)).success
-            assert submitted.call_args.kwargs["provenance"]["origin"] == "script"
         assert _snapshot(cli_db) == _snapshot(port_db) == web_snapshots[0] == web_snapshots[1]
 
 
@@ -219,19 +215,19 @@ def test_wgc_registry_and_processing_errors_identify_the_stage():
         )
         try:
             submit(DATASET, TARGET, kind="raw", content=raw, format="xlsx",
-                   provenance={}, registry=ambiguous)
+                   registry=ambiguous)
         except IntakeError as exc:
             assert exc.stage == "parse" and "parser_id" in str(exc)
         else:
             raise AssertionError("ambiguous parser silently selected")
         assert len(submit(DATASET, TARGET, kind="raw", content=raw, format="xlsx",
-                          parser_id=parser.id, provenance={}, registry=ambiguous).data) == 2
+                          parser_id=parser.id, registry=ambiguous).data) == 2
         cases = [
             ("parse", lambda: submit(DATASET, TARGET, kind="raw", content=root / "absent.xlsx",
-                                    format="xlsx", provenance={}, registry=registry)),
+                                    format="xlsx", registry=registry)),
             ("validate", lambda: submit(DATASET, TARGET, kind="standard",
                                         content=pd.Series([float("nan")], index=pd.to_datetime(["2026-10-31"])),
-                                        provenance={}, registry=registry)),
+                                        registry=registry)),
         ]
         before = db.read_bytes()
         for stage, operation in cases:
@@ -261,29 +257,20 @@ def test_wgc_port_reports_committed_rows_and_keeps_metadata():
         assert set(root.glob("*.csv")) == before
 
 
-def test_invalid_source_requests_do_not_fetch():
-    from unittest.mock import Mock
-
+def test_invalid_intake_targets_and_modes_do_not_write():
     with TemporaryDirectory() as directory:
         root = Path(directory)
         raw, db = _fixture(root)
         registry = registration.load_registry(targets={TARGET: db, "other": root / "other.sqlite"})
-        fetch = Mock()
-        sources = dict(registry.sources)
-        assert not any(source.dataset == DATASET for source in sources.values())
-        sources["wgc_etf"] = registration.Source("wgc_etf", DATASET, "api", "raw", fetch,
-                                                    parser_id="wgc_etf_xlsx")
-        registry = replace(registry, sources=sources)
         before = db.read_bytes()
         for target, mode in (("missing", "commit"), ("other", "commit"), (TARGET, "invalid")):
             try:
-                run_source("wgc_etf", target, params={"path": raw}, mode=mode, registry=registry)
+                submit(DATASET, target, kind="raw", content=raw, format="xlsx", mode=mode, registry=registry)
             except IntakeError as exc:
                 assert exc.stage == "validate"
             else:
                 raise AssertionError(f"accepted invalid request: {target}/{mode}")
         result = submit(DATASET, TARGET, kind="raw", format="xlsx", content=raw,
-                        provenance={"origin": "manual"}, registry=registry)
+                        registry=registry)
         assert len(result.changes[TABLE]) == 2
-        fetch.assert_not_called()
         assert db.read_bytes() == before and not (root / "other.sqlite").exists()

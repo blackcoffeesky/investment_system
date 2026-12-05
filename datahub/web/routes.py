@@ -14,7 +14,7 @@ from pathlib import Path
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from datahub import registration
-from datahub.intake import RAW_DIR
+from datahub.intake import RAW_DIR, IntakeError, submit_file
 
 from service.registry import Module, register
 
@@ -100,19 +100,19 @@ async def upload(request: Request, source: str | None = Form(None),
     target = RAW_DIR / raw
     target.write_bytes(blob)
 
-    from datahub.intake import run_report
+    try:
+        result = submit_file(key, target, load=load == "1", kind=kind, registry=registry)
+    except IntakeError as exc:
+        raise HTTPException(400, f"导入失败（{exc.stage}）：{exc}") from exc
 
-    code, written, parsed, changes = run_report(key, str(target), load=load == "1", kind=kind,
-                                  origin="manual_upload", registry=registry)
-    if code:
-        raise HTTPException(400, f"入库失败（退出码 {code}），到服务器日志看原因")
-
-    if load != "1" and changes is not None:
+    if load != "1":
+        changes = result.flat_changes()
         records = changes.assign(date=changes["date"].dt.strftime("%Y-%m-%d")).to_dict("records")
-        return {"dataset": selected.id, "parsed": parsed, "written": written, "changes": records}
+        return {"dataset": selected.id, "parsed": result.parsed_rows, "written": result.written_rows,
+                "changes": records}
 
     return RedirectResponse("/data?only=manual", status_code=303,
-                            headers={"X-DataHub-Written": str(written)})
+                            headers={"X-DataHub-Written": str(result.written_rows)})
 
 
 @router.post("/data/manual")

@@ -15,14 +15,14 @@ def test_standard_monthly_import_is_atomic_and_updates_coverage():
             def load(value, mode="commit"):
                 return submit(table, "business", kind="standard", format="csv",
                               content=f"# monthly\ndate,value\n{day},{value}\n".encode(),
-                              provenance={}, mode=mode, registry=registry)
+                              mode=mode, registry=registry)
 
             before = path.read_bytes() if path.exists() else None
             assert len(load(-3, "preview").changes[table]) == 1
             assert (path.read_bytes() if path.exists() else None) == before
-            assert load(-3).written[table] == 1
-            assert load(-3).written[table] == 0
-            assert load(-4).written[table] == 1
+            assert load(-3).committed[table] == 1
+            assert load(-3).committed == {}
+            assert load(-4).committed[table] == 1
             for invalid in ("inf", "invalid", ""):
                 try:
                     load(invalid)
@@ -36,7 +36,7 @@ def test_standard_monthly_import_is_atomic_and_updates_coverage():
             ):
                 try:
                     submit(table, "business", kind="standard", format="csv",
-                           content=invalid_csv.encode(), provenance={}, registry=registry)
+                           content=invalid_csv.encode(), registry=registry)
                 except IntakeError as exc:
                     assert exc.stage == "validate"
                 else:
@@ -86,7 +86,7 @@ def test_retired_csv_sources_remain_visible_as_manual_coverage():
 
         for name, day in zip(names, ("2026-10-01", "2026-10-31")):
             submit(name, "business", kind="standard", format="csv", mode="commit",
-                   content=f"date,value\n{day},1\n".encode(), registry=registry, provenance={})
+                   content=f"date,value\n{day},1\n".encode(), registry=registry)
             entry = health("2026-11-25")[name]
             assert entry["category"] == "manual" and entry["level"] == "ok"
             assert entry["actual"] == day
@@ -103,12 +103,12 @@ def test_dataset_preview_returns_differences_and_commit_counts_actual_rows():
         raw = root / "sample.csv"
         raw.write_text("date,value\n2026-10-31,-3\n", encoding="utf8")
         registry = load_registry(targets={"business": db})
-        report = intake.run_report("insider_net", str(raw), kind="standard", registry=registry)
-        assert report.code == 0 and report.written == 0
-        assert report.changes is not None and report.changes["value"].tolist() == [-3.0]
+        report = intake.submit_file("insider_net", str(raw), kind="standard", registry=registry)
+        assert report.written_rows == 0
+        assert report.changes is not None and report.changes["insider_net"]["value"].tolist() == [-3.0]
         assert set(root.iterdir()) == {raw}
-        report = intake.run_report("insider_net", str(raw), load=True, kind="standard", registry=registry)
-        assert report.code == 0 and report.written == 1 and set(root.glob('*.csv')) == {raw}
+        report = intake.submit_file("insider_net", str(raw), load=True, kind="standard", registry=registry)
+        assert report.written_rows == 1 and set(root.glob('*.csv')) == {raw}
 
 
 

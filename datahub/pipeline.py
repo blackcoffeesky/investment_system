@@ -34,6 +34,20 @@ class Execution:
     committed: dict[str, int]
 
 
+    @property
+    def parsed_rows(self) -> int:
+        return sum(map(len, self.data.values())) if isinstance(self.data, dict) else len(self.data)
+
+    @property
+    def written_rows(self) -> int:
+        return sum(self.committed.values())
+
+    def flat_changes(self) -> pd.DataFrame:
+        if len(self.changes) == 1:
+            return next(iter(self.changes.values()))
+        return pd.concat([frame.assign(table=table) for table, frame in self.changes.items()],
+                         ignore_index=True)
+
 def _parse(request: Input) -> Any:
     kind, content, input_format = request.kind, request.content, request.format
     if kind == "standard":

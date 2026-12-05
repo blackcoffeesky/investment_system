@@ -16,7 +16,7 @@ from datahub import registration
 from datahub.core.schema import DATA_DDL
 from datahub import sync as update
 from datahub.sources.api.fred import fred
-from datahub.intake import IntakeError, run_source
+from datahub.intake import IntakeError, submit
 
 PARAMS = {"start": "2024-06-01", "end": "2024-06-30"}
 
@@ -91,20 +91,11 @@ def test_vix_registration_preserves_update_and_supports_independent_run():
         assert reports[1][0][0].iloc[0]["stage"] == "source"
         assert reports[1][1][2]
 
-        with patch.object(data, "DataReader", side_effect=scenarios) as reader:
-            before = _snapshot(independent_path)
-            try:
-                run_source("vix", "business", params=PARAMS, registry=registry, mode="commit")
-            except IntakeError as exc:
-                assert exc.stage == "fetch" and "fixture source failed" in str(exc)
-            else:
-                raise AssertionError("expected injected fetch failure")
-            assert _snapshot(independent_path) == before
-            results = [run_source("vix", "business", params=PARAMS, registry=registry, mode="commit")
-                       for _ in range(3)]
-            assert reader.call_count == len(scenarios)
-        assert [result.written["vix"] for result in results] == [2, 0, 0]
-        assert results[0].provenance["source_id"] == "vix"
+        valid = incoming["VIXCLS"].loc[:PARAMS["end"]]
+        results = [submit("vix", "business", kind="standard", content=frame,
+                          mode="commit", registry=registry)
+                   for frame in (valid, valid, valid.iloc[:0])]
+        assert [result.committed.get("vix", 0) for result in results] == [2, 0, 0]
         assert results[-1].data.empty
         final = _snapshot(independent_path)
         scheduled = _snapshot(scheduled_path)
@@ -143,7 +134,7 @@ def test_vix_shared_pipeline_validation_cutoff_and_commit_failure():
 
         def independent(content, mode):
             return submit("vix", "business", kind="standard", content=content,
-                          mode=mode, provenance={}, registry=registry)
+                          mode=mode, registry=registry)
 
         with (patch.object(update, "MISSING_DIR", root / "logs"),
               patch.object(pipeline, "execute", wraps=pipeline.execute) as execute):
@@ -159,8 +150,8 @@ def test_vix_shared_pipeline_validation_cutoff_and_commit_failure():
             assert daily(dry_run=True)["rows"] == 2
             assert daily()["committed"] == {"vix": 1}
             assert len(independent(valid, "preview").changes["vix"]) == 1
-            assert independent(valid, "commit").written == {"vix": 1}
-            assert independent(valid, "commit").written == {"vix": 0}
+            assert independent(valid, "commit").committed == {"vix": 1}
+            assert independent(valid, "commit").committed == {}
             assert [call.kwargs["mode"] for call in execute.call_args_list] == [
                 "daily", "commit", "daily", "preview", "commit", "commit"]
             assert validated.call_count == 6 and writer.call_count == 2

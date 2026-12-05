@@ -103,9 +103,9 @@ def test_wgc_holdings_web_cli_port_and_source_share_the_import():
 
         report = DataPort(paths[1]).run_intake("wgc", str(raw))
         assert report.success and report.written == report.parsed == 2
-        report = submit("cb_holdings", "business", kind="raw", format="xlsx", content=raw, provenance={}, mode="commit",
+        report = submit("cb_holdings", "business", kind="raw", format="xlsx", content=raw, mode="commit",
                             registry=original(targets={"business": paths[2]}))
-        assert report.written == {"cb_holdings": 2}
+        assert report.committed == {"cb_holdings": 2}
         assert all(_snapshot(db) == _snapshot(web_db) for db in paths)
         rows, metadata, sync = _snapshot(web_db)
         size = len(wgc_holdings._basket())
