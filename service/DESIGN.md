@@ -280,7 +280,7 @@ cards.generate(asset, panel, date=date, state=view, freshness=rows)
 | `/card/{asset}/{date}/regenerate` | POST | 重新生成 |
 | `/fit` | GET / POST | 拟合页（module: causual） |
 | `/data` | GET | 数据表清单 + 上传 + 单值录入（module: datahub） |
-| `/data/upload`、`/data/manual` | POST | 手工数据入库 |
+| `/data/upload`、`/data/manual` | POST | 文件导入与已开放标准输入的单表补录 |
 | `/ops` | GET | 运维页（service 自己） |
 | `/task/run` | POST | 触发一轮（后台线程） |
 | `/task/confirm` | POST | 确认消息，确认后**自动续跑** |

@@ -14,7 +14,8 @@ from pathlib import Path
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from datahub import registration
-from datahub.intake import RAW_DIR, IntakeError, submit_file
+from datahub.intake import RAW_DIR, IntakeError, submit, submit_file
+import pandas as pd
 
 from service.registry import Module, register
 
@@ -35,6 +36,12 @@ def _db_ready() -> bool:
         return len(tables()) > 0
     except Exception:  # noqa: BLE001
         return False
+
+
+def _single_entry_options(registry: registration.Registry) -> dict[str, str]:
+    labels = registry.file_labels()
+    return {dataset.tables[0]: labels[key] for key, dataset in registry.intake_datasets().items()
+            if len(dataset.tables) == 1 and "csv" in registry.intake_formats(dataset, "standard")}
 
 
 @router.get("/data", response_class=HTMLResponse)
@@ -73,7 +80,7 @@ def index(request: Request, only: str = "manual"):
     return _tpl(request).TemplateResponse(
         request, "data_index.html",
         {"rows": rows, "only": only, "sources": registry.file_labels(),
-         "max_mb": MAX_UPLOAD_MB})
+         "max_mb": MAX_UPLOAD_MB, "single_entry_options": _single_entry_options(registry)})
 
 
 @router.post("/data/upload")
@@ -117,21 +124,22 @@ async def upload(request: Request, source: str | None = Form(None),
 
 @router.post("/data/manual")
 async def manual(request: Request, table: str = Form(...),
-                 date: str = Form(...), value: str = Form(...),
-                 confirm: str = Form("")):
-    from datahub.core import write
-
-    if not table or not date:
-        raise HTTPException(400, "表和日期都要填")
+                 date: str = Form(...), value: str = Form(...)):
+    registry = registration.load_registry()
+    if table not in _single_entry_options(registry):
+        raise HTTPException(400, "该表未开放单行补录")
+    dataset = next(item for item in registry.intake_datasets().values() if item.tables == (table,))
     try:
-        res = write.upsert_single(table, date, value, overwrite=True)
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(400, f"写入失败：{type(e).__name__}: {e}") from e
-
+        result = submit(dataset.id, registration.BUSINESS_TARGET, kind="standard",
+                        content=pd.DataFrame({"date": [date], "value": [value]}),
+                        mode="commit", registry=registry)
+    except IntakeError as exc:
+        raise HTTPException(400, f"导入失败（{exc.stage}）：{exc}") from exc
     return _tpl(request).TemplateResponse(
         request, "data_index.html",
-        {"rows": [], "only": "manual", "sources": registration.load_registry().file_labels(),
-         "max_mb": MAX_UPLOAD_MB, "result": res})
+        {"rows": [], "only": "manual", "sources": registry.file_labels(),
+         "single_entry_options": _single_entry_options(registry), "max_mb": MAX_UPLOAD_MB,
+         "result": {"table": table, "date": date, "written": result.written_rows}})
 
 
 def register_module() -> Module:
