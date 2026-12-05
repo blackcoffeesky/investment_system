@@ -90,9 +90,10 @@ def prepare(dataset: Dataset, request: Input) -> tuple[
 
 def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input, *,
             mode: Literal["preview", "commit", "daily"], end: str | None = None) -> Execution:
-    """Daily uses the dataset cutoff rule and an idle connection or bound path.
+    """Execute a validated request against a bound path or an idle connection.
 
-    The caller retains ownership of borrowed connections and any pre-existing transaction.
+    Daily commits per table. Intake commits differences and metadata together.
+    Borrowed connections remain open and existing transactions are rejected.
     """
     if mode not in ("preview", "commit", "daily"):
         raise IntakeError("validate", f"未知处理模式：{mode}")
@@ -154,8 +155,9 @@ def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input,
                     committed[table] = count
                 return Execution(data, changes, committed)
             assert differences is not None
-            with con:
-                con.execute("BEGIN IMMEDIATE")
+            # Acquire the write lock before comparing against current rows.
+            con.execute("BEGIN IMMEDIATE")
+            try:
                 changes = differences(con, frames)
                 counts: dict[str, int] = {}
                 if any(not rows.empty for rows in changes.values()):
@@ -167,6 +169,10 @@ def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input,
                     else:
                         assert dataset.write is not None
                         counts = dataset.write(con, changes)
+                con.commit()
+            except Exception:
+                con.rollback()
+                raise
             committed.update(counts)
     except Exception as exc:
         raise IntakeError("write", str(exc), committed) from exc

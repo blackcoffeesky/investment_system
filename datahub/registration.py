@@ -31,10 +31,13 @@ class Dataset:
     validate: Callable[[Any], pd.DataFrame | dict[str, pd.DataFrame]] | None = None
     differences: Callable[[sqlite3.Connection | None, dict[str, pd.DataFrame]],
                           dict[str, pd.DataFrame]] | None = None
+    # Intake batch writer includes metadata maintenance and leaves commit to the caller.
     write: Callable[[sqlite3.Connection, dict[str, pd.DataFrame]], dict[str, int]] | None = None
     inputs: tuple[str, ...] = ()
     intake: IntakeOptions | None = None
+    # Writes a single target on the caller's connection without committing.
     write_table: Callable[[sqlite3.Connection, str, pd.DataFrame], int] | None = None
+    # Updates metadata for tables written through write_table in the intake transaction.
     finish_intake: Callable[[sqlite3.Connection, tuple[str, ...]], None] | None = None
     daily_cutoff: Literal["date", "none"] = "date"
 

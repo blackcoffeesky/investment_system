@@ -64,3 +64,52 @@ def test_scheduled_dataset_without_differences_is_not_open_for_intake():
             else:
                 raise AssertionError("independent processing accepted without differences")
         assert db.read_bytes() == before
+
+
+def test_intake_commit_failure_rolls_back_rows_and_metadata_on_borrowed_connection():
+    from datahub.sources.api.akshare import MONEY_TABLES
+
+    class RejectCommit(sqlite3.Connection):
+        reject = False
+        rejected = False
+
+        def commit(self):
+            if self.reject:
+                assert self.in_transaction
+                assert self.execute("SELECT MAX(date) FROM m1_yoy").fetchone() == ("2024-07-01",)
+                assert self.execute("SELECT end_date FROM metadata WHERE name='m1_yoy'").fetchone() == (
+                    "2024-07-01",)
+                self.rejected = True
+                raise sqlite3.OperationalError("fixture intake commit rejected")
+            super().commit()
+
+    with TemporaryDirectory() as directory:
+        db = Path(directory) / "intake.sqlite"
+        dataset = load_registry(targets={"business": db}).datasets["cn_money"]
+
+        def snapshot():
+            with closing(sqlite3.connect(db)) as con:
+                return [con.execute(f'SELECT * FROM "{table}" ORDER BY 1').fetchall()
+                        for table in (*MONEY_TABLES, "metadata", "sync_log")]
+
+        def submit(con, date):
+            data = pd.DataFrame([[1., 2., 3., 4.]], columns=MONEY_TABLES, index=[date])
+            return pipeline.execute(dataset, con, pipeline.Input("standard", data), mode="commit")
+
+        with closing(sqlite3.connect(db, factory=RejectCommit)) as con:
+            assert submit(con, "2024-06-01").committed == dict.fromkeys(MONEY_TABLES, 1)
+            before = snapshot()
+            repeat = submit(con, "2024-06-01")
+            assert repeat.committed == {} and all(rows.empty for rows in repeat.changes.values())
+            assert not con.in_transaction and snapshot() == before
+            con.reject = True
+            try:
+                submit(con, "2024-07-01")
+            except pipeline.IntakeError as exc:
+                assert exc.stage == "write" and exc.committed == {}
+                assert str(exc.__cause__) == "fixture intake commit rejected"
+            else:
+                raise AssertionError("expected an injected commit failure")
+            assert con.rejected and not con.in_transaction
+            assert con.execute("SELECT MAX(date) FROM m1_yoy").fetchone() == ("2024-06-01",)
+            assert snapshot() == before
