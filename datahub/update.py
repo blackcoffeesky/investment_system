@@ -268,6 +268,36 @@ def run(start: str = "2000-01-01", end: str | None = None,
                                     "partial": [], "_called": True})
                 continue
 
+            if not dry_run and dataset.write_table is not None:
+                from datahub import pipeline
+
+                stage = "data"
+                try:
+                    parser = (active_registry.resolve_parser(dataset.id, None, source.parser_id)
+                              if source.output == "raw" else None)
+                    execution = pipeline.execute(dataset, con, pipeline.Input(source.output, obj, parser=parser),
+                                                 mode="daily", end=end)
+                except pipeline.IntakeError as exc:
+                    committed.update(exc.committed)
+                    stage = "data" if exc.stage == "write" else exc.stage
+                    raise exc.__cause__ or exc
+                committed.update(execution.committed)
+                stage = "sync"
+                for table in tables:
+                    _mark_synced(con, table, commit=False)
+                _apply_note(con, source, schedule, tables)
+                con.commit()
+                partial = _still_behind(con, tables, today)
+                msg = "仍未覆盖：" + "、".join(partial) if partial else ""
+                if len(tables) > 1:
+                    msg = f"拆分为 {len(tables)} 表；" + (msg or "全部覆盖")
+                count = sum(committed.values())
+                print(f"  {table_group:22s} +{count:5d} 行  {source.fetch.__name__}")
+                results.append({"table": table_group, "status": "ok", "rows": count,
+                                "committed": committed, "msg": msg, "tables": tables,
+                                "triggered_by": triggered, "partial": partial, "_called": True})
+                continue
+
             # ---- 多表源：逐表写、**逐表 commit**；某表失败 → 如实报 partial ----
             if isinstance(obj, pd.DataFrame) and len(tables) > 1:
                 lack = [t for t in tables if t not in obj.columns]

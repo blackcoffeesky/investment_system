@@ -62,6 +62,7 @@ datahub/
 ├── archive/               版本化历史资料
 ├── check/                 覆盖、完整性与缺口确认
 ├── derive.py              派生计算与注册
+├── pipeline.py            数据集解析、校验、差异与事务执行
 ├── intake.py              注册式获取、解析、校验、差异预览与事务提交
 ├── update.py              按统一注册选源、日更、分批回填与报告
 ├── core/
@@ -383,6 +384,11 @@ def xyz(start: str, end: str, *, table: str = "", **_) -> pd.Series | pd.DataFra
 获取方式、输出种类及解析器引用；`Parser` 声明适用的数据集和输入格式。装配拒绝重复
 ID 和无效引用。手工原始文件按数据集和格式选择解析器，存在多个候选时由调用方指定
 `parser_id`。标准 CSV 解码后和内存标准数据共用校验。
+
+独立导入入口读取 `Dataset.intake` 的开放范围，来源运行直接使用数据集的输入契约。
+`intake.submit()` 调用 `pipeline.execute()`。VIX 日更也调用该入口，先校验整体响应，再按请求
+截止日截取，逐表提交并记录已提交行数。独立提交在事务内重算差异，数据与 metadata 整批提交。
+日更同步记录和轮末元数据仍由 `update.py` 维护。日更预演展示原响应规模。
 
 WGC 季报与 ETF 月报的手工上传、CLI 和 DataPort 进入 `intake.submit()`。WGC 的数据集由
 `sources/manual/wgc.py` 声明，按注册的格式选用 `parsers/` 中的解析器。结果包含规范化数据、

@@ -16,6 +16,14 @@ BUSINESS_TARGET = "business"
 
 
 @dataclass(frozen=True)
+class IntakeOptions:
+    inputs: tuple[str, ...]
+    label: str = ""
+    note: str = ""
+    aliases: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Dataset:
     id: str
     targets: tuple[str, ...]
@@ -25,9 +33,9 @@ class Dataset:
                           dict[str, pd.DataFrame]] | None = None
     write: Callable[[sqlite3.Connection, dict[str, pd.DataFrame]], dict[str, int]] | None = None
     inputs: tuple[str, ...] = ()
-    intake_label: str = ""
-    intake_note: str = ""
-    intake_aliases: tuple[str, ...] = ()
+    intake: IntakeOptions | None = None
+    write_table: Callable[[sqlite3.Connection, str, pd.DataFrame], int] | None = None
+    finish_intake: Callable[[sqlite3.Connection, tuple[str, ...]], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -87,20 +95,20 @@ class Registry:
 
     def intake_datasets(self) -> dict[str, Dataset]:
         return {key: dataset for key, dataset in self.datasets.items()
-                if dataset.inputs}
+                if dataset.intake is not None}
 
     def intake_dataset(self, key: str) -> Dataset | None:
         datasets = self.intake_datasets()
         return datasets.get(key) or next(
-            (dataset for dataset in datasets.values() if key in dataset.intake_aliases), None
+            (dataset for dataset in datasets.values() if dataset.intake is not None and key in dataset.intake.aliases), None
         )
 
     def file_labels(self) -> dict[str, str]:
-        return {key: dataset.intake_label or key
+        return {key: (dataset.intake.label or key) if dataset.intake else key
                 for key, dataset in self.intake_datasets().items()}
 
     def intake_formats(self, dataset: Dataset, kind: str) -> tuple[str, ...]:
-        if kind not in dataset.inputs:
+        if dataset.intake is None or kind not in dataset.intake.inputs:
             return ()
         if kind == "standard":
             return ("csv",)
@@ -110,13 +118,23 @@ class Registry:
     def file_hints(self) -> dict[str, str]:
         hints = {}
         for key, dataset in self.intake_datasets().items():
-            kind = "raw" if "raw" in dataset.inputs else "standard"
+            assert dataset.intake is not None
+            kind = "raw" if "raw" in dataset.intake.inputs else "standard"
             formats = self.intake_formats(dataset, kind)
             args = f"<{formats[0]}>" + (" --kind standard" if kind == "standard" else "")
-            note = f"{dataset.intake_note}；" if dataset.intake_note else ""
+            note = f"{dataset.intake.note}；" if dataset.intake.note else ""
             for table in dataset.tables:
                 hints[table] = f"{note}需手工导入：python -m datahub.intake {key} {args} --load"
         return hints
+
+    def resolve_parser(self, dataset: str, format: str | None, parser_id: str | None) -> Parser:
+        candidates = [parser for parser in self.parsers.values()
+                      if parser.dataset == dataset
+                      and (not format or format in parser.formats)
+                      and (parser_id is None or parser.id == parser_id)]
+        if len(candidates) != 1:
+            raise ValueError("找不到唯一适用的解析器，请核对格式或指定 parser_id")
+        return candidates[0]
 
     def scheduled_sources(self) -> Iterable[tuple[Source, Dataset, Schedule]]:
         for source in self.sources.values():
@@ -169,11 +187,16 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
     for entry in ds.values():
         if not entry.targets or set(entry.targets) - paths.keys():
             raise ValueError(f"数据集 {entry.id} 引用了未知目标")
-        handlers = (entry.validate, entry.differences, entry.write)
+        handlers = (entry.validate, entry.differences, entry.write_table or entry.write)
         if (set(entry.inputs) - {"raw", "standard"}
                 or (entry.inputs and not all(callable(handler) for handler in handlers))
                 or (not entry.inputs and any(handler is not None for handler in handlers))):
             raise ValueError(f"数据集 {entry.id} 的输入种类声明无效")
+        if entry.intake is not None and (
+            not entry.intake.inputs or set(entry.intake.inputs) - set(entry.inputs)
+            or (entry.write_table is not None and entry.finish_intake is None)
+        ):
+            raise ValueError(f"数据集 {entry.id} 的独立导入声明无效")
         if (not entry.tables or len(set(entry.tables)) != len(entry.tables)
                 or any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", table) for table in entry.tables)):
             raise ValueError(f"数据集 {entry.id} 的目标表声明无效")

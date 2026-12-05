@@ -12,7 +12,7 @@ import sqlite3
 from datahub.core.schema import DATA_SCHEMA_STATEMENTS
 from datahub.core.write import single_value_differences
 from datahub.core.write import write_multi
-from datahub.registration import BUSINESS_TARGET, Dataset, Schedule, scheduled
+from datahub.registration import BUSINESS_TARGET, Dataset, IntakeOptions, Schedule, scheduled
 
 VIX_TABLE = "vix"
 VIX_NOTE = "FRED"
@@ -71,25 +71,30 @@ def _validate_vix(content: pd.Series | pd.DataFrame) -> pd.DataFrame:
             or not dates.eq(dates.dt.normalize()).all()):
         raise ValueError("日期必须为不重复的自然日")
     values = pd.to_numeric(content["value"], errors="raise").astype(float)
+    if values.isin((float("inf"), float("-inf"))).any():
+        raise ValueError("VIX 包含非有限值")
     return pd.DataFrame({"date": dates, "value": values}).dropna(subset=["value"]).reset_index(drop=True)
 
 
-def _write_vix(con: sqlite3.Connection, changes: dict[str, pd.DataFrame]) -> dict[str, int]:
+def _write_vix(con: sqlite3.Connection, table: str, rows: pd.DataFrame) -> int:
+    if rows.empty:
+        return 0
+    return write_multi(con, table, rows.set_index("date")["value"], rows["date"].max().date().isoformat())
+
+
+def _finish_vix(con: sqlite3.Connection, tables: tuple[str, ...]) -> None:
     from datahub.core.metadata_maintenance import ensure_metadata, refresh_metadata
 
-    rows = changes[VIX_TABLE]
     for statement in DATA_SCHEMA_STATEMENTS:
         con.execute(statement)
-    values = rows.set_index("date")["value"]
-    count = write_multi(con, VIX_TABLE, values, rows["date"].max().date().isoformat())
     ensure_metadata(con, commit=False)
-    con.execute("UPDATE metadata SET note=? WHERE name=?", (VIX_NOTE, VIX_TABLE))
+    con.execute("UPDATE metadata SET note=? WHERE name=?", (VIX_NOTE, tables[0]))
     refresh_metadata(con, commit=False)
-    return {VIX_TABLE: count}
 
 
 VIX_DATASET = Dataset(VIX_TABLE, (BUSINESS_TARGET,), (VIX_TABLE,), _validate_vix,
-                  partial(single_value_differences, tolerance=0), _write_vix, inputs=("standard",))
+                  partial(single_value_differences, tolerance=0), inputs=("standard",),
+                  intake=IntakeOptions(("standard",)), write_table=_write_vix, finish_intake=_finish_vix)
 
 
 DECLARATIONS = (

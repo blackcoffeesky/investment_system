@@ -13,7 +13,7 @@ from datahub.core.schema import DATA_SCHEMA_STATEMENTS
 from datahub.core.write import single_value_differences
 from datahub.core.metadata_maintenance import MONEY_TABLES
 from datahub.core.write import write_multi
-from datahub.registration import BUSINESS_TARGET, Dataset, Schedule, scheduled
+from datahub.registration import BUSINESS_TARGET, Dataset, IntakeOptions, Schedule, scheduled
 
 import random
 import threading
@@ -445,7 +445,8 @@ def _write_money(con: sqlite3.Connection, changes: dict[str, pd.DataFrame]) -> d
 
 
 MONEY_DATASET = Dataset("cn_money", (BUSINESS_TARGET,), MONEY_TABLES, _validate_money,
-                  partial(single_value_differences, tolerance=0), _write_money, inputs=("standard",))
+                  partial(single_value_differences, tolerance=0), _write_money, inputs=("standard",),
+                  intake=IntakeOptions(("standard",)))
 
 
 DECLARATIONS = (

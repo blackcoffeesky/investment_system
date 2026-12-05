@@ -4,23 +4,15 @@ from __future__ import annotations
 
 import argparse
 import sys
-from contextlib import closing
 from dataclasses import dataclass
-from io import BytesIO
 from pathlib import Path
 from typing import Any, Mapping, NamedTuple
 
 import pandas as pd
 
-from datahub import ROOT, registration
-from datahub.core.conn import connect
+from datahub import ROOT, pipeline, registration
+from datahub.pipeline import IntakeError as IntakeError
 from datahub.registration import Dataset, Registry
-
-
-class IntakeError(ValueError):
-    def __init__(self, stage: str, message: str):
-        self.stage = stage
-        super().__init__(message)
 
 
 @dataclass(frozen=True)
@@ -31,29 +23,6 @@ class IntakeResult:
     changes: dict[str, pd.DataFrame]
     written: dict[str, int]
     provenance: Mapping[str, Any]
-
-
-def _parse(registry: Registry, dataset_id: str, kind: str, content: Any,
-           format: str | None, parser_id: str | None) -> Any:
-    input_format = format.lower().lstrip(".") if format else None
-    if kind == "standard":
-        if parser_id is not None:
-            raise ValueError("标准输入无需解析器")
-        if input_format == "csv":
-            stream = BytesIO(content) if isinstance(content, bytes) else content
-            return pd.read_csv(stream, encoding="utf-8-sig", comment="#", dtype={"date": str})
-        if input_format is not None:
-            raise ValueError(f"未知标准格式：{input_format}")
-        return content
-    if kind != "raw":
-        raise ValueError(f"未知输入类型：{kind}")
-    candidates = [entry for entry in registry.parsers.values()
-                  if entry.dataset == dataset_id
-                  and (not input_format or input_format in entry.formats)
-                  and (parser_id is None or entry.id == parser_id)]
-    if len(candidates) != 1:
-        raise ValueError("找不到唯一适用的解析器，请核对格式或指定 parser_id")
-    return candidates[0].parse(content)
 
 
 def _validate_request(registry: Registry, dataset_id: str, target_id: str, mode: str) -> Dataset:
@@ -72,39 +41,16 @@ def submit(dataset_id: str, target_id: str, *, kind: str, content: Any,
     registry = registry if registry is not None else registration.load_registry()
     dataset = _validate_request(registry, dataset_id, target_id, mode)
     try:
-        if kind not in dataset.inputs:
-            raise ValueError(f"数据集 {dataset_id} 不接受 {kind} 输入")
-        parsed = _parse(registry, dataset_id, kind, content, format, parser_id)
-    except Exception as exc:
+        input_format = format.lower().lstrip(".") if format else None
+        parser = registry.resolve_parser(dataset_id, input_format, parser_id) if kind == "raw" else None
+        if kind == "standard" and parser_id is not None:
+            raise ValueError("标准输入无需解析器")
+    except ValueError as exc:
         raise IntakeError("parse", str(exc)) from exc
-    validate, differences, write = dataset.validate, dataset.differences, dataset.write
-    if validate is None or differences is None or write is None:
-        raise IntakeError("validate", f"数据集 {dataset_id} 未配置独立导入")
-    try:
-        data = validate(parsed)
-        frames = data if isinstance(data, dict) else {dataset.tables[0]: data}
-        if set(frames) != set(dataset.tables):
-            raise ValueError("标准数据与目标表声明不一致")
-    except Exception as exc:
-        raise IntakeError("validate", str(exc)) from exc
-    path = registry.targets[target_id]
-    written = dict.fromkeys(dataset.tables, 0)
-    try:
-        if mode == "preview":
-            if path.exists():
-                with closing(connect(path, readonly=True)) as con:
-                    changes = differences(con, frames)
-            else:
-                changes = differences(None, frames)
-        else:
-            with closing(connect(path)) as con, con:
-                con.execute("BEGIN IMMEDIATE")
-                changes = differences(con, frames)
-                if any(not rows.empty for rows in changes.values()):
-                    written.update(write(con, changes))
-    except Exception as exc:
-        raise IntakeError("write", str(exc)) from exc
-    return IntakeResult(dataset_id, target_id, data, changes, written, provenance)
+    result = pipeline.execute(dataset, registry.targets[target_id],
+                              pipeline.Input(kind, content, input_format, parser), mode=mode)
+    return IntakeResult(dataset_id, target_id, result.data, result.changes,
+                        {**dict.fromkeys(dataset.tables, 0), **result.committed}, provenance)
 
 
 def run_source(source_id: str, target_id: str, *, params: Mapping[str, Any],
@@ -196,7 +142,7 @@ def run_report(key: str, raw: str, load: bool = False, dry_run: bool = False, *,
     if not path.exists():
         print(f"文件不存在：{path}", file=sys.stderr)
         return RegisteredRun(2)
-    if kind not in dataset.inputs:
+    if dataset.intake is None or kind not in dataset.intake.inputs:
         print(f"数据集 {key} 不接受 {kind} 输入", file=sys.stderr)
         return RegisteredRun(2)
     return _run_registered(dataset, path, load=load, dry_run=dry_run, kind=kind,

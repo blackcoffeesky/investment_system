@@ -113,3 +113,80 @@ def test_vix_registration_preserves_update_and_supports_independent_run():
             row for row in scheduled[1] if row[0] == "vix"
         ]
         assert final[2] == [("vix", "before")]
+
+
+def test_vix_shared_pipeline_validation_cutoff_and_commit_failure():
+    from unittest.mock import Mock
+
+    from datahub import pipeline
+    from datahub.intake import submit
+
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        db = root / "daily.sqlite"
+        registry = registration.load_registry(targets={"business": db})
+        dataset = registry.datasets["vix"]
+        valid = pd.Series([12.0, 14.0], index=pd.to_datetime(["2024-06-03", "2024-07-01"]))
+        invalid = valid.copy()
+        invalid.iloc[-1] = float("inf")
+        fetch = Mock(__name__="fred", return_value=invalid)
+        validate, write_table = dataset.validate, dataset.write_table
+        assert validate is not None and write_table is not None
+        validated, writer = Mock(wraps=validate), Mock(wraps=write_table)
+        registry = replace(registry,
+                           datasets={**registry.datasets, "vix": replace(dataset, validate=validated, write_table=writer)},
+                           sources={**registry.sources, "vix": replace(registry.sources["vix"], fetch=fetch)})
+
+        def daily(**kwargs):
+            return update.run(**PARAMS, only=["vix"], today=PARAMS["end"], force=True,
+                              registry=registry, **kwargs).iloc[0]
+
+        def independent(content, mode):
+            return submit("vix", "business", kind="standard", content=content,
+                          mode=mode, provenance={}, registry=registry)
+
+        with (patch.object(update, "MISSING_DIR", root / "logs"),
+              patch.object(pipeline, "execute", wraps=pipeline.execute) as execute):
+            assert daily()["stage"] == "validate"
+            try:
+                independent(invalid, "commit")
+            except IntakeError as exc:
+                assert exc.stage == "validate"
+            else:
+                raise AssertionError("invalid VIX accepted")
+            writer.assert_not_called()
+            fetch.return_value = valid
+            assert daily(dry_run=True)["rows"] == 2
+            assert daily()["committed"] == {"vix": 1}
+            assert len(independent(valid, "preview").changes["vix"]) == 1
+            assert independent(valid, "commit").written == {"vix": 1}
+            assert independent(valid, "commit").written == {"vix": 0}
+            assert [call.kwargs["mode"] for call in execute.call_args_list] == [
+                "daily", "commit", "daily", "preview", "commit", "commit"]
+            assert validated.call_count == 6 and writer.call_count == 2
+
+        fetch.return_value = valid.iloc[-1:]
+        before = _snapshot(db)
+        with patch.object(update, "_mark_synced", wraps=update._mark_synced) as mark:
+            filtered = daily()
+        assert filtered["status"] == "ok" and filtered["committed"] == {"vix": 0}
+        mark.assert_called_once()
+        assert _snapshot(db)[:2] == before[:2]
+
+        class RejectCommit(sqlite3.Connection):
+            rejected = False
+
+            def commit(self):
+                if self.in_transaction and not self.rejected:
+                    self.rejected = True
+                    raise sqlite3.OperationalError("fixture VIX commit rejected")
+                super().commit()
+
+        fetch.return_value = valid * 2
+        before = _snapshot(db)
+        with (patch.object(update, "MISSING_DIR", root / "logs"),
+              patch.object(update, "connect", side_effect=lambda path: sqlite3.connect(path, factory=RejectCommit))):
+            failed = daily()
+        assert failed["stage"] == "data" and "fixture VIX commit rejected" in failed["msg"]
+        assert failed["rows"] == 0 and failed["committed"] == {}
+        assert _snapshot(db) == before

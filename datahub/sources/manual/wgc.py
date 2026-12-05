@@ -7,7 +7,7 @@ import pandas as pd
 
 from datahub.core.write import single_value_differences, write_holdings
 from datahub.parsers import wgc_etf, wgc_holdings
-from datahub.registration import BUSINESS_TARGET, Dataset
+from datahub.registration import BUSINESS_TARGET, Dataset, IntakeOptions
 
 
 HOLDINGS_TABLE = "cb_holdings"
@@ -30,8 +30,7 @@ def _validate_holdings(content: pd.Series) -> pd.DataFrame:
 HOLDINGS_DATASET = Dataset(
     HOLDINGS_TABLE, (BUSINESS_TARGET,), (HOLDINGS_TABLE,), _validate_holdings, single_value_differences,
     partial(write_holdings, table=HOLDINGS_TABLE, freq=HOLDINGS_FREQ, note=HOLDINGS_NOTE),
-    inputs=("raw",), intake_label=HOLDINGS_LABEL, intake_note=HOLDINGS_NOTE,
-    intake_aliases=("wgc",),
+    inputs=("raw",), intake=IntakeOptions(("raw",), HOLDINGS_LABEL, HOLDINGS_NOTE, ("wgc",)),
 )
 
 ETF_TABLE = "gold_etf_holdings"
@@ -59,8 +58,7 @@ def _validate_etf(content: pd.Series | pd.DataFrame) -> pd.DataFrame:
 ETF_DATASET = Dataset(
     ETF_TABLE, (BUSINESS_TARGET,), (ETF_TABLE,), _validate_etf, single_value_differences,
     partial(write_holdings, table=ETF_TABLE, freq=ETF_FREQ, note=ETF_NOTE),
-    inputs=("raw", "standard"), intake_label=ETF_LABEL, intake_note=ETF_NOTE,
-    intake_aliases=("wgc_etf",),
+    inputs=("raw", "standard"), intake=IntakeOptions(("raw", "standard"), ETF_LABEL, ETF_NOTE, ("wgc_etf",)),
 )
 DATASETS = (HOLDINGS_DATASET, ETF_DATASET)
 PARSERS = (wgc_holdings.declaration(HOLDINGS_DATASET.id), wgc_etf.declaration(ETF_DATASET.id))
