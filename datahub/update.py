@@ -160,6 +160,25 @@ def _apply_note(con: sqlite3.Connection, source: Source, schedule: Schedule, tab
         con.execute("UPDATE metadata SET note=? WHERE name=?", (note, t))
 
 
+def _dry_report(source: Source, schedule: Schedule, tables: list[str],
+                response, triggered: list[str]) -> dict:
+    details = {"table": "|".join(tables), "status": "dry", "tables": tables,
+               "triggered_by": triggered, "partial": [], "_called": True}
+    if isinstance(response, pd.DataFrame) and len(tables) > 1:
+        missing = [table for table in tables if table not in response]
+        if missing:
+            raise KeyError(f"{source.fetch.__name__} 返回的列里没有 {missing}；实际列 {list(response.columns)}")
+        counts = {table: len(response[table].dropna()) for table in tables}
+        for table, count in counts.items():
+            print(f"  [dry] {table:22s} single {count:5d} 行  {source.fetch.__name__}#{table}")
+        return {**details, "rows": sum(counts.values()), "committed": counts,
+                "msg": f"拆分为 {len(tables)} 表；全部覆盖"}
+    label = (schedule.shape if schedule.shape != "auto" else
+             "multi" if isinstance(response, pd.DataFrame) else "single")
+    print(f"  [dry] {tables[0]:22s} {label:6s} {len(response):5d} 行  {source.fetch.__name__}")
+    return {**details, "rows": len(response), "msg": ""}
+
+
 def run(start: str = "2000-01-01", end: str | None = None,
         only: list[str] | None = None, dry_run: bool = False,
         force: bool = False,
@@ -268,152 +287,38 @@ def run(start: str = "2000-01-01", end: str | None = None,
                                     "partial": [], "_called": True})
                 continue
 
-            if not dry_run and dataset.write_table is not None:
-                from datahub import pipeline
-
-                stage = "data"
-                try:
-                    parser = (active_registry.resolve_parser(dataset.id, None, source.parser_id)
-                              if source.output == "raw" else None)
-                    execution = pipeline.execute(dataset, con, pipeline.Input(source.output, obj, parser=parser),
-                                                 mode="daily", end=end)
-                except pipeline.IntakeError as exc:
-                    committed.update(exc.committed)
-                    stage = "data" if exc.stage == "write" else exc.stage
-                    raise exc.__cause__ or exc
-                committed.update(execution.committed)
-                stage = "sync"
-                for table in tables:
-                    _mark_synced(con, table, commit=False)
-                _apply_note(con, source, schedule, tables)
-                con.commit()
-                partial = _still_behind(con, tables, today)
-                msg = "仍未覆盖：" + "、".join(partial) if partial else ""
-                if len(tables) > 1:
-                    msg = f"拆分为 {len(tables)} 表；" + (msg or "全部覆盖")
-                count = sum(committed.values())
-                print(f"  {table_group:22s} +{count:5d} 行  {source.fetch.__name__}")
-                results.append({"table": table_group, "status": "ok", "rows": count,
-                                "committed": committed, "msg": msg, "tables": tables,
-                                "triggered_by": triggered, "partial": partial, "_called": True})
-                continue
-
-            # ---- 多表源：逐表写、**逐表 commit**；某表失败 → 如实报 partial ----
-            if isinstance(obj, pd.DataFrame) and len(tables) > 1:
-                lack = [t for t in tables if t not in obj.columns]
-                if lack:
-                    raise KeyError(f"{source.fetch.__name__} 返回的列里没有 {lack}；"
-                                   f"实际列 {list(obj.columns)}")
-                try:
-                    for t in tables:
-                        if dry_run:
-                            print(f"  [dry] {t:22s} single {len(obj[t].dropna()):5d} 行  "
-                                  f"{source.fetch.__name__}#{t}")
-                            committed[t] = int(len(obj[t].dropna()))
-                        else:
-                            n = write.write_multi(con, t, obj[t], end)
-                            con.commit()          # 逐表提交：后表失败时前表已落库
-                            committed[t] = n
-                            print(f"  {t:22s} single +{committed[t]:5d} 行  {source.fetch.__name__}#{t}")
-                except Exception as exc:  # noqa: BLE001
-                    # **部分提交**：已 commit 的表留着，回滚当前未提交的写入，
-                    # 如实报 `committed` / `rows`（失败时也带上已提交的行数），
-                    # `partial` 仍是"仍未覆盖"的表；**不推进 sync_log**（下次重试）。
-                    try:
-                        con.rollback()
-                    except Exception:  # noqa: BLE001
-                        pass
-                    from datahub.sources.retry import classify_error
-
-                    done = sum(committed.values())
-                    partial = _still_behind(con, tables, today)
-                    msg = (f"部分提交：已写入 {'、'.join(f'{k}={v}' for k, v in committed.items()) or '无'}；"
-                           f"失败 {type(exc).__name__}: {str(exc)[:100]}")
-                    results.append({"table": table_group, "status": "失败", "rows": done,
-                                    "msg": msg, "kind": classify_error(exc),
-                                    "tables": tables, "triggered_by": triggered,
-                                    "committed": committed, "partial": partial,
-                                    "_called": True})
-                    print(f"  {table_group:22s} 失败（部分提交 {done} 行）  {msg}")
-                    if not dry_run:
-                        MISSING_DIR.mkdir(parents=True, exist_ok=True)
-                        with (MISSING_DIR / "update_failures.log").open(
-                                "a", encoding="utf-8") as f:
-                            f.write(f"[{pd.Timestamp.now():%Y-%m-%d %H:%M}] {table_group}\t{msg}\n")
-                    continue
-                if not dry_run:
-                    # **同步单元**：`_mark_synced` / `_apply_note` 都不各自提交，
-                    # 由这里一次提交——否则会把别的源的挂起写入顺手带进去。
-                    stage = "sync"
-                    for t in tables:
-                        _mark_synced(con, t, commit=False)
-                    _apply_note(con, source, schedule, tables)
-                    con.commit()
-                    stage = "done"
-                partial = [] if dry_run else _still_behind(con, tables, today)
-                results.append({"table": table_group, "status": "dry" if dry_run else "ok",
-                                "rows": sum(committed.values()), "committed": committed,
-                                "msg": f"拆分为 {len(tables)} 表；" +
-                                       ("仍未覆盖：" + "、".join(partial) if partial else "全部覆盖"),
-                                "tables": tables, "triggered_by": triggered,
-                                "partial": partial, "_called": True})
-                continue
-
-            if schedule.shape in ("long", "static", "eav"):
-                writer = (write.write_long if schedule.shape == "long"
-                          else write.write_eav if schedule.shape == "eav" else write.write_static)
-                if dry_run:
-                    print(f"  [dry] {tables[0]:22s} {schedule.shape:6s} {len(obj):5d} 行  {source.fetch.__name__}")
-                    results.append({"table": table_group, "status": "dry", "rows": len(obj),
-                                    "msg": "", "tables": tables,
-                                    "triggered_by": triggered, "partial": [],
-                                    "_called": True})
-                    continue
-                # 数据单元：writer 不提交，由这里提交
-                stage = "data"
-                con.execute("BEGIN")
-                n = writer(con, tables[0], obj)
-                con.commit()                  # 数据单元：**先提交，成功了才计数**
-                committed[tables[0]] = n
-                # 同步单元：sync_log + note 同一次提交
-                stage = "sync"
-                _mark_synced(con, tables[0], commit=False)
-                _apply_note(con, source, schedule, tables)
-                con.commit()
-                print(f"  {tables[0]:22s} {schedule.shape:6s} +{n:5d} 行  {source.fetch.__name__}")
-                partial = _still_behind(con, tables, today)
-                results.append({"table": table_group, "status": "ok", "rows": n,
-                                "committed": committed,
-                                "msg": (f"仍未覆盖：{'、'.join(partial)}" if partial else ""),
-                                "tables": tables, "triggered_by": triggered,
-                                "partial": partial, "_called": True})
-                continue
-
-            kind = "multi" if isinstance(obj, pd.DataFrame) else "single"
             if dry_run:
-                print(f"  [dry] {tables[0]:22s} {kind:6s} {len(obj):5d} 行  {source.fetch.__name__}")
-                results.append({"table": table_group, "status": "dry", "rows": len(obj), "msg": "",
-                                "tables": tables, "triggered_by": triggered,
-                                "partial": [], "_called": True})
+                results.append(_dry_report(source, schedule, tables, obj, triggered))
                 continue
-            # 数据单元：`_write` 自己不提交，这里提交（立刻释放写锁：
-            # 源函数内部可能还要读库）
+
+            from datahub import pipeline
+
+            assert con is not None
             stage = "data"
-            n = write.write_multi(con, tables[0], obj, end)
-            con.commit()                  # 数据单元：先提交，成功了才计数
-            committed[tables[0]] = n
-            # 同步单元
+            try:
+                parser = (active_registry.resolve_parser(dataset.id, None, source.parser_id)
+                          if source.output == "raw" else None)
+                execution = pipeline.execute(dataset, con, pipeline.Input(source.output, obj, parser=parser),
+                                             mode="daily", end=end)
+            except pipeline.IntakeError as exc:
+                committed.update(exc.committed)
+                stage = "data" if exc.stage == "write" else exc.stage
+                raise exc.__cause__ or exc
+            committed.update(execution.committed)
             stage = "sync"
-            _mark_synced(con, tables[0], commit=False)
+            for table in tables:
+                _mark_synced(con, table, commit=False)
             _apply_note(con, source, schedule, tables)
             con.commit()
-            print(f"  {tables[0]:22s} {kind:6s} +{n:5d} 行  {source.fetch.__name__}")
             partial = _still_behind(con, tables, today)
-            results.append({"table": table_group, "status": "ok", "rows": n,
-                            "committed": committed,
-                            "msg": (f"仍未覆盖：{'、'.join(partial)}" if partial else ""),
-                            "tables": tables, "triggered_by": triggered,
-                            "partial": partial, "_called": True})
+            msg = "仍未覆盖：" + "、".join(partial) if partial else ""
+            if len(tables) > 1:
+                msg = f"拆分为 {len(tables)} 表；" + (msg or "全部覆盖")
+            count = sum(committed.values())
+            print(f"  {table_group:22s} +{count:5d} 行  {source.fetch.__name__}")
+            results.append({"table": table_group, "status": "ok", "rows": count,
+                            "committed": committed, "msg": msg, "tables": tables,
+                            "triggered_by": triggered, "partial": partial, "_called": True})
         except Exception as e:  # noqa: BLE001
             from datahub.sources.retry import classify_error
 

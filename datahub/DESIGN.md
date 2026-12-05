@@ -248,7 +248,7 @@ d = read("csi_all")           # DataFrame
 
 - **列名与类型**在 `read.py` 的 `LONG_SCHEMAS` / `STATIC_SCHEMAS` 里，是唯一出处
   （`metadata.columns` 只有列名、没有类型，建表需要类型）
-- **写库**在 `update.py`：`write_long` / `write_static`，按 `Source.shape` 分派
+- **写库**在 `update.py`：`pipeline` 调用 `Dataset.write_table`，事务内复用底层 writer
 - `multi` 用于"列是写死的"场景；`long` 用于"标的是数据"（五千只股票没法一列一只）
 - **`code` 一律带市场前缀**：`sh600519` / `sz000001` / `bj920045`。
   `stock_daily`(1040 万行) / `adj_factor` / `etf_shares` 已从 Fuyao 的裸 6 位迁过来。
@@ -392,7 +392,8 @@ ID 和无效引用。手工原始文件按数据集和格式选择解析器，�
 有自然日期的表按请求截止日截窗。日更借用调用方的空闲 SQLite 连接，pipeline 只提交
 自己开启的逐表事务，连接仍由调用方关闭。`company` 和 `finances` 沿用各自的写入键，不按自然日截窗。
 上市日期只是静态属性，财报报告期沿用来源请求配置；指标值仍按文本保存。
-日更同步记录和轮末元数据仍由 `update.py` 维护。日更预演展示原响应规模。
+日更同步记录和轮末元数据由 `update.py` 维护。计划来源必须声明数据集校验和逐表 writer。
+`--dry-run` 只调用来源并生成预演报告，保留原响应规模。它与独立导入的差异预览分别执行。
 
 原 `auto` 来源按返回结构分为单值 Series、单表宽表和多目标表。这三类计划来源
 均已注册数据集并由 pipeline 处理。

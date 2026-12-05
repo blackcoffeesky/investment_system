@@ -215,9 +215,10 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
     for entry in src.values():
         if entry.dataset not in ds:
             raise ValueError(f"源 {entry.id} 引用了未知数据集")
-        if (entry.output not in ds[entry.dataset].inputs
-                and not (entry.schedule is not None and entry.output == "standard"
-                         and not ds[entry.dataset].inputs)):
+        dataset = ds[entry.dataset]
+        if entry.schedule is not None and not callable(dataset.write_table):
+            raise ValueError(f"计划来源 {entry.id} 缺少日更写入契约")
+        if entry.output not in dataset.inputs:
             raise ValueError(f"源 {entry.id} 输出了数据集不支持的输入种类：{entry.output}")
         parser = ps.get(entry.parser_id) if entry.parser_id is not None else None
         if entry.output == "raw" and parser is not None and parser.dataset == entry.dataset:
