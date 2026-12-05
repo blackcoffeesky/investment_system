@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import re
 import sqlite3
-from typing import Any, Callable, Iterable, Mapping, TypeVar
+from typing import Any, Callable, Iterable, Literal, Mapping, TypeVar
 
 import pandas as pd
 
@@ -36,6 +36,7 @@ class Dataset:
     intake: IntakeOptions | None = None
     write_table: Callable[[sqlite3.Connection, str, pd.DataFrame], int] | None = None
     finish_intake: Callable[[sqlite3.Connection, tuple[str, ...]], None] | None = None
+    daily_cutoff: Literal["date", "none"] = "date"
 
 
 @dataclass(frozen=True)
@@ -185,6 +186,8 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
     ps = _index((parser for parser in wgc.PARSERS if parser.dataset in ds)
                 if parsers is None else parsers)
     for entry in ds.values():
+        if entry.daily_cutoff not in ("date", "none"):
+            raise ValueError(f"数据集 {entry.id} 的截止日规则无效")
         if not entry.targets or set(entry.targets) - paths.keys():
             raise ValueError(f"数据集 {entry.id} 引用了未知目标")
         writer = entry.write_table or entry.write

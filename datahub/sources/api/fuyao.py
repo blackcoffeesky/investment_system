@@ -26,7 +26,7 @@
 
 from __future__ import annotations
 
-from datahub.core.write import write_long
+from datahub.core.write import write_eav, write_long
 from datahub.registration import BUSINESS_TARGET, Dataset, Schedule, scheduled
 from datahub.sources.base import long_observations
 
@@ -538,6 +538,31 @@ ADJ_FACTOR_DATASET = Dataset(
 )
 
 
+def _validate_finances(content: pd.DataFrame) -> pd.DataFrame:
+    keys = ["thscode", "report", "abilities", "index_id"]
+    fields = [*keys, "value"]
+    if (not isinstance(content, pd.DataFrame) or not content.columns.is_unique
+            or not set(fields) <= set(content.columns)):
+        raise ValueError("finances 缺少复合主键或 value")
+    frame = content[fields].copy()
+    for key in keys:
+        text = frame[key].astype("string")
+        if text.isna().any() or text.str.strip().eq("").any():
+            raise ValueError(f"finances 主键 {key} 不能为空")
+        frame[key] = text
+    if (not frame["thscode"].str.fullmatch(r"[0-9]{6}\.(?:SH|SZ|BJ)").all()
+            or not frame["report"].str.fullmatch(r"[0-9]{4}-[1-4]").all()
+            or frame.duplicated(keys).any()):
+        raise ValueError("finances 证券代码、报告期或复合主键无效")
+    return frame
+
+
+FINANCES_DATASET = Dataset(
+    "finances", (BUSINESS_TARGET,), ("finances",), _validate_finances,
+    inputs=("standard",), write_table=write_eav, daily_cutoff="none",
+)
+
+
 DECLARATIONS = (
     scheduled('stock_daily', ('stock_daily',), stock_daily_sync,
               Schedule('long', shape='long', note='fuyao snapshot + historical-batch 补缺', backfill=stock_daily_sync),
@@ -545,5 +570,5 @@ DECLARATIONS = (
     scheduled('adj_factor', ('adj_factor',), adj_factor_delta,
               Schedule('long', shape='long', enabled=False, min_interval_days=365, note='fuyao corporate-actions/adjustment-factors；手动 backfill', backfill=adj_factor_delta), dataset=ADJ_FACTOR_DATASET),
     scheduled('finances', ('finances',), finances_delta,
-              Schedule('eav', shape='eav', enabled=False, note='fuyao financials/indicators；财报季手动开')),
+              Schedule('eav', shape='eav', enabled=False, note='fuyao financials/indicators；财报季手动开'), dataset=FINANCES_DATASET),
 )

@@ -8,7 +8,10 @@
 
 from __future__ import annotations
 
-from datahub.registration import Schedule, scheduled
+from datahub.core.read import STATIC_SCHEMAS
+from datahub.core.write import write_static
+from datahub.registration import BUSINESS_TARGET, Dataset, Schedule, scheduled
+from datahub.sources.base import valid_stock_codes
 
 import json as _json
 import os as _os
@@ -285,7 +288,21 @@ def ashare_daily_delta(*, table: str = "stock_daily", force_date: str = "",
 
 
 
+def _validate_company(content: pd.DataFrame) -> pd.DataFrame:
+    fields = [field for field in STATIC_SCHEMAS["company"] if field in content] if isinstance(content, pd.DataFrame) else []
+    if (not fields or not content.columns.is_unique or "code" not in content
+            or not valid_stock_codes(content["code"]) or content["code"].duplicated().any()):
+        raise ValueError("company 需要不重复的市场代码及至少一个静态字段")
+    return content[["code", *fields]].copy()
+
+
+COMPANY_DATASET = Dataset(
+    "company", (BUSINESS_TARGET,), ("company",), _validate_company,
+    inputs=("standard",), write_table=write_static, daily_cutoff="none",
+)
+
+
 DECLARATIONS = (
     scheduled('company', ('company',), ashare_company,
-              Schedule('static', shape='static', note='ashareapi /v1/stocks')),
+              Schedule('static', shape='static', note='ashareapi /v1/stocks'), dataset=COMPANY_DATASET),
 )

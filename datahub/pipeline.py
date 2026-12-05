@@ -52,7 +52,7 @@ def _parse(request: Input) -> Any:
 
 def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input, *,
             mode: Literal["preview", "commit", "daily"], end: str | None = None) -> Execution:
-    """Daily writes date-indexed rows using an idle connection or a bound path.
+    """Daily uses the dataset cutoff rule and an idle connection or bound path.
 
     The caller retains ownership of borrowed connections and any pre-existing transaction.
     """
@@ -62,15 +62,19 @@ def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input,
         raise IntakeError("validate", "处理流程需要空闲的数据库连接")
 
     writer, differences = dataset.write_table, dataset.differences
+    cutoff = None
     if mode == "daily":
-        if writer is None or end is None:
-            raise IntakeError("validate", "日更需要逐表 writer 和截止日")
-        try:
-            cutoff = pd.Timestamp(end)
-            if pd.isna(cutoff) or cutoff.tzinfo is not None:
-                raise ValueError("截止日须为无时区日期")
-        except (TypeError, ValueError) as exc:
-            raise IntakeError("validate", str(exc)) from exc
+        if writer is None:
+            raise IntakeError("validate", "日更需要逐表 writer")
+        if dataset.daily_cutoff == "date":
+            if end is None:
+                raise IntakeError("validate", "带日期的日更需要截止日")
+            try:
+                cutoff = pd.Timestamp(end)
+                if pd.isna(cutoff) or cutoff.tzinfo is not None:
+                    raise ValueError("截止日须为无时区日期")
+            except (TypeError, ValueError) as exc:
+                raise IntakeError("validate", str(exc)) from exc
     elif differences is None:
         raise IntakeError("validate", "独立导入需要差异计算规则")
     elif mode == "commit" and (
@@ -93,12 +97,15 @@ def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input,
         frames = data if isinstance(data, dict) else {dataset.tables[0]: data}
         if set(frames) != set(dataset.tables):
             raise ValueError("标准数据与目标表声明不一致")
-        if mode == "daily":
+        if cutoff is not None:
             if any("date" not in frame for frame in frames.values()):
                 raise ValueError("当前日更处理仅支持含 date 的规范化表")
             changes = {table: frame.loc[frame["date"] <= cutoff] for table, frame in frames.items()}
     except Exception as exc:
         raise IntakeError("validate", str(exc)) from exc
+
+    if cutoff is None:
+        changes = frames
 
     committed: dict[str, int] = {}
     try:
