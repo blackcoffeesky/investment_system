@@ -112,7 +112,8 @@ def test_cn_money_missing_column_and_second_table_failure():
         fetch = Mock(__name__="cn_money", return_value=_input().drop(columns=[TABLES[-1]]))
         registry = _registry(independent, fetch)
         rejected = _daily(daily, fetch, force=True)
-        assert rejected["status"] == "失败" and TABLES[-1] in rejected["msg"]
+        assert rejected["status"] == "失败" and rejected["stage"] == "validate"
+        assert rejected["committed"] == {} and TABLES[-1] in rejected["msg"]
         assert _snapshot(daily)[0] == before[0] and _snapshot(daily)[2] == before[2]
         for content, stage in ((fetch.return_value, "validate"), (_input(), "write")):
             fetch.return_value = content
@@ -129,6 +130,7 @@ def test_cn_money_missing_column_and_second_table_failure():
         result = _daily(daily, fetch, force=True)
         assert result["status"] == "失败" and result["committed"] == {TABLES[0]: 1}
         assert result["rows"] == 1 and result["partial"] == [TABLES[1]]
+        assert result["stage"] == "data" and "fixture second table rejected" in result["msg"]
         actual, _, sync = _snapshot(daily)
         assert actual[0] == [("2024-06-01", 2.0)] and actual[1:] == before[0][1:]
         assert sync == before[2]
@@ -161,3 +163,42 @@ def test_cn_money_initializes_monthly_metadata_and_rechecks_later_tables():
         later = run()
         assert later["triggered_by"] == [TABLES[-1]] and later["partial"] == []
         assert fetch.call_count == 2
+
+
+def test_cn_money_validates_entire_response_before_any_write():
+    from datahub import pipeline
+
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        db = root / "money.sqlite"
+        _seed(db, covered=False)
+        before = _snapshot(db)
+        valid = _input()
+        fetch = Mock(__name__="cn_money")
+        registry = _registry(db, fetch)
+        dataset = registry.datasets["cn_money"]
+        writer = Mock(wraps=dataset.write_table)
+        registry = replace(registry, datasets={**registry.datasets,
+                                             dataset.id: replace(dataset, write_table=writer)})
+        invalid = (
+            valid.assign(extra=1),
+            pd.concat([valid, valid]),
+            valid.set_axis(pd.to_datetime(["2024-06-30"])),
+            valid.assign(**{TABLES[-1]: float("inf")}),
+        )
+        with (patch.object(update, "MISSING_DIR", root / "logs"),
+              patch.object(pipeline, "execute", wraps=pipeline.execute) as execute):
+            for content in invalid:
+                fetch.return_value = content
+                daily = update.run(**PARAMS, only=[TABLES[-1]], today=TODAY,
+                                   force=True, registry=registry).iloc[0]
+                assert daily["stage"] == "validate" and daily["rows"] == 0 and daily["committed"] == {}
+                try:
+                    run_source("cn_money", "business", params=PARAMS, mode="commit", registry=registry)
+                except IntakeError as exc:
+                    assert exc.stage == "validate"
+                else:
+                    raise AssertionError("invalid money accepted")
+                assert _snapshot(db)[::2] == before[::2]
+            writer.assert_not_called()
+            assert [call.kwargs["mode"] for call in execute.call_args_list] == ["daily", "commit"] * 4

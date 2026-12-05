@@ -428,25 +428,28 @@ def _validate_money(content: pd.DataFrame) -> dict[str, pd.DataFrame]:
     return frames
 
 
-def _write_money(con: sqlite3.Connection, changes: dict[str, pd.DataFrame]) -> dict[str, int]:
+def _write_money(con: sqlite3.Connection, table: str, rows: pd.DataFrame) -> int:
+    if rows.empty:
+        return 0
+    values = rows.set_index("date")["value"]
+    return write_multi(con, table, values, rows["date"].max().date().isoformat())
+
+
+def _finish_money(con: sqlite3.Connection, tables: tuple[str, ...]) -> None:
     from datahub.core.metadata_maintenance import ensure_metadata, refresh_metadata
 
     for statement in DATA_SCHEMA_STATEMENTS:
         con.execute(statement)
-    counts = {}
-    for table, rows in changes.items():
-        if not rows.empty:
-            values = rows.set_index("date")["value"]
-            counts[table] = write_multi(con, table, values, rows["date"].max().date().isoformat())
     ensure_metadata(con, commit=False)
-    con.executemany("UPDATE metadata SET note=? WHERE name=?", ((MONEY_NOTE, key) for key in counts))
+    con.executemany("UPDATE metadata SET note=? WHERE name=?", ((MONEY_NOTE, table) for table in tables))
     refresh_metadata(con, commit=False)
-    return counts
 
 
-MONEY_DATASET = Dataset("cn_money", (BUSINESS_TARGET,), MONEY_TABLES, _validate_money,
-                  partial(single_value_differences, tolerance=0), _write_money, inputs=("standard",),
-                  intake=IntakeOptions(("standard",)))
+MONEY_DATASET = Dataset(
+    "cn_money", (BUSINESS_TARGET,), MONEY_TABLES, _validate_money,
+    partial(single_value_differences, tolerance=0), inputs=("standard",),
+    intake=IntakeOptions(("standard",)), write_table=_write_money, finish_intake=_finish_money,
+)
 
 
 DECLARATIONS = (

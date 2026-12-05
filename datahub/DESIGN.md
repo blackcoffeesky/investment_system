@@ -386,7 +386,7 @@ ID 和无效引用。手工原始文件按数据集和格式选择解析器，�
 `parser_id`。标准 CSV 解码后和内存标准数据共用校验。
 
 独立导入入口读取 `Dataset.intake` 的开放范围，来源运行直接使用数据集的输入契约。
-`intake.submit()` 调用 `pipeline.execute()`。VIX 日更也调用该入口，先校验整体响应，再按请求
+`intake.submit()` 调用 `pipeline.execute()`。VIX 和 cn_money 日更也调用该入口，先校验整体响应，再按请求
 截止日截取，逐表提交并记录已提交行数。独立提交在事务内重算差异，数据与 metadata 整批提交。
 日更同步记录和轮末元数据仍由 `update.py` 维护。日更预演展示原响应规模。
 
