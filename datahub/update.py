@@ -173,7 +173,7 @@ def _dry_report(source: Source, schedule: Schedule, tables: list[str],
             print(f"  [dry] {table:22s} single {count:5d} 行  {source.fetch.__name__}#{table}")
         return {**details, "rows": sum(counts.values()), "committed": counts,
                 "msg": f"拆分为 {len(tables)} 表；全部覆盖"}
-    label = (schedule.shape if schedule.shape != "auto" else
+    label = (schedule.result if schedule.result in ("long", "static", "eav") else
              "multi" if isinstance(response, pd.DataFrame) else "single")
     print(f"  [dry] {tables[0]:22s} {label:6s} {len(response):5d} 行  {source.fetch.__name__}")
     return {**details, "rows": len(response), "msg": ""}
@@ -382,17 +382,21 @@ def backfill(table: str, *, chunk_calls: int = 10, registry: Registry | None = N
     （100 次调用、1000 只全白抓）。这里每落一批就
     `write_long` + `commit`，中断只丢最后不足一批的部分。
 
-    续跑不靠状态：源函数本身只抓"库里还没有的 code"，重跑自然接着补。
+    已提交批次保留。重跑范围由来源决定，重复批次按主键 upsert。
     `kw` 透传给源函数（如 `max_calls=` / `max_codes=` / `chunk_codes=`）。
     """
     active_registry = registry if registry is not None else load_registry()
-    candidates = {dataset.tables[0]: (source, schedule)
+    candidates = {dataset.tables[0]: (source, dataset, schedule)
                   for source, dataset, schedule in active_registry.scheduled_sources()
-                  if len(dataset.tables) == 1 and (schedule.backfill is not None or schedule.shape == "long")}
+                  if len(dataset.tables) == 1 and schedule.backfill is not None}
     if table not in candidates:
         raise KeyError(f"没有可回填表 {table!r}；可用：{list(candidates)}")
-    source, schedule = candidates[table]
-    fetch = schedule.backfill if schedule.backfill is not None else source.fetch
+    source, dataset, schedule = candidates[table]
+    fetch = schedule.backfill
+    writer = dataset.write_table
+    assert fetch is not None and writer is not None
+
+    from datahub.pipeline import Input, prepare
 
     con = connect() if registry is None else connect(active_registry.targets[BUSINESS_TARGET])
     con.executescript(DATA_DDL)
@@ -403,11 +407,12 @@ def backfill(table: str, *, chunk_calls: int = 10, registry: Registry | None = N
     def flush(df: pd.DataFrame) -> None:
         if not isinstance(df, pd.DataFrame) or df.empty:
             return
+        _, frames = prepare(dataset, Input("standard", df))
         # **一批 = 一个事务**：数据 + `sync_log` 一次提交（中断后"跑到哪了"是准的）；
         # metadata 的起止日/行数是**独立单元**，失败只 warn，不回滚已落库的数据。
         try:
             con.execute("BEGIN")
-            n = write.write_long(con, table, df)
+            n = writer(con, table, frames[table])
             _mark_synced(con, table, commit=False)
             con.commit()              # **一批 = 一个事务**；提交成功了才计数
         except Exception:  # noqa: BLE001
@@ -437,7 +442,7 @@ def backfill(table: str, *, chunk_calls: int = 10, registry: Registry | None = N
             flush(rest)                      # 收尾：最后不足一批的行
         except QuotaExhausted as exc:
             # 额度用完是确定性的：不再重试、也不让异常冒出去，
-            # 把已经落库的部分留下，明天续跑（续跑只看"库里缺哪些 code"）。
+            # 把已经落库的部分留下，重跑时按来源规则选择数据。
             print(f"  {table}：{exc}")
             print(f"  {table}：今日额度用完，本次已落库 {written[0]} 行；明天续跑")
         if not written[0]:
@@ -447,14 +452,12 @@ def backfill(table: str, *, chunk_calls: int = 10, registry: Registry | None = N
         return {"table": table, "rows": written[0], "chunks": chunks[0]}
     finally:
         # 收尾必须无条件做：数据可能已经变了（部分落库后被打断/额度用完），
-        # 而 `metadata.n_rows` 和 `sync_log.last_at` 留在旧值就是"看起来有、其实是旧的"
+        # 同步时间已经逐批提交，这里只刷新 metadata 和落定来源说明。
         # （否则 /data 页会显示 84 行、实际库里 900 行）。
         try:
             # 此时没有挂起写入，`_ensure_meta` 自己提交是安全的
             ensure_metadata(con, commit=True)
             refresh_metadata(con, commit=False)
-            if written[0]:
-                _mark_synced(con, table, commit=False)
             con.commit()
         except Exception as exc:  # noqa: BLE001
             try:

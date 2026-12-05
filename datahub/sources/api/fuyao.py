@@ -565,10 +565,10 @@ FINANCES_DATASET = Dataset(
 
 DECLARATIONS = (
     scheduled('stock_daily', ('stock_daily',), stock_daily_sync,
-              Schedule('long', shape='long', note='fuyao snapshot + historical-batch 补缺', backfill=stock_daily_sync),
+              Schedule('long', note='fuyao snapshot + historical-batch 补缺', backfill=stock_daily_sync),
               dataset=STOCK_DAILY_DATASET),
     scheduled('adj_factor', ('adj_factor',), adj_factor_delta,
-              Schedule('long', shape='long', enabled=False, min_interval_days=365, note='fuyao corporate-actions/adjustment-factors；手动 backfill', backfill=adj_factor_delta), dataset=ADJ_FACTOR_DATASET),
+              Schedule('long', enabled=False, min_interval_days=365, note='fuyao corporate-actions/adjustment-factors；手动 backfill', backfill=adj_factor_delta), dataset=ADJ_FACTOR_DATASET),
     scheduled('finances', ('finances',), finances_delta,
-              Schedule('eav', shape='eav', enabled=False, note='fuyao financials/indicators；财报季手动开'), dataset=FINANCES_DATASET),
+              Schedule('eav', enabled=False, note='fuyao financials/indicators；财报季手动开'), dataset=FINANCES_DATASET),
 )

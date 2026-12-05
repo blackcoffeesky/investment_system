@@ -67,6 +67,10 @@ def test_real_registry_selects_stock_and_adjustment_backfill_callbacks():
     with TemporaryDirectory() as directory:
         path = Path(directory) / "backfill.sqlite"
         registry = load_registry(targets={"business": path})
+        assert {source.id for source, _, schedule in registry.scheduled_sources()
+                if schedule.backfill is not None} == {
+            "shares_history", "etf_shares", "stock_daily", "adj_factor",
+        }
         stock = registry.sources["stock_daily"]
         adj = registry.sources["adj_factor"]
         assert stock.schedule.backfill is fuyao.stock_daily_sync

@@ -50,6 +50,30 @@ def _parse(request: Input) -> Any:
     return request.parser.parse(content)
 
 
+def prepare(dataset: Dataset, request: Input) -> tuple[
+    pd.DataFrame | dict[str, pd.DataFrame], dict[str, pd.DataFrame]
+]:
+    """Parse and validate a complete response without opening a transaction."""
+    try:
+        if request.kind not in dataset.inputs:
+            raise ValueError(f"数据集 {dataset.id} 不接受 {request.kind} 输入")
+        parsed = _parse(request)
+    except Exception as exc:
+        raise IntakeError("parse", str(exc)) from exc
+
+    validate = dataset.validate
+    try:
+        if validate is None:
+            raise ValueError(f"数据集 {dataset.id} 未配置数据处理")
+        data = validate(parsed)
+        frames = data if isinstance(data, dict) else {dataset.tables[0]: data}
+        if set(frames) != set(dataset.tables):
+            raise ValueError("标准数据与目标表声明不一致")
+    except Exception as exc:
+        raise IntakeError("validate", str(exc)) from exc
+    return data, frames
+
+
 def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input, *,
             mode: Literal["preview", "commit", "daily"], end: str | None = None) -> Execution:
     """Daily uses the dataset cutoff rule and an idle connection or bound path.
@@ -82,30 +106,15 @@ def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input,
         or (writer is None and dataset.write is None)
     ):
         raise IntakeError("validate", "缺少独立提交写入规则")
-    try:
-        if request.kind not in dataset.inputs:
-            raise ValueError(f"数据集 {dataset.id} 不接受 {request.kind} 输入")
-        parsed = _parse(request)
-    except Exception as exc:
-        raise IntakeError("parse", str(exc)) from exc
-
-    validate = dataset.validate
-    try:
-        if validate is None:
-            raise ValueError(f"数据集 {dataset.id} 未配置数据处理")
-        data = validate(parsed)
-        frames = data if isinstance(data, dict) else {dataset.tables[0]: data}
-        if set(frames) != set(dataset.tables):
-            raise ValueError("标准数据与目标表声明不一致")
-        if cutoff is not None:
+    data, frames = prepare(dataset, request)
+    changes = frames
+    if cutoff is not None:
+        try:
             if any("date" not in frame for frame in frames.values()):
-                raise ValueError("当前日更处理仅支持含 date 的规范化表")
+                raise ValueError("当前带日期日更需要含 date 的规范化表")
             changes = {table: frame.loc[frame["date"] <= cutoff] for table, frame in frames.items()}
-    except Exception as exc:
-        raise IntakeError("validate", str(exc)) from exc
-
-    if cutoff is None:
-        changes = frames
+        except Exception as exc:
+            raise IntakeError("validate", str(exc)) from exc
 
     committed: dict[str, int] = {}
     try:

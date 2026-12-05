@@ -125,12 +125,20 @@ def test_backfill_batch_commit_failure_keeps_previous_batch():
             return _FailCommit(con, fail_at=4)
         return con
 
+    marks = []
+    def mark(con, table, *, commit=True):
+        stamp = f"batch-{len(marks) + 1}"
+        marks.append(stamp)
+        con.execute("INSERT OR REPLACE INTO sync_log VALUES (?, ?)", (table, stamp))
+        assert not commit
+
     orig_sources = U.load_registry
     try:
         U.connect = fake_connect                     # type: ignore[assignment]
         U.load_registry = lambda: fixture_registry([make_source("stock_daily", func, {}, shape="long")])
         try:
-            U.backfill("stock_daily", chunk_calls=1)
+            with patch.object(U, "_mark_synced", side_effect=mark):
+                U.backfill("stock_daily", chunk_calls=1)
         except sqlite3.OperationalError as exc:
             assert str(exc) == "commit #4 rejected"
         else:
@@ -142,11 +150,12 @@ def test_backfill_batch_commit_failure_keeps_previous_batch():
         con = sqlite3.connect(str(db))
         try:
             rows = con.execute("SELECT COUNT(*) FROM stock_daily").fetchone()[0]
-            synced = con.execute("SELECT COUNT(*) FROM sync_log WHERE name='stock_daily'").fetchone()[0]
+            synced = con.execute("SELECT last_at FROM sync_log WHERE name='stock_daily'").fetchone()[0]
         finally:
             con.close()
         assert rows == 1, f"第一批应保留 1 行，实际 {rows}"
-        assert synced == 1, f"失败批次不该推进 sync_log，实际 {synced}"
+        assert marks == ["batch-1", "batch-2"]
+        assert synced == "batch-1", f"失败批次不该推进 sync_log，实际 {synced}"
     finally:
         db.unlink(missing_ok=True)
 

@@ -12,7 +12,9 @@ from datahub.sources.base import dated_series, dated_values
 
 def source(tables, fetch, params=None, **schedule):
     names = tuple(tables.split("|"))
-    shape = schedule.get("shape", "auto")
+    shape = schedule.pop("shape", "auto")
+    if shape == "long":
+        schedule.setdefault("backfill", fetch)
 
     def validate(response):
         if shape == "long":
@@ -29,7 +31,7 @@ def source(tables, fetch, params=None, **schedule):
 
     dataset = Dataset(tables, (BUSINESS_TARGET,), names, validate,
                       inputs=("standard",), write_table=write_table)
-    return scheduled(tables, names, fetch, Schedule("fixture", **schedule), params=params,
+    return scheduled(tables, names, fetch, Schedule(shape, **schedule), params=params,
                      dataset=dataset)
 
 

@@ -506,7 +506,7 @@ ETF_SHARES_DATASET = Dataset(
 
 DECLARATIONS = (
     scheduled('shares_history', ('shares_history',), share_change,
-              Schedule('long', shape='long', enabled=False, min_interval_days=90, note='股本变动事件（巨潮）；季度或手动跑，约 5-7 分钟'), dataset=SHARES_HISTORY_DATASET),
+              Schedule('long', enabled=False, min_interval_days=90, note='股本变动事件（巨潮）；季度或手动跑，约 5-7 分钟', backfill=share_change), dataset=SHARES_HISTORY_DATASET),
     scheduled('csi_all', ('csi_all',), index_tx,
               Schedule('wide', note='腾讯指数 OHLCV'), params={'symbol': 'sh000985'}, dataset=CSI_ALL_DATASET),
     scheduled('csi300', ('csi300',), index_sina,
@@ -538,7 +538,7 @@ DECLARATIONS = (
     scheduled('stock_market_cap', MARKET_CAP_TABLES, stock_market_cap,
               Schedule('split', note='交易所月度统计'), dataset=STOCK_MARKET_CAP_DATASET),
     scheduled('etf_shares', ('etf_shares',), etf_shares,
-              Schedule('long', shape='long', note='上交所份额；只补最近 8 周'),
+              Schedule('long', note='上交所份额；只补最近 8 周', backfill=etf_shares),
               dataset=ETF_SHARES_DATASET,
               params={'weeks': ETF_DEFAULT_WEEKS}),
 )

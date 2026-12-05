@@ -405,6 +405,10 @@ ID 和无效引用。手工原始文件按数据集和格式选择解析器，�
 旧日更长表原样写入响应，当前按请求 `end` 截窗，历史补写可早于 `start`。
 事件冷却继续读取 `sync_log`，缺席字段沿用数据库已有值。
 
+回填仅选择声明了 `Schedule.backfill` 的来源，当前为 `shares_history`、`etf_shares`、
+`stock_daily` 和 `adj_factor`。每批先执行同一数据集的规范化与校验，再在同一事务写入行
+和 `sync_log`。回填范围由来源请求决定，提交后才计数，元数据刷新是独立事务。
+
 WGC 季报与 ETF 月报的手工上传、CLI 和 DataPort 进入 `intake.submit()`。WGC 的数据集由
 `sources/manual/wgc.py` 声明，按注册的格式选用 `parsers/` 中的解析器。结果包含规范化数据、
 逐表差异、提交计数和来源。失败阶段包括获取、解析、校验与写入。预览用只读连接，

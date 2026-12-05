@@ -42,7 +42,6 @@ class Dataset:
 @dataclass(frozen=True)
 class Schedule:
     result: str
-    shape: str = "auto"
     enabled: bool = True
     frozen: bool = False
     min_interval_days: int | None = None
@@ -216,6 +215,9 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
         if entry.dataset not in ds:
             raise ValueError(f"源 {entry.id} 引用了未知数据集")
         dataset = ds[entry.dataset]
+        if (entry.schedule is not None and entry.schedule.backfill is not None
+                and (len(dataset.tables) != 1 or entry.output != "standard")):
+            raise ValueError(f"计划来源 {entry.id} 的回填需要单表标准输入")
         if entry.schedule is not None and not callable(dataset.write_table):
             raise ValueError(f"计划来源 {entry.id} 缺少日更写入契约")
         if entry.output not in dataset.inputs:

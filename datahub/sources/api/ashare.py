@@ -304,5 +304,5 @@ COMPANY_DATASET = Dataset(
 
 DECLARATIONS = (
     scheduled('company', ('company',), ashare_company,
-              Schedule('static', shape='static', note='ashareapi /v1/stocks'), dataset=COMPANY_DATASET),
+              Schedule('static', note='ashareapi /v1/stocks'), dataset=COMPANY_DATASET),
 )
