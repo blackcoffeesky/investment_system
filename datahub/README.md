@@ -35,7 +35,7 @@ datahub/
 |---|---|---|
 | `sync.py` | **日常更新**：按统一注册表的同步计划抓取、upsert、刷新元数据 | 每天 |
 
-日常同步用 `python -m datahub.sync`，手工数据走 `intake`。旧命令 `python -m datahub.update` 暂时转发到同步入口。
+日常同步用 `python -m datahub.sync`，手工数据走 `intake`。
 
 **当前表结构的两个要点**（历史沿革见 [DESIGN §17 变更记录](DESIGN.md)）：
 

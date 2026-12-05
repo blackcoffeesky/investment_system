@@ -49,11 +49,6 @@ def test_module_runs_as_script():
                        encoding="utf-8", errors="replace", timeout=120)
     assert r.returncode == 0, f"--help 都跑不通：{(r.stderr or '').strip()[:400]}"
     assert "--backfill" in (r.stdout or ""), "帮助里没有 --backfill，参数定义是不是丢了？"
-    legacy = subprocess.run([sys.executable, "-m", "datahub.update", "--help"],
-                            cwd=ROOT, capture_output=True, text=True,
-                            encoding="utf-8", errors="replace", timeout=120)
-    assert legacy.returncode == 0
-    assert legacy.stdout == r.stdout
 
 
 def test_real_registry_selects_stock_and_adjustment_backfill_callbacks():

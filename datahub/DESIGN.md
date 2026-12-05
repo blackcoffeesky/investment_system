@@ -63,7 +63,6 @@ datahub/
 ├── pipeline.py            数据集解析、校验、差异与事务执行
 ├── intake.py              注册式获取、解析、校验、差异预览与事务提交
 ├── sync.py                按统一注册选源、日更、分批回填与报告
-├── update.py              旧同步命令的转发入口
 ├── core/
 │   ├── conn.py            SQLite 连接、事务和测试库守卫
 │   ├── schema.py          DDL 与旧库迁移

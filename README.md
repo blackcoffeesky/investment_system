@@ -84,12 +84,12 @@ service/      app.py registry.py ops/(状态机) templates/(共享骨架)
 
 ```bash
 # 数据
-python -m datahub.update                  # 抓数（重试 transient 失败；低频表自动跳过）
+python -m datahub.sync                  # 抓数（重试 transient 失败；低频表自动跳过）
 python -m datahub.check                   # 完整性检查（缺口 / 尾部停更 / 非交易日脏数据）
 
 # 股本事件历史（源 enabled=False，按季度或手动跑；**必须带 --force**，
 # 否则被 90 天频率判断跳过且不报错）
-python -m datahub.update --only shares_history --force
+python -m datahub.sync --only shares_history --force
 
 # 状态模型（改特征 / 改窗口之后）
 python -m state_layer.cli fit --asset ashare
@@ -184,7 +184,7 @@ python -c "import sqlite3;s=sqlite3.connect('datahub/datahub.sqlite');d=sqlite3.
 
 | 缺什么 | 怎么补 |
 |---|---|
-| `datahub/datahub.sqlite` | `python -m datahub.update` |
+| `datahub/datahub.sqlite` | `python -m datahub.sync` |
 | `state_layer/saved_models/` | `python -m state_layer.cli fit --asset {ashare,gold}` |
 | `causual/data/`（边快照、卡片） | `cli edges` 再 `cli daily` |
 | `experiment/` | 试验场，不进版本库；换机器从旧机器拷 |

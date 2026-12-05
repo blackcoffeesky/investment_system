@@ -60,7 +60,7 @@ assert "vix" in registry.scheduled_tables(enabled_only=True)
 assert registry.manual_tables() == {
     "equity_fin_monthly", "insider_net", "gold_etf_holdings", "cb_holdings"
 }
-assert not ({"datahub.update", "datahub.sync"} & sys.modules.keys())
+assert not ({"datahub.sync"} & sys.modules.keys())
 """], check=True)
 
 
