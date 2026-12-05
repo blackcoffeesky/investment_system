@@ -12,7 +12,7 @@ import sqlite3
 from datahub.core.schema import DATA_SCHEMA_STATEMENTS
 from datahub.core.write import single_value_differences
 from datahub.core.metadata_maintenance import MONEY_TABLES
-from datahub.core.write import write_multi
+from datahub.core.write import write_dated_series, write_dated_wide, write_multi
 from datahub.registration import BUSINESS_TARGET, Dataset, IntakeOptions, Schedule, scheduled
 
 import random
@@ -24,7 +24,7 @@ import numpy as np
 
 import pandas as pd
 
-from datahub.sources.base import (_clip, _existing_keys, _read_cached,
+from datahub.sources.base import (_clip, dated_values, _existing_keys, _read_cached,
                                       _with_prefix)
 
 
@@ -452,11 +452,43 @@ MONEY_DATASET = Dataset(
 )
 
 
+def _validate_ohlcv(content: pd.DataFrame) -> pd.DataFrame:
+    if (not isinstance(content, pd.DataFrame) or not content.columns.is_unique
+            or not len(content.columns) or set(content.columns) - {"open", "high", "low", "close", "volume"}):
+        raise ValueError("指数宽表须返回唯一的 OHLCV 字段，可返回其中一部分")
+    return dated_values(content)
+
+
+MARKET_CAP_TABLES = ("total_shares", "total_mktcap")
+
+
+def _validate_stock_market_cap(content: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    if (not isinstance(content, pd.DataFrame) or not content.columns.is_unique
+            or not set(MARKET_CAP_TABLES) <= set(content.columns)):
+        raise ValueError(f"交易所月度统计须包含列：{', '.join(MARKET_CAP_TABLES)}")
+    normalized = dated_values(content[list(MARKET_CAP_TABLES)])
+    if not normalized["date"].dt.is_month_start.all():
+        raise ValueError("交易所月度统计须以月初标记")
+    return {table: normalized[["date", table]].rename(columns={table: "value"})
+            for table in MARKET_CAP_TABLES}
+
+
+CSI_ALL_DATASET = Dataset(
+    "csi_all", (BUSINESS_TARGET,), ("csi_all",), _validate_ohlcv,
+    inputs=("standard",), write_table=write_dated_wide,
+)
+
+STOCK_MARKET_CAP_DATASET = Dataset(
+    "stock_market_cap", (BUSINESS_TARGET,), MARKET_CAP_TABLES, _validate_stock_market_cap,
+    inputs=("standard",), write_table=write_dated_series,
+)
+
+
 DECLARATIONS = (
     scheduled('shares_history', ('shares_history',), share_change,
               Schedule('long', shape='long', enabled=False, min_interval_days=90, note='股本变动事件（巨潮）；季度或手动跑，约 5-7 分钟')),
     scheduled('csi_all', ('csi_all',), index_tx,
-              Schedule('wide', note='腾讯指数 OHLCV'), params={'symbol': 'sh000985'}),
+              Schedule('wide', note='腾讯指数 OHLCV'), params={'symbol': 'sh000985'}, dataset=CSI_ALL_DATASET),
     scheduled('csi300', ('csi300',), index_sina,
               Schedule('series', note='新浪指数收盘'), params={'symbol': 'sh000300'}),
     scheduled('csi1000', ('csi1000',), index_sina,
@@ -483,8 +515,8 @@ DECLARATIONS = (
               Schedule('series', enabled=False, frozen=True, note='仅财经日历接口，已停更（2025-08）')),
     scheduled('exports_yoy', ('exports_yoy',), cn_exports,
               Schedule('series', enabled=False, frozen=True, note='同上')),
-    scheduled('stock_market_cap', ('total_shares', 'total_mktcap'), stock_market_cap,
-              Schedule('split', note='交易所月度统计')),
+    scheduled('stock_market_cap', MARKET_CAP_TABLES, stock_market_cap,
+              Schedule('split', note='交易所月度统计'), dataset=STOCK_MARKET_CAP_DATASET),
     scheduled('etf_shares', ('etf_shares',), etf_shares,
               Schedule('long', shape='long', note='上交所份额；只补最近 8 周'),
               params={'weeks': ETF_DEFAULT_WEEKS}),

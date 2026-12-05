@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import pandas as pd
 
-from datahub.sources.base import _clip
+from datahub.sources.base import _clip, dated_series
 
 from functools import partial
 import sqlite3
 
 from datahub.core.schema import DATA_SCHEMA_STATEMENTS
-from datahub.core.write import single_value_differences
+from datahub.core.write import single_value_differences, write_dated_series
 from datahub.core.write import write_multi
 from datahub.registration import BUSINESS_TARGET, Dataset, IntakeOptions, Schedule, scheduled
 
@@ -97,11 +97,17 @@ VIX_DATASET = Dataset(VIX_TABLE, (BUSINESS_TARGET,), (VIX_TABLE,), _validate_vix
                   intake=IntakeOptions(("standard",)), write_table=_write_vix, finish_intake=_finish_vix)
 
 
+USDCNY_DATASET = Dataset(
+    "usdcny", (BUSINESS_TARGET,), ("usdcny",), dated_series,
+    inputs=("standard",), write_table=write_dated_series,
+)
+
+
 DECLARATIONS = (
     scheduled('vix', ('vix',), fred,
               Schedule('series', note=VIX_NOTE), params={'series_id': 'VIXCLS'}, dataset=VIX_DATASET),
     scheduled('usdcny', ('usdcny',), fred,
-              Schedule('series', note='FRED'), params={'series_id': 'DEXCHUS'}),
+              Schedule('series', note='FRED'), params={'series_id': 'DEXCHUS'}, dataset=USDCNY_DATASET),
     scheduled('usd_index', ('usd_index',), fred,
               Schedule('series', note='FRED 广义美元指数'), params={'series_id': 'DTWEXBGS'}),
     scheduled('fed_rate', ('fed_rate',), fred,

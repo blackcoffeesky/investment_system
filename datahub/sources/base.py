@@ -12,6 +12,29 @@ def _clip(s: pd.Series, start: str, end: str) -> pd.Series:
     return s.loc[(s.index >= pd.Timestamp(start)) & (s.index <= pd.Timestamp(end))]
 
 
+def dated_values(frame: pd.DataFrame) -> pd.DataFrame:
+    """Normalize a provider's dated numeric columns while preserving its missing cells."""
+    if pd.api.types.is_numeric_dtype(frame.index.dtype):
+        raise ValueError("日期索引须为日期或日期字符串")
+    dates = pd.to_datetime(frame.index, errors="raise")
+    if dates.hasnans or dates.tz is not None or not (dates == dates.normalize()).all():
+        raise ValueError("日期须为无时区自然日")
+    if dates.has_duplicates:
+        raise ValueError("日期重复")
+    values = frame.apply(pd.to_numeric, errors="raise").astype(float)
+    for column in values:
+        if values[column].isin((float("inf"), float("-inf"))).any():
+            raise ValueError(f"{column} 包含非有限数值")
+    values.index = dates.rename("date")
+    return values.reset_index()
+
+
+def dated_series(content: pd.Series) -> pd.DataFrame:
+    if not isinstance(content, pd.Series):
+        raise ValueError("单值源须返回带日期索引的 Series")
+    return dated_values(content.to_frame("value"))
+
+
 def _num(v):
     try:
         f = float(v)

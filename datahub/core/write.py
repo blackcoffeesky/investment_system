@@ -171,11 +171,13 @@ def _warn_column_loss(con: sqlite3.Connection, table: str,
     return lost
 
 
-def write_multi(con: sqlite3.Connection, table: str, obj, end: str) -> int:
+def write_multi(con: sqlite3.Connection, table: str, obj, end: str | None) -> int:
+    """Upsert dated series or columns. A None cutoff means the caller already filtered."""
     if isinstance(obj, pd.Series):
         s = obj.dropna()
         s.index = pd.to_datetime(s.index)
-        s = s[s.index <= pd.Timestamp(end)]
+        if end is not None:
+            s = s[s.index <= pd.Timestamp(end)]
         con.execute(f'CREATE TABLE IF NOT EXISTS "{table}" (date TEXT PRIMARY KEY, value REAL)')
         rows = [(str(i.date()), float(v)) for i, v in s.items()]
         con.executemany(f'INSERT OR REPLACE INTO "{table}"(date, value) VALUES (?,?)', rows)
@@ -183,7 +185,9 @@ def write_multi(con: sqlite3.Connection, table: str, obj, end: str) -> int:
 
     df = obj.copy()
     df.index = pd.to_datetime(df.index)
-    df = df[df.index <= pd.Timestamp(end)].dropna(how="all")
+    if end is not None:
+        df = df[df.index <= pd.Timestamp(end)]
+    df = df.dropna(how="all")
     cols = [str(c) for c in df.columns]
     ddl = ", ".join(f'"{c}" REAL' for c in cols)
     con.execute(f'CREATE TABLE IF NOT EXISTS "{table}" (date TEXT PRIMARY KEY, {ddl})')
@@ -207,6 +211,14 @@ def write_multi(con: sqlite3.Connection, table: str, obj, end: str) -> int:
         + ", ".join(f'"{c}"=excluded."{c}"' for c in cols), rows)
     _warn_column_loss(con, table, before)
     return len(rows)
+
+
+def write_dated_series(con: sqlite3.Connection, table: str, frame: pd.DataFrame) -> int:
+    return write_multi(con, table, frame.set_index("date")["value"], end=None)
+
+
+def write_dated_wide(con: sqlite3.Connection, table: str, frame: pd.DataFrame) -> int:
+    return write_multi(con, table, frame.set_index("date"), end=None)
 
 
 def write_long(con: sqlite3.Connection, table: str, df: pd.DataFrame) -> int:
