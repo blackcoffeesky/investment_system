@@ -149,20 +149,3 @@ def test_backfill_snapshot_unchanged():
         assert meta and int(meta[0][1]) == 2 and meta[0][3] == "2026-11-11", meta
     finally:
         db.unlink(missing_ok=True)
-
-
-def test_manual_write_paths_snapshot_unchanged():
-    """手工写入（`write_frame` + `upsert_single`）：数据 + metadata 一次提交。"""
-    db = _db()
-    try:
-        r1 = W.write_frame("t", pd.Series([1.0, 2.0],
-                                          index=pd.DatetimeIndex(["2026-11-10", "2026-11-11"])),
-                           db_path=db)
-        r2 = W.upsert_single("t", "2026-11-12", 3.0, db_path=db)
-        snap = _snapshot(db, ["t"])
-        assert r1["rows"] == 2 and r2["written"] is True, (r1, r2)
-        assert snap["t"] == 3, snap
-        meta = [m for m in snap["__metadata"] if m[0] == "t"]
-        assert meta and meta[0][2] == "2026-11-10" and meta[0][3] == "2026-11-12", meta
-    finally:
-        db.unlink(missing_ok=True)

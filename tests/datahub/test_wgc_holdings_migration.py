@@ -54,7 +54,7 @@ def _snapshot(path):
         ))
 
 
-def test_wgc_holdings_web_cli_port_and_source_share_the_import():
+def test_wgc_holdings_web_cli_port_and_submit_share_the_import():
     with TemporaryDirectory() as directory:
         root = Path(directory)
         raw, seed = _fixture(root)
@@ -78,7 +78,7 @@ def test_wgc_holdings_web_cli_port_and_source_share_the_import():
                                   files={"file": ("holdings.csv", b"date,value\n")})
             assert invalid.status_code == 400
 
-        paths = [root / f"{name}.sqlite" for name in ("cli", "port", "source")]
+        paths = [root / f"{name}.sqlite" for name in ("cli", "port", "submit")]
         for path in paths:
             copyfile(seed, path)
         for entry, db in zip(("datahub.intake",), paths):

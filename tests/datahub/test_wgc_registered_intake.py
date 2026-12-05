@@ -65,13 +65,13 @@ def test_wgc_three_inputs_share_preview_write_and_coverage():
         outputs = []
         outcome = []
         standard = pd.Series([101.0, 102.0], index=pd.to_datetime(["2026-09-30", "2026-10-31"]))
-        for kind in ("raw", "registered", "standard"):
+        for kind in ("raw", "bytes", "standard"):
             db = root / f"{kind}.sqlite"
             copyfile(baseline, db)
             registry = registration.load_registry(targets={TARGET: db})
 
             def no_op(mode):
-                if kind == "registered":
+                if kind == "bytes":
                     return submit(DATASET, TARGET, kind="raw", content=raw.read_bytes(), format="xlsx",
                                   mode=mode, registry=registry)
                 return submit(DATASET, TARGET, kind=kind, content=raw if kind == "raw" else standard,
@@ -165,7 +165,7 @@ def test_wgc_web_upload_and_cli_use_registered_pipeline():
                         assert web_db.read_bytes() == before
             web_snapshots.append(_snapshot(web_db))
 
-        # Bind the subprocess before importing the legacy CLI under -m.
+        # Bind the subprocess before importing the CLI under -m.
         (root / "sitecustomize.py").write_text(
             "from pathlib import Path\n"
             "from datahub import registration\n"

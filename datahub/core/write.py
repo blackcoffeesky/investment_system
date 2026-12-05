@@ -1,20 +1,4 @@
-"""datahub 的写入口：**所有表写入的实现**都在这里。
-
-职责边界：
-
-- 这些函数**接收连接、不提交**——事务边界由调用方（`update.run` / `backfill` /
-  `intake.cli` / 服务层写入口）决定；
-- `update.py` 只管"选源、调源、提交、报告、元数据全库维护"。
-
-包含：
-
-| 函数 | 用途 |
-|---|---|
-| `write_multi(con, table, obj, end)` | multi 表的整列 upsert（原 `update._write`） |
-| `write_long` / `write_static` / `write_eav` | long / static / EAV 表 |
-| `ensure_tables(con, tables)` | 按 schema 建表 + 补列（幂等） |
-| `upsert_single` / `write_frame` | 服务层与 intake 的单值/整表入口（自有事务） |
-"""
+"""依照业务主键写入 SQLite。底层 writer 由调用方管理事务。"""
 
 
 from __future__ import annotations
@@ -24,117 +8,9 @@ import sys
 
 import pandas as pd
 
-from pathlib import Path
-
-from datahub.core.conn import transaction
 from datahub.core.schema import DATA_SCHEMA_STATEMENTS
 from datahub.core.read import (LONG_SCHEMAS, STATIC_SCHEMAS, _long_columns,
                              _static_columns)
-
-
-def _table_exists(con, table: str) -> bool:
-    row = con.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
-    return bool(row)
-
-
-def _ensure_table(con, table: str) -> None:
-    if not _table_exists(con, table):
-        con.execute(f'CREATE TABLE "{table}"(date TEXT PRIMARY KEY, value REAL)')
-
-
-def _bump_meta(con, table: str) -> None:
-    """把 metadata 的 start/end_date 同步成表里的实际范围。
-
-    ⚠️ **用调用方的连接**（不再自己 `transaction()`）：数据和 metadata 必须在
-    **同一个事务**里，否则会出现"数据已提交、metadata 没更新"的窗口。
-    """
-    row = con.execute(
-        f'SELECT MIN(date), MAX(date) FROM "{table}"').fetchone()
-    if not row or not row[0]:
-        return
-    exists = con.execute("SELECT 1 FROM metadata WHERE name=?", (table,)).fetchone()
-    if not exists:
-        con.execute(
-            "INSERT INTO metadata(name, kind, market, freq, lag_days,"
-            " start_date, end_date) VALUES (?,?,?,?,?,?,?)",
-            (table, "single", "CN", "M", 0, row[0], row[1]))
-        return
-    con.execute(
-        "UPDATE metadata SET start_date=?, end_date=? WHERE name=?",
-        (row[0], row[1], table))
-
-
-def upsert_single(table: str, date: str, value: float | str,
-                  *, overwrite: bool = True, db_path: Path | None = None) -> dict:
-    """写一个 (date, value)。返回 {before, after, written}。"""
-    from datetime import datetime
-
-    try:
-        ts = pd.Timestamp(date)
-    except (ValueError, TypeError) as e:
-        raise ValueError(f"日期无法解析：{date}") from e
-    if pd.isna(ts):
-        raise ValueError(f"日期无法解析：{date}")
-    d = ts.normalize()  # pyright: ignore[reportAttributeAccessIssue]
-    try:
-        v = float(value)
-    except (TypeError, ValueError) as e:
-        raise ValueError(f"数值无法解析：{value}") from e
-
-    with transaction(db_path) as con:
-        _ensure_table(con, table)
-        row = con.execute(
-            f'SELECT value FROM "{table}" WHERE date=?', (str(d.date()),)).fetchone()
-        before = None if row is None else float(row[0])
-        if before is not None and not overwrite:
-            raise ValueError(f"{table} 在 {d.date()} 已有值 {before}，不允许覆盖")
-
-        con.execute(
-            f'INSERT INTO "{table}"(date, value) VALUES (?,?) '
-            f'ON CONFLICT(date) DO UPDATE SET value=excluded.value',
-            (str(d.date()), v))
-
-        # 元数据若缺这一行就补一个
-        exists = con.execute("SELECT 1 FROM metadata WHERE name=?", (table,)).fetchone()
-        if not exists:
-            con.execute(
-                "INSERT INTO metadata(name, kind, market, freq, lag_days, start_date, end_date)"
-                " VALUES (?,?,?,?,?,?,?)",
-                (table, "single", "CN", "M", 0, str(d.date()), str(d.date())))
-        con.execute(
-            "UPDATE metadata SET start_date=MIN(COALESCE(start_date,?), ?),"
-            " end_date=MAX(COALESCE(end_date,?), ?) WHERE name=?",
-            (str(d.date()), str(d.date()), str(d.date()), str(d.date()), table))
-        _bump_meta(con, table)          # **同一事务**：metadata 失败 → 数据也回滚
-    return {"table": table, "date": str(d.date()), "before": before,
-            "after": v, "written": True}
-
-
-def write_frame(table: str, frame: pd.DataFrame | pd.Series,
-                *, db_path: Path | None = None) -> dict:
-    """整表写入（intake parser 的产物）。date 做索引，value 为单列或首列。"""
-    if isinstance(frame, pd.Series):
-        s = frame
-    else:
-        if frame.empty:
-            return {"table": table, "rows": 0}
-        idx = frame.index if isinstance(frame.index, pd.DatetimeIndex) else frame.iloc[:, 0]
-        col = frame.iloc[:, 0] if not isinstance(frame.index, pd.DatetimeIndex) else frame.iloc[:, 0]
-        s = pd.Series(col.to_numpy(), index=pd.to_datetime(idx))
-
-    rows = [(str(pd.Timestamp(str(i)).date()), float(v)) for i, v in s.dropna().items()]
-    if not rows:
-        return {"table": table, "rows": 0}
-
-    with transaction(db_path) as con:
-        _ensure_table(con, table)
-        con.executemany(
-            f'INSERT INTO "{table}"(date, value) VALUES (?,?) '
-            f'ON CONFLICT(date) DO UPDATE SET value=excluded.value', rows)
-        _bump_meta(con, table)          # **同一事务**：metadata 失败 → 数据也回滚
-    return {"table": table, "rows": len(rows)}
-
 
 
 def _column_counts(con: sqlite3.Connection, table: str,

@@ -184,7 +184,7 @@ class DataPort:
                   today: str | None = None) -> list[dict]:
         """每张表的**新鲜度**：`stale`（是否过期）与 `overdue`（是否超出宽限）。
 
-        两个布尔量含义不同（见 `fin.check.freshness` 的 docstring）：
+        两个布尔量含义不同（见 `datahub.check.freshness` 的 docstring）：
         `stale & ~overdue` = 源还没发布（正常）；`stale & overdue` = 忘记更新（报警）。
 
         `today=None` → 用今天；传固定日期便于测试。

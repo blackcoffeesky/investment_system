@@ -206,9 +206,9 @@ def run(start: str = "2000-01-01", end: str | None = None,
             for table in unknown:
                 hint = hint_for(table)
                 if hint:
-                    lines.append(f"  {table!r} 是**手工导入表**（不在 SOURCES 里）。{hint}")
+                    lines.append(f"  {table!r} 是手工导入表。{hint}")
                 else:
-                    lines.append(f"  {table!r} 不是已知表。当前 SOURCES：{sorted(known)}")
+                    lines.append(f"  {table!r} 不是已知表。当前同步计划覆盖：{sorted(known)}")
             raise ValueError("update --only 里有无法更新的表：\n" + "\n".join(lines))
         picked = [(source, dataset, schedule) for source, dataset, schedule in schedules
                   if any(table in only for table in dataset.tables)]
