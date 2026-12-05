@@ -228,8 +228,7 @@ class DataPort:
         """被**启用源**覆盖的表名（含 "a|b" 拆表的每一张）。"""
         from datahub.registration import load_registry
 
-        return {table for _, dataset, schedule in load_registry().scheduled_sources()
-                if schedule.enabled for table in dataset.tables}
+        return load_registry().scheduled_tables(enabled_only=True)
 
     # ---------------- 受控动作
     def run_update(self, start: str = "2000-01-01", end: str | None = None,

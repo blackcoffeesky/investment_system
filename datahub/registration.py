@@ -40,7 +40,8 @@ class Dataset:
 
 
 @dataclass(frozen=True)
-class Schedule:
+class SyncPlan:
+    source_id: str
     result: str
     enabled: bool = True
     frozen: bool = False
@@ -59,23 +60,22 @@ class Source:
     fetch: Callable[..., Any]
     parser_id: str | None = None
     params: Mapping[str, Any] = field(default_factory=dict)
-    schedule: Schedule | None = None
 
 
-def scheduled(source_id: str, tables: tuple[str, ...], fetch: Callable[..., Any],
-              schedule: Schedule, *, params: Mapping[str, Any] | None = None,
-              dataset: Dataset | None = None, method: str = "api") -> tuple[Dataset, Source]:
+def provider_source(source_id: str, tables: tuple[str, ...], fetch: Callable[..., Any], *,
+                    params: Mapping[str, Any] | None = None,
+                    dataset: Dataset | None = None, method: str = "api") -> tuple[Dataset, Source]:
     dataset = dataset if dataset is not None else Dataset(source_id, (BUSINESS_TARGET,), tables)
     return dataset, Source(source_id, dataset.id, method, "standard", fetch,
-                           params={} if params is None else params, schedule=schedule)
+                           params={} if params is None else params)
 
 
-def api_declarations() -> tuple[tuple[Dataset, Source], ...]:
+def api_declarations() -> tuple[tuple[tuple[Dataset, Source], ...], tuple[SyncPlan, ...]]:
     from datahub.sources.api import akshare, ashare, cftc, fred, fuyao, world_tension, xaus
 
-    return (fred.DECLARATIONS + akshare.DECLARATIONS + ashare.DECLARATIONS
-            + fuyao.DECLARATIONS + cftc.DECLARATIONS + world_tension.DECLARATIONS
-            + xaus.DECLARATIONS)
+    providers = (fred, akshare, ashare, fuyao, cftc, world_tension, xaus)
+    return (tuple(entry for provider in providers for entry in provider.DECLARATIONS),
+            tuple(plan for provider in providers for plan in provider.PLANS))
 
 
 @dataclass(frozen=True)
@@ -92,6 +92,7 @@ class Registry:
     sources: Mapping[str, Source]
     parsers: Mapping[str, Parser]
     targets: Mapping[str, Path]
+    plans: Mapping[str, SyncPlan]
 
     def intake_datasets(self) -> dict[str, Dataset]:
         return {key: dataset for key, dataset in self.datasets.items()
@@ -136,13 +137,20 @@ class Registry:
             raise ValueError("找不到唯一适用的解析器，请核对格式或指定 parser_id")
         return candidates[0]
 
-    def scheduled_sources(self) -> Iterable[tuple[Source, Dataset, Schedule]]:
-        for source in self.sources.values():
-            if source.schedule is not None:
-                yield source, self.datasets[source.dataset], source.schedule
+    def scheduled_sources(self) -> Iterable[tuple[Source, Dataset, SyncPlan]]:
+        for plan in self.plans.values():
+            source = self.sources[plan.source_id]
+            yield source, self.datasets[source.dataset], plan
+
+    def scheduled_tables(self, *, enabled_only: bool = False) -> set[str]:
+        return {table for _, dataset, plan in self.scheduled_sources()
+                if plan.enabled or not enabled_only for table in dataset.tables}
+
+    def manual_tables(self) -> set[str]:
+        return self.file_hints().keys() - self.scheduled_tables()
 
 
-_UPDATE_ORDER = (
+_PLAN_ORDER = (
     "shares_history", "vix", "usdcny", "usd_index", "fed_rate", "real_yield_10y",
     "geopolitic_risk", "world_tension", "xau_usd", "csi_all", "csi300", "csi1000",
     "gold_cny", "gold_open_interest", "gold_cot_net_long", "margin_balance",
@@ -168,20 +176,32 @@ def _index(items: Iterable[_Declaration]) -> dict[str, _Declaration]:
 def load_registry(*, targets: Mapping[str, str | Path] | None = None,
                   datasets: Iterable[Dataset] | None = None,
                   sources: Iterable[Source] | None = None,
-                  parsers: Iterable[Parser] | None = None) -> Registry:
+                  parsers: Iterable[Parser] | None = None,
+                  plans: Iterable[SyncPlan] | None = None) -> Registry:
     """装配并校验数据集、目标库、源与解析器之间的引用。"""
     from datahub.sources.manual import monthly, wgc
 
     paths = {key: Path(path) for key, path in
              ({BUSINESS_TARGET: DB_PATH} if targets is None else targets).items()}
-    declarations = api_declarations() if datasets is None or sources is None else ()
+    declarations, default_plans = api_declarations() if datasets is None or sources is None else ((), ())
     ds = _index((*wgc.DATASETS, *(d for d, _ in declarations), *monthly.DECLARATIONS)
                 if datasets is None else datasets)
     src = _index((s for _, s in declarations)
                  if sources is None else sources)
-    if sources is None:
-        ordered = {key: src.pop(key) for key in _UPDATE_ORDER}
-        src = {**ordered, **src}
+    production_plans = sources is None and plans is None
+    plan_map: dict[str, SyncPlan] = {}
+    plan_entries = default_plans if production_plans else (() if plans is None else plans)
+    for plan in plan_entries:
+        if plan.source_id in plan_map:
+            raise ValueError(f"重复的同步计划：{plan.source_id}")
+        entry = src.get(plan.source_id)
+        if entry is None:
+            raise ValueError(f"同步计划引用了未知来源：{plan.source_id}")
+        plan_map[plan.source_id] = plan
+    if production_plans:
+        if set(plan_map) != set(_PLAN_ORDER):
+            raise ValueError("同步计划与生产顺序清单不一致")
+        plan_map = {key: plan_map[key] for key in _PLAN_ORDER}
     ps = _index((parser for parser in wgc.PARSERS if parser.dataset in ds)
                 if parsers is None else parsers)
     for entry in ds.values():
@@ -215,10 +235,11 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
         if entry.dataset not in ds:
             raise ValueError(f"源 {entry.id} 引用了未知数据集")
         dataset = ds[entry.dataset]
-        if (entry.schedule is not None and entry.schedule.backfill is not None
+        plan = plan_map.get(entry.id)
+        if (plan is not None and plan.backfill is not None
                 and (len(dataset.tables) != 1 or entry.output != "standard")):
             raise ValueError(f"计划来源 {entry.id} 的回填需要单表标准输入")
-        if entry.schedule is not None and not callable(dataset.write_table):
+        if plan is not None and not callable(dataset.write_table):
             raise ValueError(f"计划来源 {entry.id} 缺少日更写入契约")
         if entry.output not in dataset.inputs:
             raise ValueError(f"源 {entry.id} 输出了数据集不支持的输入种类：{entry.output}")
@@ -228,7 +249,7 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
         if entry.output == "standard" and entry.parser_id is None:
             continue
         raise ValueError(f"源 {entry.id} 的输出种类或解析器声明无效")
-    return Registry(ds, src, ps, paths)
+    return Registry(ds, src, ps, paths, plan_map)
 
 
 def hint_for(table: str, *, registry: Registry | None = None) -> str | None:

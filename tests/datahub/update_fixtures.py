@@ -6,7 +6,7 @@ import pandas as pd
 
 from datahub import DB_PATH
 from datahub.core.write import write_dated_series, write_dated_wide, write_long
-from datahub.registration import BUSINESS_TARGET, Dataset, Registry, Schedule, scheduled
+from datahub.registration import BUSINESS_TARGET, Dataset, Registry, SyncPlan, provider_source
 from datahub.sources.base import dated_series, dated_values
 
 
@@ -31,10 +31,11 @@ def source(tables, fetch, params=None, **schedule):
 
     dataset = Dataset(tables, (BUSINESS_TARGET,), names, validate,
                       inputs=("standard",), write_table=write_table)
-    return scheduled(tables, names, fetch, Schedule(shape, **schedule), params=params,
-                     dataset=dataset)
+    dataset, registered = provider_source(tables, names, fetch, params=params, dataset=dataset)
+    return dataset, registered, SyncPlan(registered.id, shape, **schedule)
 
 
 def fixture_registry(entries, path=DB_PATH):
-    return Registry({dataset.id: dataset for dataset, _ in entries},
-                    {source.id: source for _, source in entries}, {}, {BUSINESS_TARGET: Path(path)})
+    return Registry({dataset.id: dataset for dataset, _, _ in entries},
+                    {source.id: source for _, source, _ in entries}, {}, {BUSINESS_TARGET: Path(path)},
+                    {plan.source_id: plan for _, _, plan in entries})

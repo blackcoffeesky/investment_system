@@ -285,7 +285,7 @@ def test_invalid_source_requests_do_not_fetch():
         sources = dict(registry.sources)
         assert not any(source.dataset == DATASET for source in sources.values())
         sources["wgc_etf"] = registration.Source("wgc_etf", DATASET, "api", "raw", fetch,
-                                                    parser_id="wgc_etf_xlsx", schedule=registration.Schedule("series"))
+                                                    parser_id="wgc_etf_xlsx")
         registry = replace(registry, sources=sources)
         before = db.read_bytes()
         for target, mode in (("missing", "commit"), ("other", "commit"), (TARGET, "invalid")):

@@ -12,7 +12,7 @@ from datahub.core.conn import connect
 from datahub.core.schema import DATA_DDL
 from datahub.core import write
 from datahub.core.metadata_maintenance import ensure_metadata, refresh_metadata
-from datahub.registration import BUSINESS_TARGET, Registry, Schedule, Source, load_registry
+from datahub.registration import BUSINESS_TARGET, Registry, SyncPlan, Source, load_registry
 from datahub.sources.api.ashare import QuotaExhausted
 
 MISSING_DIR = ROOT / "data" / "missing"
@@ -55,7 +55,7 @@ def _period_of(day: object, freq: str) -> pd.Period | None:
     return pd.Timestamp(str(day)[:10]).to_period(rule) if rule else None
 
 
-def _source_due(con: sqlite3.Connection, schedule: Schedule, tables: list[str],
+def _source_due(con: sqlite3.Connection, schedule: SyncPlan, tables: list[str],
                 today: pd.Timestamp, *, sparse_days: int = 30) -> tuple[bool, list[str], str]:
     """**这个源**现在该不该调：任一张表"应到而未到" → 调一次。
 
@@ -148,7 +148,7 @@ def _mark_synced(con: sqlite3.Connection, table: str, *, commit: bool = True) ->
         con.commit()
 
 
-def _apply_note(con: sqlite3.Connection, source: Source, schedule: Schedule, tables: list[str]) -> None:
+def _apply_note(con: sqlite3.Connection, source: Source, schedule: SyncPlan, tables: list[str]) -> None:
     """把 Source.note / kind 落到 metadata。"""
     for t in tables:
         row = con.execute("SELECT note FROM metadata WHERE name=?", (t,)).fetchone()
@@ -160,7 +160,7 @@ def _apply_note(con: sqlite3.Connection, source: Source, schedule: Schedule, tab
         con.execute("UPDATE metadata SET note=? WHERE name=?", (note, t))
 
 
-def _dry_report(source: Source, schedule: Schedule, tables: list[str],
+def _dry_report(source: Source, schedule: SyncPlan, tables: list[str],
                 response, triggered: list[str]) -> dict:
     details = {"table": "|".join(tables), "status": "dry", "tables": tables,
                "triggered_by": triggered, "partial": [], "_called": True}

@@ -71,17 +71,17 @@ def test_real_registry_selects_stock_and_adjustment_backfill_callbacks():
                 if schedule.backfill is not None} == {
             "shares_history", "etf_shares", "stock_daily", "adj_factor",
         }
-        stock = registry.sources["stock_daily"]
-        adj = registry.sources["adj_factor"]
-        assert stock.schedule.backfill is fuyao.stock_daily_sync
-        assert adj.schedule.backfill is fuyao.adj_factor_delta
+        stock = registry.plans["stock_daily"]
+        adj = registry.plans["adj_factor"]
+        assert stock.backfill is fuyao.stock_daily_sync
+        assert adj.backfill is fuyao.adj_factor_delta
 
         # stock_daily_sync returns the combined result, so the runner commits its final batch.
         stock_fetch = Mock(return_value=pd.DataFrame({
             "code": ["sh600000"], "date": ["2024-06-03"], "close": [10.0],
         }))
-        stock_fixture = replace(stock, schedule=replace(stock.schedule, backfill=stock_fetch))
-        stock_registry = replace(registry, sources={**registry.sources, "stock_daily": stock_fixture})
+        stock_fixture = replace(stock, backfill=stock_fetch)
+        stock_registry = replace(registry, plans={**registry.plans, "stock_daily": stock_fixture})
         result = backfill("stock_daily", chunk_calls=3, max_calls=7, registry=stock_registry)
         assert result == {"table": "stock_daily", "rows": 1, "chunks": 1}
         assert stock_fetch.call_args.kwargs["chunk_calls"] == 3

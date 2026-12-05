@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datahub.core.read import STATIC_SCHEMAS
 from datahub.core.write import write_static
-from datahub.registration import BUSINESS_TARGET, Dataset, Schedule, scheduled
+from datahub.registration import BUSINESS_TARGET, Dataset, SyncPlan, provider_source
 from datahub.sources.base import valid_stock_codes
 
 import json as _json
@@ -303,6 +303,10 @@ COMPANY_DATASET = Dataset(
 
 
 DECLARATIONS = (
-    scheduled('company', ('company',), ashare_company,
-              Schedule('static', note='ashareapi /v1/stocks'), dataset=COMPANY_DATASET),
+    provider_source('company', ('company',), ashare_company,
+                    dataset=COMPANY_DATASET),
+)
+
+PLANS = (
+    SyncPlan('company', 'static', note='ashareapi /v1/stocks'),
 )

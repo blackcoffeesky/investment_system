@@ -13,7 +13,7 @@ from datahub.core.schema import DATA_SCHEMA_STATEMENTS
 from datahub.core.write import single_value_differences, write_dated_series
 from datahub.core.write import write_multi
 from datahub.sources.base import series_dataset
-from datahub.registration import BUSINESS_TARGET, Dataset, IntakeOptions, Schedule, scheduled
+from datahub.registration import BUSINESS_TARGET, Dataset, IntakeOptions, SyncPlan, provider_source
 
 VIX_TABLE = "vix"
 VIX_NOTE = "FRED"
@@ -105,18 +105,28 @@ USDCNY_DATASET = Dataset(
 
 
 DECLARATIONS = (
-    scheduled('vix', ('vix',), fred,
-              Schedule('series', note=VIX_NOTE), params={'series_id': 'VIXCLS'}, dataset=VIX_DATASET),
-    scheduled('usdcny', ('usdcny',), fred,
-              Schedule('series', note='FRED'), params={'series_id': 'DEXCHUS'}, dataset=USDCNY_DATASET),
-    scheduled('usd_index', ('usd_index',), fred,
-              Schedule('series', note='FRED 广义美元指数'), params={'series_id': 'DTWEXBGS'}, dataset=series_dataset('usd_index')),
-    scheduled('fed_rate', ('fed_rate',), fred,
-              Schedule('series', note='FRED 联邦基金有效利率'), params={'series_id': 'DFF'}, dataset=series_dataset('fed_rate')),
-    scheduled('real_yield_10y', ('real_yield_10y',), fred,
-              Schedule('series', note='FRED 10 年 TIPS'), params={'series_id': 'DFII10'}, dataset=series_dataset('real_yield_10y')),
-    scheduled('geopolitic_risk', ('geopolitic_risk',), fred,
-              Schedule('series', enabled=False, frozen=True, note='FRED 无此序列；旧数据冻结，新数据改用 world_tension'), params={'series_id': 'GPRC'}, dataset=series_dataset('geopolitic_risk')),
-    scheduled('gold_cpi_surprise', ('gold_cpi_surprise',), us_cpi_surprise,
-              Schedule('series', note='FRED CPIAUCSL → 同比 − AR(1) 预期'), dataset=series_dataset('gold_cpi_surprise')),
+    provider_source('vix', ('vix',), fred,
+                    params={'series_id': 'VIXCLS'}, dataset=VIX_DATASET),
+    provider_source('usdcny', ('usdcny',), fred,
+                    params={'series_id': 'DEXCHUS'}, dataset=USDCNY_DATASET),
+    provider_source('usd_index', ('usd_index',), fred,
+                    params={'series_id': 'DTWEXBGS'}, dataset=series_dataset('usd_index')),
+    provider_source('fed_rate', ('fed_rate',), fred,
+                    params={'series_id': 'DFF'}, dataset=series_dataset('fed_rate')),
+    provider_source('real_yield_10y', ('real_yield_10y',), fred,
+                    params={'series_id': 'DFII10'}, dataset=series_dataset('real_yield_10y')),
+    provider_source('geopolitic_risk', ('geopolitic_risk',), fred,
+                    params={'series_id': 'GPRC'}, dataset=series_dataset('geopolitic_risk')),
+    provider_source('gold_cpi_surprise', ('gold_cpi_surprise',), us_cpi_surprise,
+                    dataset=series_dataset('gold_cpi_surprise')),
+)
+
+PLANS = (
+    SyncPlan('vix', 'series', note=VIX_NOTE),
+    SyncPlan('usdcny', 'series', note='FRED'),
+    SyncPlan('usd_index', 'series', note='FRED 广义美元指数'),
+    SyncPlan('fed_rate', 'series', note='FRED 联邦基金有效利率'),
+    SyncPlan('real_yield_10y', 'series', note='FRED 10 年 TIPS'),
+    SyncPlan('geopolitic_risk', 'series', enabled=False, frozen=True, note='FRED 无此序列；旧数据冻结，新数据改用 world_tension'),
+    SyncPlan('gold_cpi_surprise', 'series', note='FRED CPIAUCSL → 同比 − AR(1) 预期'),
 )

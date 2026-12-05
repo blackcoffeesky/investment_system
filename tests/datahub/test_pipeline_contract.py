@@ -47,7 +47,8 @@ def test_scheduled_dataset_without_differences_is_not_open_for_intake():
         dataset = replace(base.datasets["vix"], intake=None, differences=None, finish_intake=None)
         fetch = Mock(__name__="fred", return_value=pd.Series([17.0], index=pd.to_datetime(["2024-06-03"])))
         source = replace(base.sources["vix"], fetch=fetch)
-        registry = load_registry(targets={"business": db}, datasets=(dataset,), sources=(source,))
+        registry = load_registry(targets={"business": db}, datasets=(dataset,), sources=(source,),
+                                 plans=(base.plans["vix"],))
         assert registry.intake_datasets() == {}
         result = update.run(end="2024-06-03", today="2024-06-03", registry=registry).iloc[0]
         fetch.assert_called_once()

@@ -6,7 +6,7 @@ import pandas as pd
 
 from datahub.sources.base import _clip
 from datahub.sources.base import series_dataset
-from datahub.registration import Schedule, scheduled
+from datahub.registration import SyncPlan, provider_source
 
 def cot_gold_net(start: str, end: str, timeout: int = 60, **_) -> pd.Series:
     """CFTC Legacy 持仓报告：黄金非商业**净多头占未平仓量（%）**，周频。
@@ -66,6 +66,10 @@ def cot_gold_net(start: str, end: str, timeout: int = 60, **_) -> pd.Series:
 
 
 DECLARATIONS = (
-    scheduled('gold_cot_net_long', ('gold_cot_net_long',), cot_gold_net,
-              Schedule('series', note='CFTC Legacy：非商业净多头/未平仓量（%）'), dataset=series_dataset('gold_cot_net_long')),
+    provider_source('gold_cot_net_long', ('gold_cot_net_long',), cot_gold_net,
+                    dataset=series_dataset('gold_cot_net_long')),
+)
+
+PLANS = (
+    SyncPlan('gold_cot_net_long', 'series', note='CFTC Legacy：非商业净多头/未平仓量（%）'),
 )

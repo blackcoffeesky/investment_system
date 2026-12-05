@@ -6,7 +6,7 @@ import pandas as pd
 
 from datahub.sources.base import _clip
 from datahub.sources.base import series_dataset
-from datahub.registration import Schedule, scheduled
+from datahub.registration import SyncPlan, provider_source
 
 from datahub.sources.api._http import _get
 
@@ -36,6 +36,10 @@ def world_tension(start: str, end: str, index: str = "world_tension", **_) -> pd
 
 
 DECLARATIONS = (
-    scheduled('world_tension', ('world_tension',), world_tension,
-              Schedule('series', note='World Tension Meter（2026-03 起）'), dataset=series_dataset('world_tension')),
+    provider_source('world_tension', ('world_tension',), world_tension,
+                    dataset=series_dataset('world_tension')),
+)
+
+PLANS = (
+    SyncPlan('world_tension', 'series', note='World Tension Meter（2026-03 起）'),
 )

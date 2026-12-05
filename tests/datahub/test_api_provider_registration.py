@@ -34,14 +34,49 @@ def test_all_scheduled_api_sources_project_without_opening_unconfigured_intake()
 
 
 def test_scheduled_registration_requires_a_daily_writer():
-    from datahub.registration import BUSINESS_TARGET, Schedule, scheduled
+    from datahub.registration import SyncPlan, provider_source
 
     fetch = Mock()
-    dataset, source = scheduled("probe", ("probe",), fetch, Schedule("series"))
+    dataset, source = provider_source("probe", ("probe",), fetch)
     try:
-        load_registry(datasets=(dataset,), sources=(source,))
+        load_registry(datasets=(dataset,), sources=(source,), plans=(SyncPlan("probe", "series"),))
     except ValueError as exc:
         assert "probe" in str(exc) and "日更写入契约" in str(exc)
     else:
         raise AssertionError("accepted a scheduled source without a daily writer")
     fetch.assert_not_called()
+
+
+def test_plans_and_manual_tables_load_without_executor():
+    import subprocess
+    import sys
+
+    subprocess.run([sys.executable, "-c", """
+import sys
+from datahub.registration import load_registry
+registry = load_registry()
+assert "vix" in registry.intake_datasets()
+assert "vix" in registry.scheduled_tables(enabled_only=True)
+assert registry.manual_tables() == {
+    "equity_fin_monthly", "insider_net", "gold_etf_holdings", "cb_holdings"
+}
+assert not ({"datahub.update", "datahub.sync"} & sys.modules.keys())
+"""], check=True)
+
+
+def test_plan_references_and_duplicate_source_ids_are_validated():
+    from datahub.registration import SyncPlan
+
+    registry = load_registry()
+    vix = registry.sources["vix"]
+    dataset = registry.datasets[vix.dataset]
+    for plans, detail in (
+        ((SyncPlan("missing", "series"),), "未知来源"),
+        ((registry.plans["vix"], registry.plans["vix"]), "重复"),
+    ):
+        try:
+            load_registry(datasets=(dataset,), sources=(vix,), plans=plans)
+        except ValueError as exc:
+            assert detail in str(exc)
+        else:
+            raise AssertionError("accepted malformed plan")

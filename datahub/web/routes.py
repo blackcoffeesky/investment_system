@@ -48,8 +48,8 @@ def index(request: Request, only: str = "manual"):
     meta = metadata()
     registry = registration.load_registry()
     multi_sources: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
-    for source in registry.sources.values():
-        targets = registry.datasets[source.dataset].tables
+    for source, dataset, _ in registry.scheduled_sources():
+        targets = dataset.tables
         if len(targets) > 1:
             for table in targets:
                 multi_sources.setdefault(table, []).append((source.id, targets))
@@ -67,8 +67,7 @@ def index(request: Request, only: str = "manual"):
             "multi_sources": multi_sources.get(name, []),
         })
     if only == "manual":
-        keep = {"cb_holdings", "gold_etf_holdings", "insider_net",
-                "equity_fin_monthly"}
+        keep = registry.manual_tables()
         rows = [r for r in rows if r["name"] in keep]
 
     return _tpl(request).TemplateResponse(

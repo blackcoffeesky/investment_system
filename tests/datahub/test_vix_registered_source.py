@@ -63,7 +63,7 @@ def test_vix_registration_preserves_update_and_supports_independent_run():
         for path, source in ((legacy_path, prior_source), (scheduled_path, scheduled_source)):
             state = []
             with (patch.object(update, "connect", side_effect=lambda: sqlite3.connect(path)),
-                  patch.object(update, "load_registry", return_value=replace(registry, sources={"vix": source})),
+                  patch.object(update, "load_registry", return_value=replace(registry, sources={"vix": source}, plans={"vix": registry.plans["vix"]})),
                   patch.object(update, "MISSING_DIR", root / path.stem),
                   patch.object(update, "_mark_synced", wraps=update._mark_synced) as mark_synced,
                   patch.object(data, "DataReader", side_effect=scenarios) as reader):

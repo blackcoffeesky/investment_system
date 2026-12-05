@@ -376,8 +376,9 @@ def xyz(start: str, end: str, *, table: str = "", **_) -> pd.Series | pd.DataFra
 `registration.hint_for(table)` 是唯一出典。
 
 `registration.load_registry()` 将目标 ID `business` 映射到默认库，测试可注入临时库。
-各提供方提供显式声明，`registration.api_declarations()` 装配。API 来源声明含目标集合、
-返回形状、参数、启用和冻结状态、事件节流与适用的回填入口。统一注册保留 31 条日更来源顺序。计划更新和覆盖检查直接读取这份声明。
+提供方在各自模块声明获取来源和同步计划。注册表校验 `SyncPlan.source_id`，按唯一的生产顺序
+装配计划，供执行器、覆盖检查和数据页面查询。来源只声明获取、输出形态和目标数据集。
+启用、冻结、事件节流和回填入口属于同步计划；独立导入能力仍由数据集声明。
 
 `Dataset` 声明允许目标和写入表。开放独立导入时再声明输入、校验器、差异规则与写入器。
 `Source` 声明目标数据集、
