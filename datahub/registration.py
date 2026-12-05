@@ -187,14 +187,16 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
     for entry in ds.values():
         if not entry.targets or set(entry.targets) - paths.keys():
             raise ValueError(f"数据集 {entry.id} 引用了未知目标")
-        handlers = (entry.validate, entry.differences, entry.write_table or entry.write)
+        writer = entry.write_table or entry.write
+        handlers = (entry.validate, writer)
         if (set(entry.inputs) - {"raw", "standard"}
                 or (entry.inputs and not all(callable(handler) for handler in handlers))
-                or (not entry.inputs and any(handler is not None for handler in handlers))):
+                or (not entry.inputs and any(handler is not None for handler in (*handlers, entry.differences)))):
             raise ValueError(f"数据集 {entry.id} 的输入种类声明无效")
         if entry.intake is not None and (
             not entry.intake.inputs or set(entry.intake.inputs) - set(entry.inputs)
-            or (entry.write_table is not None and entry.finish_intake is None)
+            or not callable(entry.differences)
+            or (entry.write_table is not None and not callable(entry.finish_intake))
         ):
             raise ValueError(f"数据集 {entry.id} 的独立导入声明无效")
         if (not entry.tables or len(set(entry.tables)) != len(entry.tables)

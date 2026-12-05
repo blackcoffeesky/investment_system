@@ -52,7 +52,32 @@ def _parse(request: Input) -> Any:
 
 def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input, *,
             mode: Literal["preview", "commit", "daily"], end: str | None = None) -> Execution:
-    """Validate before opening a write transaction. Daily may borrow the update connection."""
+    """Daily writes date-indexed rows using an idle connection or a bound path.
+
+    The caller retains ownership of borrowed connections and any pre-existing transaction.
+    """
+    if mode not in ("preview", "commit", "daily"):
+        raise IntakeError("validate", f"未知处理模式：{mode}")
+    if isinstance(target, sqlite3.Connection) and target.in_transaction:
+        raise IntakeError("validate", "处理流程需要空闲的数据库连接")
+
+    writer, differences = dataset.write_table, dataset.differences
+    if mode == "daily":
+        if writer is None or end is None:
+            raise IntakeError("validate", "日更需要逐表 writer 和截止日")
+        try:
+            cutoff = pd.Timestamp(end)
+            if pd.isna(cutoff) or cutoff.tzinfo is not None:
+                raise ValueError("截止日须为无时区日期")
+        except (TypeError, ValueError) as exc:
+            raise IntakeError("validate", str(exc)) from exc
+    elif differences is None:
+        raise IntakeError("validate", "独立导入需要差异计算规则")
+    elif mode == "commit" and (
+        (writer is not None and dataset.finish_intake is None)
+        or (writer is None and dataset.write is None)
+    ):
+        raise IntakeError("validate", "缺少独立提交写入规则")
     try:
         if request.kind not in dataset.inputs:
             raise ValueError(f"数据集 {dataset.id} 不接受 {request.kind} 输入")
@@ -60,56 +85,58 @@ def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input,
     except Exception as exc:
         raise IntakeError("parse", str(exc)) from exc
 
-    validate, differences = dataset.validate, dataset.differences
+    validate = dataset.validate
     try:
-        if validate is None or differences is None:
+        if validate is None:
             raise ValueError(f"数据集 {dataset.id} 未配置数据处理")
         data = validate(parsed)
         frames = data if isinstance(data, dict) else {dataset.tables[0]: data}
         if set(frames) != set(dataset.tables):
             raise ValueError("标准数据与目标表声明不一致")
+        if mode == "daily":
+            if any("date" not in frame for frame in frames.values()):
+                raise ValueError("当前日更处理仅支持含 date 的规范化表")
+            changes = {table: frame.loc[frame["date"] <= cutoff] for table, frame in frames.items()}
     except Exception as exc:
         raise IntakeError("validate", str(exc)) from exc
 
     committed: dict[str, int] = {}
     try:
         if mode == "preview" and isinstance(target, Path) and not target.exists():
+            assert differences is not None
             return Execution(data, differences(None, frames), committed)
         connection = (closing(connect(target, readonly=mode == "preview"))
                       if isinstance(target, Path) else nullcontext(target))
         with connection as con:
             if mode == "preview":
+                assert differences is not None
                 return Execution(data, differences(con, frames), committed)
             if mode == "daily":
-                if dataset.write_table is None or end is None:
-                    raise ValueError("日更需要逐表 writer 和截止日")
-                cutoff = pd.Timestamp(end)
-                changes = {table: frame.loc[frame["date"] <= cutoff] for table, frame in frames.items()}
+                assert writer is not None
                 for table in dataset.tables:
                     con.execute("BEGIN")
                     try:
-                        count = dataset.write_table(con, table, changes[table])
+                        count = writer(con, table, changes[table])
                         con.commit()
                     except Exception:
                         con.rollback()
                         raise
                     committed[table] = count
                 return Execution(data, changes, committed)
+            assert differences is not None
             with con:
                 con.execute("BEGIN IMMEDIATE")
                 changes = differences(con, frames)
                 counts: dict[str, int] = {}
                 if any(not rows.empty for rows in changes.values()):
-                    if dataset.write_table is not None:
-                        if dataset.finish_intake is None:
-                            raise ValueError("缺少导入元数据写入规则")
-                        counts = {table: dataset.write_table(con, table, changes[table])
+                    if writer is not None:
+                        assert dataset.finish_intake is not None
+                        counts = {table: writer(con, table, changes[table])
                                   for table in dataset.tables if not changes[table].empty}
                         dataset.finish_intake(con, tuple(counts))
-                    elif dataset.write is not None:
-                        counts = dataset.write(con, changes)
                     else:
-                        raise ValueError("缺少数据集写入规则")
+                        assert dataset.write is not None
+                        counts = dataset.write(con, changes)
             committed.update(counts)
     except Exception as exc:
         raise IntakeError("write", str(exc), committed) from exc
