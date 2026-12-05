@@ -26,10 +26,11 @@
 
 from __future__ import annotations
 
-from datahub.core.read import LONG_SCHEMAS
 from datahub.core.write import write_long
 from datahub.registration import BUSINESS_TARGET, Dataset, Schedule, scheduled
+from datahub.sources.base import long_observations
 
+from functools import partial
 import time
 from pathlib import Path
 from typing import Any, Iterator
@@ -278,25 +279,7 @@ def stock_daily_backfill(*, start: str, end: str,
 
 
 def _validate_stock_daily(content: pd.DataFrame) -> pd.DataFrame:
-    if (not isinstance(content, pd.DataFrame) or not content.columns.is_unique
-            or not {"code", "date", "close"} <= set(content.columns)):
-        raise ValueError("stock_daily 需要唯一列及 code、date、close")
-    fields = [key for key in LONG_SCHEMAS["stock_daily"] if key in content.columns]
-    frame = content[["code", "date", *fields]].copy()
-    code_pattern = rf"(?:{'|'.join(_SUFFIX)})[0-9]{{6}}"
-    if not frame["code"].astype("string").str.fullmatch(code_pattern, na=False).all():
-        raise ValueError("stock_daily 标的须为交易所前缀加六位代码")
-    dates = pd.to_datetime(frame["date"], format="%Y-%m-%d", errors="raise")
-    if dates.isna().any() or dates.dt.tz is not None or not dates.eq(dates.dt.normalize()).all():
-        raise ValueError("stock_daily 日期须为无时区自然日")
-    frame["date"] = dates
-    if frame.duplicated(["code", "date"]).any():
-        raise ValueError("stock_daily 标的与日期主键重复")
-    for name in fields:
-        values = pd.to_numeric(frame[name], errors="raise").astype(float)
-        if values.isin((float("inf"), float("-inf"))).any():
-            raise ValueError(f"stock_daily {name} 含非有限值")
-        frame[name] = values
+    frame = long_observations(content, table="stock_daily", required=("close",))
     if frame["close"].isna().any():
         raise ValueError("stock_daily 缺少收盘价")
     return frame
@@ -548,12 +531,19 @@ def adjustment_factors(thscode: str, raw_code: str) -> pd.DataFrame:
     return out.dropna(subset=["date"]).sort_values("date").reset_index(drop=True)
 
 
+ADJ_FACTOR_DATASET = Dataset(
+    "adj_factor", (BUSINESS_TARGET,), ("adj_factor",),
+    partial(long_observations, table="adj_factor", required=("dividend", "bonus")),
+    inputs=("standard",), write_table=write_long,
+)
+
+
 DECLARATIONS = (
     scheduled('stock_daily', ('stock_daily',), stock_daily_sync,
               Schedule('long', shape='long', note='fuyao snapshot + historical-batch 补缺', backfill=stock_daily_sync),
               dataset=STOCK_DAILY_DATASET),
     scheduled('adj_factor', ('adj_factor',), adj_factor_delta,
-              Schedule('long', shape='long', enabled=False, min_interval_days=365, note='fuyao corporate-actions/adjustment-factors；手动 backfill', backfill=adj_factor_delta)),
+              Schedule('long', shape='long', enabled=False, min_interval_days=365, note='fuyao corporate-actions/adjustment-factors；手动 backfill', backfill=adj_factor_delta), dataset=ADJ_FACTOR_DATASET),
     scheduled('finances', ('finances',), finances_delta,
               Schedule('eav', shape='eav', enabled=False, note='fuyao financials/indicators；财报季手动开')),
 )

@@ -6,6 +6,7 @@ from typing import Any, Callable
 
 import pandas as pd
 
+from datahub.core.read import LONG_SCHEMAS
 from datahub.core.write import write_dated_series
 from datahub.registration import BUSINESS_TARGET, Dataset
 
@@ -15,13 +16,18 @@ def _clip(s: pd.Series, start: str, end: str) -> pd.Series:
     return s.loc[(s.index >= pd.Timestamp(start)) & (s.index <= pd.Timestamp(end))]
 
 
-def dated_values(frame: pd.DataFrame) -> pd.DataFrame:
-    """Normalize a provider's dated numeric columns while preserving its missing cells."""
-    if pd.api.types.is_numeric_dtype(frame.index.dtype):
-        raise ValueError("日期索引须为日期或日期字符串")
-    dates = pd.to_datetime(frame.index, errors="raise")
+def observation_dates(index: pd.Index) -> pd.DatetimeIndex:
+    if pd.api.types.is_numeric_dtype(index.dtype):
+        raise ValueError("日期须为日期或日期字符串")
+    dates = pd.DatetimeIndex(pd.to_datetime(index, errors="raise"))
     if dates.hasnans or dates.tz is not None or not (dates == dates.normalize()).all():
         raise ValueError("日期须为无时区自然日")
+    return dates
+
+
+def dated_values(frame: pd.DataFrame) -> pd.DataFrame:
+    """Normalize a provider's dated numeric columns while preserving its missing cells."""
+    dates = observation_dates(frame.index)
     if dates.has_duplicates:
         raise ValueError("日期重复")
     values = frame.apply(pd.to_numeric, errors="raise").astype(float)
@@ -41,6 +47,32 @@ def dated_series(content: pd.Series) -> pd.DataFrame:
 def series_dataset(table: str) -> Dataset:
     return Dataset(table, (BUSINESS_TARGET,), (table,), dated_series,
                    inputs=("standard",), write_table=write_dated_series)
+
+
+def valid_stock_codes(codes: pd.Series) -> bool:
+    return bool(codes.astype("string").str.fullmatch(r"(?:sh|sz|bj)[0-9]{6}", na=False).all())
+
+
+def long_observations(content: pd.DataFrame, *, table: str,
+                      required: tuple[str, ...]) -> pd.DataFrame:
+    if (not isinstance(content, pd.DataFrame) or not content.columns.is_unique
+            or not {"code", "date", *required} <= set(content.columns)):
+        raise ValueError(f"{table} 需要 code、date 和 {', '.join(required)}")
+    schema = LONG_SCHEMAS[table]
+    fields = [field for field in schema if field in content]
+    normalized = content[["code", "date", *fields]].copy()
+    if not valid_stock_codes(normalized["code"]):
+        raise ValueError(f"{table} 标的须为交易所前缀加六位代码")
+    normalized["date"] = observation_dates(pd.Index(normalized["date"]))
+    if normalized.duplicated(["code", "date"]).any():
+        raise ValueError(f"{table} 标的与日期主键重复")
+    for field in fields:
+        if schema[field] == "REAL":
+            values = pd.to_numeric(normalized[field], errors="raise").astype(float)
+            if values.isin((float("inf"), float("-inf"))).any():
+                raise ValueError(f"{table}.{field} 包含非有限数值")
+            normalized[field] = values
+    return normalized
 
 
 def _num(v):

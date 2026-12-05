@@ -12,7 +12,7 @@ import sqlite3
 from datahub.core.schema import DATA_SCHEMA_STATEMENTS
 from datahub.core.write import single_value_differences
 from datahub.core.metadata_maintenance import MONEY_TABLES
-from datahub.core.write import write_dated_series, write_dated_wide, write_multi
+from datahub.core.write import write_dated_series, write_dated_wide, write_long, write_multi
 from datahub.sources.base import series_dataset
 from datahub.registration import BUSINESS_TARGET, Dataset, IntakeOptions, Schedule, scheduled
 
@@ -25,7 +25,7 @@ import numpy as np
 
 import pandas as pd
 
-from datahub.sources.base import (_clip, dated_values, _existing_keys, _read_cached,
+from datahub.sources.base import (long_observations, _clip, dated_values, _existing_keys, _read_cached,
                                       _with_prefix)
 
 
@@ -491,9 +491,22 @@ GOLD_CNY_DATASET = Dataset(
 )
 
 
+SHARES_HISTORY_DATASET = Dataset(
+    "shares_history", (BUSINESS_TARGET,), ("shares_history",),
+    partial(long_observations, table="shares_history", required=("total_after",)),
+    inputs=("standard",), write_table=write_long,
+)
+
+ETF_SHARES_DATASET = Dataset(
+    "etf_shares", (BUSINESS_TARGET,), ("etf_shares",),
+    partial(long_observations, table="etf_shares", required=("shares",)),
+    inputs=("standard",), write_table=write_long,
+)
+
+
 DECLARATIONS = (
     scheduled('shares_history', ('shares_history',), share_change,
-              Schedule('long', shape='long', enabled=False, min_interval_days=90, note='股本变动事件（巨潮）；季度或手动跑，约 5-7 分钟')),
+              Schedule('long', shape='long', enabled=False, min_interval_days=90, note='股本变动事件（巨潮）；季度或手动跑，约 5-7 分钟'), dataset=SHARES_HISTORY_DATASET),
     scheduled('csi_all', ('csi_all',), index_tx,
               Schedule('wide', note='腾讯指数 OHLCV'), params={'symbol': 'sh000985'}, dataset=CSI_ALL_DATASET),
     scheduled('csi300', ('csi300',), index_sina,
@@ -526,5 +539,6 @@ DECLARATIONS = (
               Schedule('split', note='交易所月度统计'), dataset=STOCK_MARKET_CAP_DATASET),
     scheduled('etf_shares', ('etf_shares',), etf_shares,
               Schedule('long', shape='long', note='上交所份额；只补最近 8 周'),
+              dataset=ETF_SHARES_DATASET,
               params={'weeks': ETF_DEFAULT_WEEKS}),
 )
