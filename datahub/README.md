@@ -50,11 +50,13 @@ table = port.read("vix", start="2026-01-01")
 series = port.series_map(["market_cap"], end="2026-06-30", codes=["sh600000"])
 ```
 
-## 本地研报 PDF 验收
+## 本地研报入库与查询
 
-```sh
-python -m datahub.validation.pdf.replay "<语料根目录>" "<JSON 输出目录>"
+```powershell
+python -m datahub.research --db reports.sqlite import report.pdf --source eastmoney --info-code AP123 --title "研报题名" --org "机构" --date 2026-12-02 --url "https://data.eastmoney.com/report/info/AP123.html"
+python -m datahub.research --db reports.sqlite query "<SHA-256>" --page 1
 ```
 
-语料根目录下应有样本清单所指的 `pdf/` 文件。可用 `--manifest` 指定其他同结构的清单。
-样本与抽查记录见 [PDF 验收记录](validation/pdf/REVIEW.md)。
+查询也可指定 `--parser-id` 和 `--parser-version`。八份原件的样本清单、复跑脚本与验收记录归在
+`history/archive/tasks/2026-12-06-pdf-text/`（本地任务归档）。
+复跑使用 `python history/archive/tasks/2026-12-06-pdf-text/replay.py "<语料根目录>" "<JSON 输出目录>"`。
