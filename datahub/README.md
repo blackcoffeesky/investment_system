@@ -49,3 +49,12 @@ port = DataPort()
 table = port.read("vix", start="2026-01-01")
 series = port.series_map(["market_cap"], end="2026-06-30", codes=["sh600000"])
 ```
+
+## 本地研报 PDF 验收
+
+```sh
+python -m datahub.validation.pdf.replay "<语料根目录>" "<JSON 输出目录>"
+```
+
+语料根目录下应有样本清单所指的 `pdf/` 文件。可用 `--manifest` 指定其他同结构的清单。
+样本与抽查记录见 [PDF 验收记录](validation/pdf/REVIEW.md)。
