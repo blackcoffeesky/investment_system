@@ -92,10 +92,7 @@ def main(argv: list[str] | None = None, *,
         if a.db is not None:
             if a.dataset != "research" or registry is not None:
                 raise IntakeError("request", "--db 仅用于绑定研报导入库")
-            registry = registration.load_registry(targets={
-                registration.BUSINESS_TARGET: registration.DB_PATH,
-                registration.RESEARCH_TARGET: a.db,
-            })
+            registry = registration.research_registry(a.db)
         result = submit_file(a.dataset, a.raw, kind=a.kind, load=load, registry=registry,
                              report_source=report_source)
     except IntakeError as exc:

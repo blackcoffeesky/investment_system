@@ -183,6 +183,7 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
                   parsers: Iterable[Parser] | None = None,
                   plans: Iterable[SyncPlan] | None = None) -> Registry:
     """装配并校验数据集、目标库、源与解析器之间的引用。"""
+    from datahub.sources.api import eastmoney_research
     from datahub.sources.manual import monthly, research, wgc
 
     paths = {key: Path(path) for key, path in
@@ -191,7 +192,9 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
     documents = (research.DATASET,) if RESEARCH_TARGET in paths else ()
     ds = _index((*documents, *wgc.DATASETS, *(d for d, _ in declarations), *monthly.DECLARATIONS)
                 if datasets is None else datasets)
-    src = _index((s for _, s in declarations)
+    document_sources = ((eastmoney_research.DECLARATION,)
+                        if RESEARCH_TARGET in paths and research.DATASET.id in ds else ())
+    src = _index((*(s for _, s in declarations), *document_sources)
                  if sources is None else sources)
     production_plans = sources is None and plans is None
     plan_map: dict[str, SyncPlan] = {}
@@ -255,6 +258,11 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
             continue
         raise ValueError(f"源 {entry.id} 的输出种类或解析器声明无效")
     return Registry(ds, src, ps, paths, plan_map)
+
+
+def research_registry(db: Path) -> Registry:
+    """Bind the explicit research database without changing the business target."""
+    return load_registry(targets={BUSINESS_TARGET: DB_PATH, RESEARCH_TARGET: db})
 
 
 def hint_for(table: str, *, registry: Registry | None = None) -> str | None:

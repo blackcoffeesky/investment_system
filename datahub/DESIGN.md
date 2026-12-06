@@ -9,7 +9,7 @@ DataHub 编排金融表同步和独立导入，通过业务读端口提供查询
 手工文件 / Web → intake ├─ registration → pipeline → core writer → 金融表 SQLite
                         ┘                                     ├→ core/read → DataPort
                                                               └→ check → 运维健康
-本地 PDF + 可选出处 → intake → 研报 Dataset / PDF Parser → pipeline → core/research → SQLite
+本地 PDF / 显式来源获取 → intake → 研报 Dataset / PDF Parser → pipeline → core/research → SQLite
 ```
 
 ## 2. 根目录核心文件
@@ -97,6 +97,11 @@ pipeline 自己打开的连接会关闭。预览借用连接时只调用差异�
 `research.py` 提供查询命令。存储层使用专用 SQL，按 SHA-256 找原件，按原件、来源和报告标识关联出处，
 按原件、解析器 ID 和版本匹配不可变的解析结果，再按物理页码查询。
 已有版本可以添加或修订出处，完全重复的请求提交零行，`no_text` 页随完整版本持久化。
+
+`research_fetch.py` 从小批清单读取报告 ID、标题、机构和发布日期，通过注册的 `eastmoney_research` 来源下载。
+`sources/api/eastmoney_research.py` 根据 ID 构造报告页及 PDF 地址，获取 PDF 字节后交给同一个注册 parser。
+该来源在研报目标库绑定时装配，供显式执行。每份报告独立预览或原子提交，
+获取错误标记为 `fetch`，解析和写入沿用 pipeline 阶段。
 
 ## 3. 子目录实现
 
