@@ -19,10 +19,9 @@ SOURCE = ReportSource("fixture", "001", "Title", "Org", "2026-12-06", "https://e
 
 def _submit(db, payload, source=SOURCE, mode="commit"):
     registry = registration.load_registry(targets={
-        registration.BUSINESS_TARGET: registration.DB_PATH,
-        registration.RESEARCH_TARGET: db,
+        registration.BUSINESS_TARGET: db,
     })
-    return intake.submit("research", registration.RESEARCH_TARGET, kind="raw",
+    return intake.submit("research", registration.BUSINESS_TARGET, kind="raw",
                          content=PdfInput(payload, source), mode=mode, format="pdf", registry=registry)
 
 

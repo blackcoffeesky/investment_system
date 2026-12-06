@@ -9,7 +9,7 @@ from typing import cast
 import pandas as pd
 
 from datahub.core.conn import connect, connection
-from datahub.core.schema import EAV_TABLES
+from datahub.core.schema import EAV_TABLES, REPORT_STORAGE_TABLES
 from datahub.check.acknowledgements import _confirmed_dates, unacked
 from datahub.check.coverage import (
     SPARSE_MAX_AGE,
@@ -79,6 +79,7 @@ def run(path: Path | None = None, recent_days: int = 90,
     """
     with connection(path, timeout=5.0, readonly=True) as con:
         meta = cast(pd.DataFrame, pd.read_sql("SELECT * FROM metadata", con))
+        meta = meta.loc[~meta["name"].isin(REPORT_STORAGE_TABLES)]
         acked = _confirmed_dates(con)
 
     ack_map: dict[str, set[str]] = {}

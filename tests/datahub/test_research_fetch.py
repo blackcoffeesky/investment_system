@@ -1,90 +1,142 @@
-from contextlib import redirect_stdout
-import hashlib
-from io import StringIO
-import json
+from contextlib import closing
+from hashlib import sha256
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 
-import requests
+import pandas as pd
 
 from datahub import intake, registration, sync
+from datahub.web import routes
+from datahub.check import data_health, freshness
+from datahub.core.conn import bind_database, connection
+from datahub.core.schema import REPORT_TABLES
 from datahub.port import DataPort
-from datahub.sources.crawlers.eastmoney import SOURCE_NAME
+from datahub.sources.crawlers import eastmoney
+from datahub.sources.manual.research import PdfInput
 from tests.datahub.test_pdf_text import _fixture
 
+DAY = "2026-12-02"
+NEXT = "2026-12-03"
+FIRST = "AP202612021832308713"
+SECOND = "AP202612021832307210"
 
-def _response(*chunks):
+
+def _item(code, day=DAY):
+    return {"infoCode": code, "publishDate": f"{day} 00:00:00", "title": code, "orgSName": "broker"}
+
+
+def _response(data=None, body=None, **meta):
     response = MagicMock()
     response.__enter__.return_value = response
-    response.iter_content.return_value = iter(chunks)
+    response.json.return_value = {"data": data, **meta}
+    response.iter_content.return_value = iter((body,))
     return response
 
 
-def test_eastmoney_manifest_retries_and_reuses_local_research():
-    with TemporaryDirectory() as directory:
-        db = Path(directory) / "research.sqlite"
-        file = db.with_suffix(".pdf")
-        content = _fixture()
-        file.write_bytes(content)
-        digest = hashlib.sha256(content).hexdigest()
-        assert intake.main(["research", str(file), "--db", str(db), "--load",
-                            "--source", "local", "--info-code", "first"]) == 0
-        codes = ("AP202612021832308713", "AP202612021832307210", "AP202612021832309678")
-        args = ["--source", "eastmoney_research", "--target", "research", "--db", str(db),
-                "--param", "title=test", "--param", "org=broker", "--param", "date=2026-12-02"]
+def test_research_daily_pagination_failure_replay_and_empty():
+    with TemporaryDirectory() as folder:
+        db = Path(folder) / "business.sqlite"
+        registry = registration.load_registry(targets={"business": db})
+        payload = _fixture()
+        requests = []
+        fail = True
+        empty = False
+
+        def request(url, **kwargs):
+            if "reportapi" in url:
+                params = kwargs["params"]
+                requests.append(params)
+                if empty:
+                    return _response([], TotalPage=0)
+                pages = {1: [_item(FIRST), _item("AP202612011832308713", "2026-12-01")],
+                         2: [_item(SECOND), _item("AP202612041832308713", "2026-12-04")]}
+                if params["qType"] == 0:
+                    return _response(pages[params["pageNo"]], TotalPage=2)
+                return _response([_item(FIRST)], TotalPage=1)
+            return _response(body=b"<html>" if fail and SECOND in url else payload)
+
+        def execute(today, **kwargs):
+            with patch.object(eastmoney.requests, "get", side_effect=request) as get:
+                detail = sync.run(only=["report_page"], today=today, registry=registry,
+                                  **kwargs).iloc[0]
+                downloads = [call.args[0] for call in get.call_args_list if "pdf.dfcfw" in call.args[0]]
+            return detail, downloads
+
+        detail, downloads = execute(DAY)
+        assert detail["status"] == "失败" and detail["item_failures"][0]["item"] == SECOND
+        assert detail["item_failures"][0]["stage"] == "source" and len(downloads) == 2
+        report = DataPort(db).query_report(sha256(payload).hexdigest())
+        assert report is not None and [row["info_code"] for row in report["sources"]] == [FIRST]
+        with closing(sqlite3.connect(db)) as con, con:
+            assert con.execute("SELECT window_start FROM report_sync").fetchone() == (DAY,)
+        fail = False
+        detail, _ = execute(NEXT, dry_run=True)
+        assert detail["status"] == "dry" and detail["window"] == [DAY, NEXT]
+        assert not detail["committed"]
+        assert DataPort(db).query_report(sha256(payload).hexdigest()) == report
+        requests.clear()
+        detail, downloads = execute(NEXT)
+        assert detail["committed"] == {"report_source": 1} and len(downloads) == 2
+        assert detail["window"] == [DAY, NEXT]
+        assert all(r["beginTime"] == DAY and r["endTime"] == NEXT for r in requests)
+        assert [r["pageNo"] for r in requests if r["qType"] == 0] == [1, 2]
+        detail, downloads = execute(NEXT, start=DAY, end=DAY, param_override={"info_code": FIRST})
+        assert detail["rows"] == 0 and len(downloads) == 1
+        empty = True
+        detail, downloads = execute("2026-12-04")
+        assert detail["status"] == "无新增" and not downloads
+        with closing(sqlite3.connect(db)) as con, con:
+            assert con.execute("SELECT window_start FROM report_sync").fetchone() == ("2026-12-04",)
+
+
+def test_research_and_financial_sync_share_bound_db_without_metadata_crossing():
+    with TemporaryDirectory() as folder:
+        db = Path(folder) / "combined.sqlite"
+        registry = registration.load_registry(targets={"business": db})
+        payload = _fixture()
+        calls = []
+
+        def vix(**kwargs):
+            with connection(readonly=True) as con:
+                calls.append(con.execute("PRAGMA database_list").fetchone()[2])
+            return pd.Series([12.0], index=pd.to_datetime([DAY]))
+
+        from dataclasses import replace
+        registry = replace(registry, sources={**registry.sources, "vix": replace(registry.sources["vix"], fetch=vix)})
+        assert sync.run(only=["vix"], registry=registry, today=DAY, force=True).iloc[0]["rows"] == 1
+        assert Path(calls[0]).resolve() == db.resolve()
         port = DataPort(db)
+        with closing(sqlite3.connect(db)) as con, con:
+            before = con.execute("SELECT * FROM sync_log").fetchall()
+        result = intake.submit("research", "business", kind="raw", content=PdfInput(payload),
+                               format="pdf", mode="commit", registry=registry)
+        assert result.committed["report_page"] == 3
+        assert port.query_report(sha256(payload).hexdigest()) is not None
+        with closing(sqlite3.connect(db)) as con, con:
+            assert con.execute("SELECT * FROM sync_log").fetchall() == before
+            con.execute("INSERT INTO metadata(name) VALUES ('report_page')")
+        assert not set(port.tables()).intersection(REPORT_TABLES)
+        assert not any(row["table"] in REPORT_TABLES for row in freshness(today=DAY, path=db))
+        assert not any(row["table"] in REPORT_TABLES for row in data_health(DAY, path=db))
+        sync.run(only=["vix"], registry=registry, today=DAY, force=True)
+        with closing(sqlite3.connect(db)) as con, con:
+            assert not con.execute("SELECT name FROM metadata WHERE name LIKE 'report_%'").fetchall()
+            assert con.execute("SELECT COUNT(*) FROM report_page").fetchone() == (3,)
+        from fastapi import FastAPI
+        from fastapi.responses import JSONResponse
+        from fastapi.testclient import TestClient
 
-        def run(responses, load=True):
-            output = StringIO()
-            with patch("datahub.sources.crawlers.eastmoney.requests.get", side_effect=responses) as get:
-                with redirect_stdout(output):
-                    statuses = [
-                        sync.main([*args, "--param", f"info_code={code}"] + ([] if load else ["--dry-run"]))
-                        for code in codes
-                    ]
-            assert get.call_count == 3
-            assert [call.args[0] for call in get.call_args_list] == [
-                f"https://pdf.dfcfw.com/pdf/H3_{code}_1.pdf" for code in codes
-            ]
-            return max(statuses), [json.loads(line) for line in output.getvalue().splitlines()]
+        app = FastAPI()
+        app.include_router(routes.router)
 
-        before = port.query_report(digest)
-        assert before is not None
-        status, preview = run([_response(content) for _ in codes], load=False)
-        assert status == 0 and all(row["stage"] == "preview" and row["committed"] == {} for row in preview)
-        assert port.query_report(digest) == before
-        status, first = run([requests.Timeout("fixture timeout"), _response(b"<html>"),
-                             _response(content[:2], content[2:])])
-        assert status == 1 and [row["stage"] for row in first] == ["fetch", "fetch", "commit"]
-        assert "fixture timeout" in first[0]["error"] and "不是 PDF" in first[1]["error"]
-        assert first[2]["committed"] == {"report_source": 1}
-        status, retry = run([_response(content) for _ in codes])
-        assert status == 0
-        assert [row["committed"] for row in retry] == [{"report_source": 1}, {"report_source": 1}, {}]
-        found = port.query_report(digest)
-        assert found is not None and found["results"] == before["results"]
-        network = {row["info_code"]: row for row in found["sources"] if row["source"] == SOURCE_NAME}
-        assert set(network) == set(codes)
-        assert network[codes[0]]["title"] == "test" and network[codes[0]]["org"] == "broker"
-        assert network[codes[0]]["date"] == "2026-12-02"
-        assert network[codes[0]]["url"] == f"https://data.eastmoney.com/report/info/{codes[0]}.html"
-        registry = registration.research_registry(db)
-        assert "eastmoney_research" in registry.sources and "eastmoney_research" not in registry.plans
-        default = registration.load_registry()
-        assert "eastmoney_research" in default.sources and "research" not in default.intake_datasets()
-        assert tuple(registry.plans) == tuple(default.plans) == registration._PLAN_ORDER
-        assert len(registry.plans) == 31
+        class Templates:
+            def TemplateResponse(self, request, template, context):
+                return JSONResponse([row["name"] for row in context["rows"]])
 
-
-def test_eastmoney_invalid_request_does_not_fetch_or_open_db():
-    with TemporaryDirectory() as directory:
-        db = Path(directory) / "research.sqlite"
-        selection = ["--source", "eastmoney_research", "--target", "research"]
-        with patch("datahub.sources.crawlers.eastmoney.requests.get") as get:
-            assert sync.main(selection) == 2
-            assert sync.main([*selection, "--db", str(db), "--param", "title=test",
-                              "--param", "org=broker", "--param", "date=2026-12-02",
-                              "--param", "info_code=https://example.test/injected"]) == 1
-            get.assert_not_called()
-        assert not db.exists()
+        app.state.templates = Templates()
+        with bind_database(db), TestClient(app) as client:
+            response = client.get("/data?only=all")
+        assert response.status_code == 200
+        assert "vix" in response.json() and not set(response.json()).intersection(REPORT_TABLES)

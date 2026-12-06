@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from datahub.core.schema import REPORT_STORAGE_TABLES
 from datahub.core.conn import connect
 from datahub.registration import Registry, load_registry
 from shared.utils.trading_calendar import last_closed_trading_day, trading_days
@@ -53,7 +54,7 @@ def _frozen_tables(registry: Registry | None = None) -> set[str]:
     """
     registry = registry if registry is not None else load_registry()
     by_table: dict[str, list[bool]] = {}
-    for _, dataset, schedule in registry.scheduled_sources():
+    for _, dataset, schedule in registry.scheduled_sources(financial_only=True):
         for table in dataset.tables:
             by_table.setdefault(table, []).append(schedule.frozen)
     return {table for table, flags in by_table.items() if all(flags)}
@@ -132,6 +133,8 @@ def freshness(tables=None, *, today: str | pd.Timestamp | None = None,
     skipped_frozen: list[str] = []
     out: list[dict] = []
     for t in names:
+        if t in REPORT_STORAGE_TABLES:
+            continue
         if t not in idx.index:
             print(f"[新鲜度] 监控清单里的 {t!r} 不在 metadata 里（改名/删表了？"
                   f"这张表的新鲜度没人看）", file=sys.stderr)
@@ -234,12 +237,13 @@ def data_health(today: "str | pd.Timestamp | None" = None,
     # 源的分组：有启用源的算 auto；只有不启用源（且非 frozen）的算 on_demand
     auto: set[str] = set()
     on_demand: set[str] = set()
-    for _, dataset, schedule in registry.scheduled_sources():
+    for _, dataset, schedule in registry.scheduled_sources(financial_only=True):
         (auto if schedule.enabled else on_demand).update(dataset.tables)
     on_demand -= auto
     on_demand -= frozen
 
-    manual = registry.file_hints()
+    manual = {table: hint for table, hint in registry.file_hints().items()
+              if table not in REPORT_STORAGE_TABLES}
 
     # 监控范围 = metadata 表 ∪ 手工导入表 ∪ **源注册表里出现的所有表**。
     # 只按 metadata 遍历的话，"源登记了但表没建/元数据丢了"会被完全漏掉——
@@ -247,6 +251,8 @@ def data_health(today: "str | pd.Timestamp | None" = None,
     names = sorted(set(str(n) for n in idx.index) | set(manual) | auto | on_demand | frozen)
     out: list[dict] = []
     for name in names:
+        if name in REPORT_STORAGE_TABLES:
+            continue
         row = idx.loc[name] if name in idx.index else None
         kind = _txt(row.get("kind")) if row is not None else ""
         freq = _txt(row.get("freq")) if row is not None else ""

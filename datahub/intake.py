@@ -56,11 +56,10 @@ def submit_file(source: str, path: str | Path, *, kind: str = "raw",
         raise IntakeError("request", f"文件不存在：{path}")
     if dataset.intake is None or kind not in dataset.intake.inputs:
         raise IntakeError("request", f"数据集 {source} 不接受 {kind} 输入")
-    target = (registration.RESEARCH_TARGET if dataset.targets == (registration.RESEARCH_TARGET,)
-              else registration.BUSINESS_TARGET)
-    if report_source is not None and target != registration.RESEARCH_TARGET:
+    target = registration.BUSINESS_TARGET
+    if report_source is not None and dataset.id != "research":
         raise IntakeError("request", "出处参数仅用于研报导入")
-    content = PdfInput(path, report_source) if target == registration.RESEARCH_TARGET else path
+    content = PdfInput(path, report_source) if dataset.id == "research" else path
     return submit(dataset.id, target, kind=kind, content=content,
                   mode="commit" if load else "preview",
                   format="csv" if kind == "standard" else path.suffix, registry=registry)
@@ -91,7 +90,7 @@ def main(argv: list[str] | None = None, *,
         if a.db is not None:
             if a.dataset != "research" or registry is not None:
                 raise IntakeError("request", "--db 仅用于绑定研报导入库")
-            registry = registration.research_registry(a.db)
+            registry = registration.load_registry(targets={registration.BUSINESS_TARGET: a.db})
         result = submit_file(a.dataset, a.raw, kind=a.kind, load=load, registry=registry,
                              report_source=report_source)
     except IntakeError as exc:

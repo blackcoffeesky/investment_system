@@ -3,23 +3,20 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Mapping
-import json
-from pathlib import Path
 import sqlite3
-from typing import Any
 
 import pandas as pd
 
-from datahub import DB_PATH, ROOT, intake, pipeline
-from datahub.core.conn import connect
+from datahub import ROOT, pipeline
+from datahub.core.conn import bind_database, connect, connection
 from datahub.core.schema import DATA_DDL
 from datahub.core import write
 from datahub.core.metadata_maintenance import ensure_metadata, refresh_metadata
-from datahub.registration import BUSINESS_TARGET, Registry, SyncPlan, Source, load_registry
+from datahub.registration import BUSINESS_TARGET, Dataset, Registry, SyncPlan, Source, load_registry
 from datahub.sources.api.ashare import QuotaExhausted
 
 MISSING_DIR = ROOT / "data" / "missing"
+DEFAULT_START = "2000-01-01"
 
 
 def _period_end(freq: str, today: pd.Timestamp, lag: int) -> pd.Timestamp | None:
@@ -183,7 +180,77 @@ def _dry_report(source: Source, schedule: SyncPlan, tables: list[str],
     return {**details, "rows": len(response), "msg": ""}
 
 
-def run(start: str = "2000-01-01", end: str | None = None,
+def _run_items(source: Source, dataset: Dataset, registry: Registry, con: sqlite3.Connection | None,
+               start: str, end: str, today: pd.Timestamp, params: dict, *, default_end: bool) -> dict:
+    """Commit each discovered item independently, then advance a complete automatic window."""
+    from datahub.core.schema import REPORT_SYNC_DDL
+    from datahub.sources.retry import call_with_retry, classify_error
+
+    tables = list(dataset.tables)
+    result = {"table": "|".join(tables), "status": "ok", "rows": 0, "msg": "",
+              "tables": tables, "triggered_by": tables, "partial": [], "_called": True}
+    committed: dict[str, int] = {}
+    failures = []
+    automatic = start == DEFAULT_START and default_end and not params.get("info_code")
+    stage = "source"
+    try:
+        if start == DEFAULT_START:
+            start = min(end, str(today.date()))
+            if automatic and con is not None:
+                stage = "sync"
+                con.execute(REPORT_SYNC_DDL)
+                con.execute("INSERT OR IGNORE INTO report_sync VALUES (?, ?)", (source.id, start))
+                con.commit()
+                start = con.execute("SELECT window_start FROM report_sync WHERE source_id=?",
+                                    (source.id,)).fetchone()[0]
+            elif automatic and registry.targets[BUSINESS_TARGET].is_file():
+                with connection(registry.targets[BUSINESS_TARGET], readonly=True) as reader:
+                    if reader.execute("SELECT 1 FROM sqlite_master WHERE name='report_sync'").fetchone():
+                        saved = reader.execute("SELECT window_start FROM report_sync WHERE source_id=?",
+                                               (source.id,)).fetchone()
+                        if saved is not None:
+                            start = saved[0]
+        stage = "source"
+        items = call_with_retry(lambda: source.fetch(start=start, end=end, table=tables[0], **params))
+        parser = registry.resolve_parser(dataset.id, None, source.parser_id)
+        for item in items:
+            stage = "source"
+            try:
+                payload = call_with_retry(item.fetch)
+                stage = "data"
+                if con is None:
+                    pipeline.prepare(dataset, pipeline.Input(source.output, payload, parser=parser))
+                else:
+                    execution = pipeline.execute(dataset, con,
+                                                 pipeline.Input(source.output, payload, parser=parser),
+                                                 mode="commit")
+                    for table, count in execution.committed.items():
+                        committed[table] = committed.get(table, 0) + count
+            except Exception as exc:
+                if isinstance(exc, pipeline.IntakeError):
+                    stage = "data" if exc.stage == "write" else exc.stage
+                failures.append({"item": item.key, "stage": stage, "error": str(exc),
+                                 "kind": classify_error(exc.__cause__ or exc)})
+        if not failures and automatic and con is not None:
+            stage = "sync"
+            con.execute("UPDATE report_sync SET window_start=MAX(window_start, ?) WHERE source_id=?",
+                        (end, source.id))
+            con.commit()
+        result.update(status="dry" if con is None else ("ok" if items else "无新增"),
+                      items=len(items), window=[start, end])
+    except Exception as exc:
+        if con is not None:
+            con.rollback()
+        failures.append({"item": "", "stage": stage, "error": str(exc), "kind": classify_error(exc)})
+    if failures:
+        result.update(status="失败", stage=failures[0]["stage"],
+                      kind="transient" if all(failure["kind"] == "transient" for failure in failures)
+                      else "structural", msg="；".join(f'{failure["item"]} {failure["error"]}' for failure in failures))
+    result.update(committed=committed, rows=sum(committed.values()), item_failures=failures)
+    return result
+
+
+def run(start: str = DEFAULT_START, end: str | None = None,
         only: list[str] | None = None, dry_run: bool = False,
         force: bool = False,
         param_override: dict[str, str] | None = None,
@@ -195,6 +262,7 @@ def run(start: str = "2000-01-01", end: str | None = None,
     用途是限量验证：`--only shares_history --param max_codes=20` 只抓 20 只跑通链路，
     不改注册值。
     """
+    default_end = end is None
     end = end or str(pd.Timestamp.today().date())
     active_registry = registry if registry is not None else load_registry()
     schedules = list(active_registry.scheduled_sources())
@@ -208,24 +276,26 @@ def run(start: str = "2000-01-01", end: str | None = None,
 
             lines = []
             for table in unknown:
-                hint = hint_for(table)
+                hint = hint_for(table, registry=active_registry)
                 if hint:
                     lines.append(f"  {table!r} 是手工导入表。{hint}")
                 else:
                     lines.append(f"  {table!r} 不是已知表。当前同步计划覆盖：{sorted(known)}")
             raise ValueError("update --only 里有无法更新的表：\n" + "\n".join(lines))
         picked = [(source, dataset, schedule) for source, dataset, schedule in schedules
-                  if any(table in only for table in dataset.tables)]
+                  if any(table in only for table in (*dataset.tables, "|".join(dataset.tables)))]
         for _, dataset, schedule in picked:
             if schedule.frozen:
                 print(f"  [warn] {'|'.join(dataset.tables)} 标记为「有意停更」（frozen=True），仍按你的点名执行")
 
-    con = None if dry_run else (
-        connect() if registry is None else connect(active_registry.targets[BUSINESS_TARGET])
-    )
-    if con is not None:
+    path = active_registry.targets[BUSINESS_TARGET]
+    with bind_database(path):
+        con = None if dry_run else (connect() if registry is None else connect(path))
+    financial = any(plan.commit_policy == "tables" for _, _, plan in picked)
+    if con is not None and financial:
         con.executescript(DATA_DDL)
-        write.ensure_tables(con, sorted({table for _, dataset, _ in picked for table in dataset.tables}))
+        write.ensure_tables(con, sorted({table for _, dataset, plan in picked
+                                        if plan.commit_policy == "tables" for table in dataset.tables}))
 
     results = []
     today = (pd.Timestamp(today).normalize() if today
@@ -233,6 +303,14 @@ def run(start: str = "2000-01-01", end: str | None = None,
     for source, dataset, schedule in picked:
         tables = list(dataset.tables)
         table_group = "|".join(tables)
+        if schedule.commit_policy == "items":
+            with bind_database(path):
+                item_end = str(today.date()) if default_end else end
+                detail = _run_items(source, dataset, active_registry, con, start, item_end, today,
+                                    {**source.params, **(param_override or {})}, default_end=default_end)
+            results.append(detail)
+            print(f'  {table_group} {detail["status"]} {detail["msg"]}')
+            continue
 
         # **按该源全部表判断**：任一张"应到而未到"就调一次；全覆盖才跳过
         triggered: list[str] = list(tables)
@@ -254,10 +332,11 @@ def run(start: str = "2000-01-01", end: str | None = None,
             from datahub.sources.retry import call_with_retry
 
             _params = {**source.params, **(param_override or {})}
-            obj = call_with_retry(
-                lambda: source.fetch(start=start, end=end, table=tables[0], **_params),
-                on_retry=lambda n, exc: print(
-                    f"  {tables[0]:22s} 第 {n} 次重试（{type(exc).__name__}）"))
+            with bind_database(path):
+                obj = call_with_retry(
+                    lambda: source.fetch(start=start, end=end, table=tables[0], **_params),
+                    on_retry=lambda n, exc: print(
+                        f"  {tables[0]:22s} 第 {n} 次重试（{type(exc).__name__}）"))
 
             # 源合法地"今天没数据"会返回空表。
             #  **明确确认无新增**（`declares_unchanged`）→ `无新增` + 推进 sync_log；
@@ -294,8 +373,6 @@ def run(start: str = "2000-01-01", end: str | None = None,
             if dry_run:
                 results.append(_dry_report(source, schedule, tables, obj, triggered))
                 continue
-
-            from datahub import pipeline
 
             assert con is not None
             stage = "data"
@@ -353,7 +430,9 @@ def run(start: str = "2000-01-01", end: str | None = None,
                 with (MISSING_DIR / "update_failures.log").open("a", encoding="utf-8") as f:
                     f.write(f"[{pd.Timestamp.now():%Y-%m-%d %H:%M}] {table_group}\t{msg}\n")
 
-    if con is not None:
+    if con is not None and not financial:
+        con.close()
+    if con is not None and financial:
         # 收尾的元数据刷新是**独立单元**：数据早已提交，失败只影响"表清单/行数"的准确性。
         # 用 `stage="meta"` 单独报出来，不与数据失败混为一谈。
         try:
@@ -402,7 +481,9 @@ def backfill(table: str, *, chunk_calls: int = 10, registry: Registry | None = N
 
     from datahub.pipeline import Input, prepare
 
-    con = connect() if registry is None else connect(active_registry.targets[BUSINESS_TARGET])
+    path = active_registry.targets[BUSINESS_TARGET]
+    with bind_database(path):
+        con = connect() if registry is None else connect(path)
     con.executescript(DATA_DDL)
     ensure_metadata(con)                    # flush 里要写 sync_log，先保证表在
     written = [0]
@@ -441,8 +522,9 @@ def backfill(table: str, *, chunk_calls: int = 10, registry: Registry | None = N
 
     try:
         try:
-            rest = fetch(table=table, on_chunk=flush,
-                         chunk_calls=chunk_calls, **source.params, **kw)
+            with bind_database(path):
+                rest = fetch(table=table, on_chunk=flush,
+                             chunk_calls=chunk_calls, **source.params, **kw)
             flush(rest)                      # 收尾：最后不足一批的行
         except QuotaExhausted as exc:
             # 额度用完是确定性的：不再重试、也不让异常冒出去，
@@ -471,36 +553,11 @@ def backfill(table: str, *, chunk_calls: int = 10, registry: Registry | None = N
             print(f"  [warn] 收尾刷新失败（数据已逐批提交）：{type(exc).__name__}: {exc}")
         con.close()
 
-def run_source(source_id: str, *, target: str = BUSINESS_TARGET,
-               params: Mapping[str, Any] | None = None, dry_run: bool = False,
-               registry: Registry | None = None) -> pipeline.Execution:
-    """Fetch once and submit atomically to a bound target, using dataset differences."""
-    registry = registry if registry is not None else load_registry()
-    source = registry.sources.get(source_id)
-    if source is None:
-        raise intake.IntakeError("request", f"未知来源：{source_id}")
-    dataset = registry.datasets[source.dataset]
-    if target not in registry.targets or target not in dataset.targets:
-        raise intake.IntakeError("request", f"来源 {source_id} 的目标未绑定或不受支持：{target}")
-    if dataset.differences is None:
-        raise intake.IntakeError("request", f"数据集 {dataset.id} 未配置独立差异写入")
-    try:
-        payload = source.fetch(**(dict(source.params) | dict(params or {})))
-    except Exception as exc:
-        raise intake.IntakeError("fetch", str(exc)) from exc
-    return intake.submit(dataset.id, target, kind=source.output, content=payload,
-                         parser_id=source.parser_id, mode="preview" if dry_run else "commit",
-                         registry=registry)
-
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m datahub.sync")
     ap.add_argument("--start", default="2000-01-01", help="起始日期")
     ap.add_argument("--end", default=None, help="截止日期（默认今天）")
     ap.add_argument("--only", default=None, help="只更新这些表，逗号分隔")
-    ap.add_argument("--source", help="显式执行一个注册来源并按整批提交")
-    ap.add_argument("--target", help="显式执行时的数据集目标标识，默认 business")
-    ap.add_argument("--db", type=Path, help="显式执行时绑定的 SQLite 文件")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true", help="忽略频率判断，强制更新")
     ap.add_argument("--param", action="append", default=[], metavar="KEY=VALUE",
@@ -515,33 +572,10 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     params: dict[str, str] = {}
     for kv in a.param:
-        k, sep, v = kv.partition("=")
-        if not k or (a.source and (not k.strip() or not sep)):
+        k, _, v = kv.partition("=")
+        if not k:
             ap.error(f"--param 需要 KEY=VALUE，收到 {kv!r}")
         params[k.strip()] = v.strip()
-    if a.source:
-        if a.only is not None or a.backfill is not None:
-            ap.error("--source 不能与 --only 或 --backfill 同时使用")
-        if a.force or a.start != "2000-01-01" or a.end is not None:
-            ap.error("显式执行请用 --param 指定来源参数，日更范围和强制选项只适用于计划执行")
-        target = a.target or BUSINESS_TARGET
-        targets = {BUSINESS_TARGET: DB_PATH}
-        if a.db is not None:
-            targets[target] = a.db
-        registry = load_registry(targets=targets)
-        try:
-            result = run_source(a.source, target=target, params=params, dry_run=a.dry_run,
-                                registry=registry)
-        except intake.IntakeError as exc:
-            print(json.dumps({"source": a.source, "stage": exc.stage, "error": str(exc)},
-                             ensure_ascii=False))
-            return 2 if exc.stage == "request" else 1
-        print(json.dumps({"source": a.source, "stage": "preview" if a.dry_run else "commit",
-                          "changes": {table: len(frame) for table, frame in result.changes.items()},
-                          "committed": result.committed}, ensure_ascii=False))
-        return 0
-    if a.target is not None or a.db is not None:
-        ap.error("--target 和 --db 只能与 --source 一起使用")
     if a.backfill:
         print(backfill(a.backfill, chunk_calls=a.chunk_calls, max_calls=a.max_calls))
         return 0
@@ -551,7 +585,7 @@ def main(argv: list[str] | None = None) -> int:
              param_override=params or None)
     print("\n汇总：")
     print(df.groupby("status").size().to_string())
-    return 0
+    return int("item_failures" in df and any(bool(value) for value in df["item_failures"].dropna()))
 
 
 if __name__ == "__main__":

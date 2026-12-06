@@ -11,9 +11,27 @@ from __future__ import annotations
 import os
 import sqlite3
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from datahub import DB_PATH
+
+
+_bound_db: ContextVar[Path | None] = ContextVar("datahub_db", default=None)
+
+
+def database_path(path: Path | None = None) -> Path:
+    return Path(path or _bound_db.get() or DB_PATH)
+
+
+@contextmanager
+def bind_database(path: Path):
+    """Bind implicit connections in the current synchronous execution context."""
+    token = _bound_db.set(path)
+    try:
+        yield
+    finally:
+        _bound_db.reset(token)
 
 
 def connect(path: Path | None = None, timeout: float = 30.0, *,
@@ -26,7 +44,7 @@ def connect(path: Path | None = None, timeout: float = 30.0, *,
     测试模式（DATAHUB_TEST=1）下，默认库只读，显式指定其他库可写。
     """
     default = Path(DB_PATH).resolve()
-    target = Path(path).resolve() if path is not None else default
+    target = database_path(path).resolve()
     if readonly or (os.environ.get("DATAHUB_TEST") == "1" and target == default):
         con = sqlite3.connect(target.as_uri() + "?mode=ro", uri=True, timeout=timeout)
         con.row_factory = sqlite3.Row

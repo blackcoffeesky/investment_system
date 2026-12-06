@@ -55,7 +55,7 @@ def index(request: Request, only: str = "manual"):
     meta = metadata()
     registry = registration.load_registry()
     multi_sources: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
-    for source, dataset, _ in registry.scheduled_sources():
+    for source, dataset, _ in registry.scheduled_sources(financial_only=True):
         targets = dataset.tables
         if len(targets) > 1:
             for table in targets:

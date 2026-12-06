@@ -28,6 +28,12 @@ DataHub 编排金融表同步和独立导入，通过业务读端口提供查询
 四张手工表在零 `Source` 时可独立导入，VIX 可同时开放导入并参加自动同步。
 覆盖检查和 Web 查询注册结果时无需加载同步执行器。
 
+普通来源统一调用 `Source.fetch(start=start, end=end, table=Dataset.tables[0], **params)`。
+`table` 是首个目标表名，完整目标集合以 `Dataset.tables` 为准。日期参数是请求范围。
+使用哪个日期字段、边界是否包含以及抓取后是否再裁剪，由来源和数据集契约分别规定。
+提供方专用参数放在 `Source.params`。回填单独调用 `SyncPlan.backfill`，传入
+`table`、`on_chunk`、`chunk_calls` 和回填参数。
+
 ### pipeline.py、intake.py、sync.py 与 port.py
 
 ```text
@@ -88,7 +94,7 @@ pipeline 自己打开的连接会关闭。预览借用连接时只调用差异�
 
 ### 研报导入与查询
 
-注册表统一装配研报数据集、PDF 解析器与东方财富来源。来源执行前校验目标标识及库绑定，导入选项只展示已绑定目标的数据集。
+注册表统一装配研报数据集、PDF 解析器与东方财富来源。研报使用通用业务库绑定，调用方可以用 Registry 指向临时副本。
 `intake` 传入文件或字节及可选出处。解析在事务外完成，校验后分为原件、出处、解析版本和页面四张关系表。
 预览读取候选差异，提交在同一个 `BEGIN IMMEDIATE` 内重算差异并按外键顺序批写。
 研报使用数据集批写回调，提交由 pipeline 负责。失败回滚该次导入的全部变更。
@@ -98,15 +104,24 @@ pipeline 自己打开的连接会关闭。预览借用连接时只调用差异�
 按原件、解析器 ID 和版本匹配不可变的解析结果，再按物理页码查询。
 已有版本可以添加或修订出处，完全重复的请求提交零行，`no_text` 页随完整版本持久化。
 
-`sync.run_source()` 通过 `Source` 获取一份响应并提交给 `intake.submit()`，每次独立计算差异并整批提交。
-`sources/crawlers/eastmoney.py` 按报告 ID 构造 URL 并获取 PDF，标题、机构和日期来自显式参数。
-东方财富来源没有 `SyncPlan`。显式执行不推进日更同步记录。获取失败标记为 `fetch`，解析和写入沿用 pipeline 阶段。
+东方财富是追加在 31 条金融计划之后的逐件提交计划。按任一研报表点名均选中同一来源，
+例如 `python -m datahub.sync --only report_original`。
+来源按发布日期的闭区间分页，在个股、行业和策略三类中以报告 ID 去重，再逐份下载。
+计划的 `commit_policy` 为 `items` 时，发现结果是带报告 ID 和延迟获取函数的 `SyncItem` 列表。
+PDF 解析结果没有按金融日期裁剪。每篇通过 pipeline 原子提交四表，单篇失败收录报告 ID
+及阶段，其他篇继续处理。完整空窗口确认无新增。分页达到上限时整窗报失败
+并保留进度，可用 `--param max_pages=...` 提高单类上限。
+
+自动窗口进度存在 `report_sync.window_start`。首次用当天登记起点，之后从最后一次完整窗口的截止日重扫。
+任何发现、下载、解析或写入失败都会保留窗口起点。指定起止日期或用 `--param info_code=...`
+补抓时沿用同一来源和事务，保留自动窗口进度。研报不写金融 `sync_log`。
+研报表和窗口进度均排除在金融 metadata、健康扫描和 `/data` 金融表清单之外。
 
 ## 3. 子目录实现
 
 ### core/
 
-`conn.py` 管理 SQLite 连接、事务和测试默认库只读保护。`read.py` 和 `schema.py` 提供读取与结构契约。
+`conn.py` 管理 SQLite 连接、事务和测试默认库只读保护。同步入口按 Registry 绑定业务库，来源内部的隐式读连接继承该绑定。`read.py` 和 `schema.py` 提供读取与结构契约。
 `write.py` 的底层 writer 参与调用方事务。单值和宽表按日期写入，宽表只更新本次出现的列。
 长表按 `(code, date)`，公司静态表按代码，财务 EAV 按报告期与复合键写入并保留指标文本。
 金融表 metadata 由对应维护入口更新。DataPort 提供原频率读取和派生查询，面板可见日对齐由 adapter 装配。

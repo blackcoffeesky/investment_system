@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import sqlite3
 
-from datahub.core.schema import EAV_TABLES, migrate_data_tables, migrate_metadata
+from datahub.core.schema import EAV_TABLES, REPORT_STORAGE_TABLES, migrate_data_tables, migrate_metadata
 from datahub.core.read import LONG_SCHEMAS, STATIC_SCHEMAS
 
-INFRA_TABLES = ("metadata", "missing", "sync_log", "sqlite_sequence")
+INFRA_TABLES = ("metadata", "missing", "sync_log", "sqlite_sequence", *REPORT_STORAGE_TABLES)
 
 # 自动建表时的元信息提示（不写的话会按日频猜测，过期判断会误报）
 FREQ_HINT = {

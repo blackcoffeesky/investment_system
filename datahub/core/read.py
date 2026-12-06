@@ -18,12 +18,12 @@ from pathlib import Path
 
 import pandas as pd
 
-from datahub import DB_PATH
-from datahub.core.conn import connect, connection
+from datahub.core.conn import connect, connection, database_path
+from datahub.core.schema import REPORT_STORAGE_TABLES
 
 
 def _conn(path: Path | None = None) -> sqlite3.Connection:
-    p = Path(path or DB_PATH)
+    p = database_path(path)
     if not p.exists():
         raise FileNotFoundError(
             f"没有 datahub 数据库：{p}；先运行 python -m datahub.sync")
@@ -38,12 +38,13 @@ def tables(path: Path | None = None) -> list[str]:
     """
     with closing(_conn(path)) as con:
         rows = con.execute("SELECT name FROM metadata ORDER BY name").fetchall()
-    return [r["name"] for r in rows]
+    return [r["name"] for r in rows if r["name"] not in REPORT_STORAGE_TABLES]
 
 
 def metadata(path: Path | None = None) -> pd.DataFrame:
     with closing(_conn(path)) as con:
-        return pd.read_sql("SELECT * FROM metadata ORDER BY name", con)
+        rows = pd.read_sql("SELECT * FROM metadata ORDER BY name", con)
+        return rows.loc[~rows["name"].isin(REPORT_STORAGE_TABLES)].reset_index(drop=True)
 
 
 def kind_of(name: str, path: Path | None = None) -> str:
@@ -201,7 +202,7 @@ def read_long(table: str, *, start: str | None = None, end: str | None = None,
               codes: list[str] | None = None, columns: list[str] | None = None,
               path: Path | None = None) -> pd.DataFrame:
     """按条件读 long 表（不 pivot）。列：code, date, <字段…>。"""
-    p = Path(path or DB_PATH)
+    p = database_path(path)
     if not p.exists():
         raise FileNotFoundError(f"没有 datahub 数据库：{p}")
     cond, args = [], []
@@ -229,7 +230,7 @@ def read_long(table: str, *, start: str | None = None, end: str | None = None,
 def read_static(table: str, codes: list[str] | None = None,
                 path: Path | None = None) -> pd.DataFrame:
     """读 static 表（一个标的一行）。"""
-    p = Path(path or DB_PATH)
+    p = database_path(path)
     cond, args = "", []
     if codes:
         cond = f" WHERE code IN ({','.join('?' * len(codes))})"
@@ -250,7 +251,7 @@ def pivot(df: pd.DataFrame, value: str = "close", *, keep_missing: bool = False)
 
 def long_stats(table: str, path: Path | None = None) -> dict:
     """行数 / 标的数 / 日期范围——供 metadata 登记与 check 用。"""
-    p = Path(path or DB_PATH)
+    p = database_path(path)
     with sqlite3.connect(str(p), timeout=30) as con:
         row = con.execute(
             f'SELECT COUNT(*) n, COUNT(DISTINCT code) c, '
@@ -260,7 +261,7 @@ def long_stats(table: str, path: Path | None = None) -> dict:
 
 
 def static_stats(table: str, path: Path | None = None) -> dict:
-    p = Path(path or DB_PATH)
+    p = database_path(path)
     with sqlite3.connect(str(p), timeout=30) as con:
         n = con.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
     return {"n_rows": int(n)}

@@ -53,18 +53,18 @@ series = port.series_map(["market_cap"], end="2026-06-30", codes=["sh600000"])
 ## 研报导入、获取与查询
 
 ```powershell
-python -m datahub.intake research report.pdf --db reports.sqlite --load
-python -m datahub.sync --source eastmoney_research --target research --db reports.sqlite --param info_code=AP202612021832308713 --param "title=研报题名" --param "org=机构" --param date=2026-12-02
+python -m datahub.intake research report.pdf --load
+python -m datahub.sync --only report_original --start 2026-12-02 --end 2026-12-02 --param info_code=AP202612021832308713
 ```
 
 文件导入省略 `--load` 可预览。可用 `--source`、`--info-code` 等参数登记出处。
-显式来源执行用 `--dry-run` 预览。命令逐份执行，可用脚本遍历清单并继续处理其他报告。
+`sync --only report_original` 更新自动窗口，`--dry-run` 获取并验证但不写库。补抓可传发布日期范围和报告 ID。单篇失败后，同一批的其他报告继续处理。
 同一原件和解析版本可重用，手工登记同一东方财富出处时用来源名 `东方财富` 和相同报告 ID。
 
 ```python
 from datahub.port import DataPort
 
-report = DataPort("reports.sqlite").query_report("<SHA-256>", page=1)
+report = DataPort().query_report("<SHA-256>", page=1)
 ```
 
 也可按 `parser_id` 和 `parser_version` 筛选。

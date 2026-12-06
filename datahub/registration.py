@@ -13,7 +13,6 @@ import pandas as pd
 from datahub import DB_PATH
 
 BUSINESS_TARGET = "business"
-RESEARCH_TARGET = "research"
 
 
 @dataclass(frozen=True)
@@ -53,6 +52,13 @@ class SyncPlan:
     declares_unchanged: bool = False
     note: str = ""
     backfill: Callable[..., Any] | None = None
+    commit_policy: Literal["tables", "items"] = "tables"
+
+
+@dataclass(frozen=True)
+class SyncItem:
+    key: str
+    fetch: Callable[[], Any]
 
 
 @dataclass(frozen=True)
@@ -61,6 +67,7 @@ class Source:
     dataset: str
     method: str
     output: str
+    # Normal fetch receives start/end and table=Dataset.tables[0], plus provider params.
     fetch: Callable[..., Any]
     parser_id: str | None = None
     params: Mapping[str, Any] = field(default_factory=dict)
@@ -143,17 +150,20 @@ class Registry:
             raise ValueError("找不到唯一适用的解析器，请核对格式或指定 parser_id")
         return candidates[0]
 
-    def scheduled_sources(self) -> Iterable[tuple[Source, Dataset, SyncPlan]]:
+    def scheduled_sources(self, *, financial_only: bool = False) -> Iterable[tuple[Source, Dataset, SyncPlan]]:
         for plan in self.plans.values():
+            if financial_only and plan.commit_policy == "items":
+                continue
             source = self.sources[plan.source_id]
             yield source, self.datasets[source.dataset], plan
 
     def scheduled_tables(self, *, enabled_only: bool = False) -> set[str]:
-        return {table for _, dataset, plan in self.scheduled_sources()
+        return {table for _, dataset, plan in self.scheduled_sources(financial_only=True)
                 if plan.enabled or not enabled_only for table in dataset.tables}
 
     def manual_tables(self) -> set[str]:
-        return self.file_hints().keys() - self.scheduled_tables()
+        return self.file_hints().keys() - {table for _, dataset, _ in self.scheduled_sources()
+                                          for table in dataset.tables}
 
 
 _PLAN_ORDER = (
@@ -163,7 +173,7 @@ _PLAN_ORDER = (
     "cpi_yoy", "ppi_yoy", "pmi", "cn_money", "retail_sales", "retail_sales_mom",
     "industrial_yoy", "exports_yoy", "stock_market_cap", "gold_cpi_surprise",
     "etf_shares", "company", "stock_daily",
-    "adj_factor", "finances",
+    "adj_factor", "finances", "eastmoney_research",
 )
 
 
@@ -245,7 +255,11 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
         if (plan is not None and plan.backfill is not None
                 and (len(dataset.tables) != 1 or entry.output != "standard")):
             raise ValueError(f"计划来源 {entry.id} 的回填需要单表标准输入")
-        if plan is not None and not callable(dataset.write_table):
+        if plan is not None and plan.commit_policy == "items" and (
+            entry.output != "raw" or dataset.write is None or dataset.differences is None
+        ):
+            raise ValueError(f"计划来源 {entry.id} 缺少逐件原子导入契约")
+        if plan is not None and plan.commit_policy == "tables" and not callable(dataset.write_table):
             raise ValueError(f"计划来源 {entry.id} 缺少日更写入契约")
         if entry.output not in dataset.inputs:
             raise ValueError(f"源 {entry.id} 输出了数据集不支持的输入种类：{entry.output}")
@@ -256,11 +270,6 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
             continue
         raise ValueError(f"源 {entry.id} 的输出种类或解析器声明无效")
     return Registry(ds, src, ps, paths, plan_map)
-
-
-def research_registry(db: Path) -> Registry:
-    """Bind the explicit research database without changing the business target."""
-    return load_registry(targets={BUSINESS_TARGET: DB_PATH, RESEARCH_TARGET: db})
 
 
 def hint_for(table: str, *, registry: Registry | None = None) -> str | None:

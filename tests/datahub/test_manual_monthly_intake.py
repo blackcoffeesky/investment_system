@@ -121,7 +121,8 @@ def test_intake_options_follow_dataset_inputs_and_support_multi_table_csv():
         registry = load_registry(targets={"business": db})
         datasets = registry.intake_datasets()
         manual = {"cb_holdings", "gold_etf_holdings", "equity_fin_monthly", "insider_net"}
-        assert set(datasets) == manual | {"vix", "cn_money"}
+        assert set(datasets) == manual | {"vix", "cn_money", "research"}
+        assert registry.intake_formats(datasets["research"], "raw") == ("pdf",)
         assert not manual.intersection(source.dataset for source in registry.sources.values())
         assert registry.intake_dataset("wgc") == datasets["cb_holdings"]
         assert registry.intake_dataset("wgc_etf") == datasets["gold_etf_holdings"]

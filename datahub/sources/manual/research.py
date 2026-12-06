@@ -8,7 +8,7 @@ import pandas as pd
 from datahub.core.schema import REPORT_COLUMNS, REPORT_TABLES
 from datahub.core.write import write_reports
 from datahub.parsers.pdf_text import DocumentText, parse_pdf
-from datahub.registration import Dataset, IntakeOptions, Parser, RESEARCH_TARGET
+from datahub.registration import Dataset, IntakeOptions, Parser, BUSINESS_TARGET
 
 
 @dataclass(frozen=True)
@@ -92,7 +92,7 @@ def normalize(parsed: tuple[DocumentText, ReportSource | None]) -> dict[str, pd.
     }
 
 
-DATASET = Dataset("research", (RESEARCH_TARGET,), REPORT_TABLES, validate=normalize,
+DATASET = Dataset("research", (BUSINESS_TARGET,), REPORT_TABLES, validate=normalize,
                   differences=differences, write=write_reports, inputs=("raw",),
                   intake=IntakeOptions(("raw",)), daily_cutoff="none")
 PARSER = Parser("research_pdf", ("pdf",), DATASET.id, parse)

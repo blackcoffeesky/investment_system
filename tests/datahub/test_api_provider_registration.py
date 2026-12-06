@@ -7,15 +7,16 @@ from datahub.registration import load_registry
 
 def test_all_scheduled_api_sources_project_without_opening_unconfigured_intake():
     registry = load_registry()
-    scheduled = {source.id: (dataset, rule) for source, dataset, rule in registry.scheduled_sources()}
+    scheduled = {source.id: (dataset, rule) for source, dataset, rule in registry.scheduled_sources(financial_only=True)}
     assert len(scheduled) == 31
+    assert tuple(registry.plans) == (*scheduled, "eastmoney_research")
     assert all(dataset.validate and dataset.write_table for dataset, _ in scheduled.values())
     assert list(scheduled)[25:29] == [
         "gold_cpi_surprise", "etf_shares", "company", "stock_daily",
     ]
     assert all(key not in registry.sources for key in ("equity_fin_monthly", "insider_net"))
     assert set(registry.intake_datasets()) == {
-        "vix", "cn_money", "gold_etf_holdings", "cb_holdings", "equity_fin_monthly", "insider_net",
+        "vix", "cn_money", "gold_etf_holdings", "cb_holdings", "equity_fin_monthly", "insider_net", "research",
     }
 
 

@@ -241,11 +241,15 @@ class DataPort:
     # ---------------- 受控动作
     def run_update(self, start: str = "2000-01-01", end: str | None = None,
                    only: list[str] | None = None) -> UpdateReport:
+        from datahub import DB_PATH
+        from datahub.registration import BUSINESS_TARGET, load_registry
         from datahub.sync import run
 
         # 缓存失效不在这里做：面板缓存归 `service/panels.py::PanelService`，
         # 它按 `PRAGMA data_version` 发现自己库有新提交后清空（跨进程同样有效）。
-        df = run(start=start, end=end, only=only)
+        registry = (None if Path(self.db_path) == Path(DB_PATH) else
+                    load_registry(targets={BUSINESS_TARGET: self.db_path}))
+        df = run(start=start, end=end, only=only, registry=registry)
         # 空报告（没有任何源被选中 / 全部被过滤掉）不能炸：`df["status"]` 会 KeyError，
         # 而那个报错读起来像"源挂了"，实际是"这张表不归 update 管"。
         if df is None or len(df) == 0 or "status" not in df.columns:

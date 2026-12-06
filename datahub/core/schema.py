@@ -216,3 +216,11 @@ REPORT_COLUMNS = {
     "report_page": (*_REPORT_VERSION_KEY, "page_number", "text", "status"),
 }
 REPORT_TABLES = tuple(REPORT_COLUMNS)
+
+
+REPORT_STORAGE_TABLES = (*REPORT_TABLES, "report_sync")
+
+REPORT_SYNC_DDL = """CREATE TABLE IF NOT EXISTS report_sync (
+    source_id TEXT PRIMARY KEY NOT NULL,
+    window_start TEXT NOT NULL
+)"""
