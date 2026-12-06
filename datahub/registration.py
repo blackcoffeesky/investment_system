@@ -13,6 +13,7 @@ import pandas as pd
 from datahub import DB_PATH
 
 BUSINESS_TARGET = "business"
+RESEARCH_TARGET = "research"
 
 
 @dataclass(frozen=True)
@@ -182,12 +183,13 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
                   parsers: Iterable[Parser] | None = None,
                   plans: Iterable[SyncPlan] | None = None) -> Registry:
     """装配并校验数据集、目标库、源与解析器之间的引用。"""
-    from datahub.sources.manual import monthly, wgc
+    from datahub.sources.manual import monthly, research, wgc
 
     paths = {key: Path(path) for key, path in
              ({BUSINESS_TARGET: DB_PATH} if targets is None else targets).items()}
     declarations, default_plans = api_declarations() if datasets is None or sources is None else ((), ())
-    ds = _index((*wgc.DATASETS, *(d for d, _ in declarations), *monthly.DECLARATIONS)
+    documents = (research.DATASET,) if RESEARCH_TARGET in paths else ()
+    ds = _index((*documents, *wgc.DATASETS, *(d for d, _ in declarations), *monthly.DECLARATIONS)
                 if datasets is None else datasets)
     src = _index((s for _, s in declarations)
                  if sources is None else sources)
@@ -205,7 +207,7 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
         if set(plan_map) != set(_PLAN_ORDER):
             raise ValueError("同步计划与生产顺序清单不一致")
         plan_map = {key: plan_map[key] for key in _PLAN_ORDER}
-    ps = _index((parser for parser in wgc.PARSERS if parser.dataset in ds)
+    ps = _index((parser for parser in (*wgc.PARSERS, research.PARSER) if parser.dataset in ds)
                 if parsers is None else parsers)
     for entry in ds.values():
         if entry.daily_cutoff not in ("date", "none"):

@@ -53,10 +53,10 @@ series = port.series_map(["market_cap"], end="2026-06-30", codes=["sh600000"])
 ## 本地研报入库与查询
 
 ```powershell
-python -m datahub.research --db reports.sqlite import report.pdf --source eastmoney --info-code AP123 --title "研报题名" --org "机构" --date 2026-12-02 --url "https://data.eastmoney.com/report/info/AP123.html"
+python -m datahub.intake research report.pdf --db reports.sqlite --load --source eastmoney --info-code AP123 --title "研报题名" --org "机构" --date 2026-12-02 --url "https://data.eastmoney.com/report/info/AP123.html"
 python -m datahub.research --db reports.sqlite query "<SHA-256>" --page 1
 ```
 
-查询也可指定 `--parser-id` 和 `--parser-version`。八份原件的样本清单、复跑脚本与验收记录归在
-`history/archive/tasks/2026-12-06-pdf-text/`（本地任务归档）。
-复跑使用 `python history/archive/tasks/2026-12-06-pdf-text/replay.py "<语料根目录>" "<JSON 输出目录>"`。
+省略 `--load` 可预览。出处可省略。需要记录出处时，至少提供 `--source` 与 `--info-code`。
+查询也可指定 `--parser-id` 和 `--parser-version`。八份原件的同库结构对照和复跑脚本见
+`history/archive/tasks/2026-12-06-research-pipeline/`（本地任务归档）。

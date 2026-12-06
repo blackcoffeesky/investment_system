@@ -2,14 +2,14 @@
 
 ## 1. 模块职责与整体流程
 
-DataHub 编排金融表同步和独立导入，通过业务读端口提供查询和健康检查。研报有独立的文档入口和显式库路径。
+DataHub 编排金融表同步和独立导入，通过业务读端口提供查询和健康检查。研报通过统一导入入口写入显式绑定的文档库。
 
 ```text
 计划任务 / CLI → sync ─┐
 手工文件 / Web → intake ├─ registration → pipeline → core writer → 金融表 SQLite
                         ┘                                     ├→ core/read → DataPort
                                                               └→ check → 运维健康
-本地 PDF + 出处 → research → parsers/pdf_text → core/research → 指定 SQLite → 哈希查询
+本地 PDF + 可选出处 → intake → 研报 Dataset / PDF Parser → pipeline → core/research → SQLite
 ```
 
 ## 2. 根目录核心文件
@@ -86,16 +86,17 @@ pipeline 自己打开的连接会关闭。预览借用连接时只调用差异�
 - **来源直接返回空**时，仅在计划明确约定空响应确认无新增时推进同步记录，普通空响应留待下次重试。
 - **非空响应截窗后零行**仍按日更事务执行，若成功则记录零行并推进同步。这里的覆盖结果仍由实体表检查决定。
 
-### research.py
+### 研报导入与查询
 
-`import_report(db, pdf, source)` 先通过 `parse_pdf()` 解析，再把完整结果交给文档存储。
-调用方提供 `ReportSource` 和库路径。重复导入同一解析版本返回 `already_stored`，
-同时可以新增或更新出处。首次提交某版本返回 `stored`。
-`open_failed`、`partial` 和 `storage_failed` 分别表示无法打开、存在失败页面和数据库写入或提交失败。
-失败结果可用于诊断和重跑，查询只返回已经完整提交的版本。
+显式绑定 `research` 目标库后，注册表装配研报数据集和 PDF 解析器。
+`intake` 传入文件或字节及可选出处。解析在事务外完成，校验后分为原件、出处、解析版本和页面四张关系表。
+预览读取候选差异，提交在同一个 `BEGIN IMMEDIATE` 内重算差异并按外键顺序批写。
+研报使用数据集批写回调，提交由 pipeline 负责。失败回滚该次导入的全部变更。
 
-文档使用原件、来源和解析版本三个身份。注册表现有的来源和解析器映射可供后续下载接入，
-当前入口直接调用解析器；金融 pipeline 的目标表 DataFrame、差异和日更日期规则适用于金融表。
+解析失败标记为 `parse`，错误保留 `open_failed` 或 `partial` 及失败页信息。数据库写入和提交失败标记为 `write`。
+`research.py` 提供查询命令。存储层使用专用 SQL，按 SHA-256 找原件，按原件、来源和报告标识关联出处，
+按原件、解析器 ID 和版本匹配不可变的解析结果，再按物理页码查询。
+已有版本可以添加或修订出处，完全重复的请求提交零行，`no_text` 页随完整版本持久化。
 
 ## 3. 子目录实现
 
