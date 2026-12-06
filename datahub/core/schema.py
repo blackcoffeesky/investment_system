@@ -179,3 +179,40 @@ def migrate_data_tables(con: sqlite3.Connection, *, commit: bool = True) -> list
 
 
 INDEX_DDL = 'CREATE INDEX IF NOT EXISTS "idx_{name}_date" ON "{name}"(date);'
+
+
+REPORT_SCHEMA_STATEMENTS = (
+    """CREATE TABLE IF NOT EXISTS report_original (
+        sha256 TEXT PRIMARY KEY NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS report_source (
+        sha256 TEXT NOT NULL REFERENCES report_original(sha256),
+        source TEXT NOT NULL, info_code TEXT NOT NULL, title TEXT NOT NULL,
+        org TEXT NOT NULL, date TEXT NOT NULL, url TEXT NOT NULL,
+        PRIMARY KEY (sha256, source, info_code)
+    )""",
+    """CREATE TABLE IF NOT EXISTS report_parse (
+        sha256 TEXT NOT NULL REFERENCES report_original(sha256),
+        parser_id TEXT NOT NULL, parser_version TEXT NOT NULL,
+        page_count INTEGER NOT NULL CHECK (page_count > 0),
+        PRIMARY KEY (sha256, parser_id, parser_version)
+    )""",
+    """CREATE TABLE IF NOT EXISTS report_page (
+        sha256 TEXT NOT NULL, parser_id TEXT NOT NULL, parser_version TEXT NOT NULL,
+        page_number INTEGER NOT NULL CHECK (page_number > 0),
+        text TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('text','no_text')),
+        PRIMARY KEY (sha256, parser_id, parser_version, page_number),
+        FOREIGN KEY (sha256, parser_id, parser_version)
+            REFERENCES report_parse(sha256, parser_id, parser_version)
+    )""",
+)
+
+
+_REPORT_VERSION_KEY = ("sha256", "parser_id", "parser_version")
+REPORT_COLUMNS = {
+    "report_original": ("sha256",),
+    "report_source": ("sha256", "source", "info_code", "title", "org", "date", "url"),
+    "report_parse": (*_REPORT_VERSION_KEY, "page_count"),
+    "report_page": (*_REPORT_VERSION_KEY, "page_number", "text", "status"),
+}
+REPORT_TABLES = tuple(REPORT_COLUMNS)

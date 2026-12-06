@@ -50,28 +50,21 @@ table = port.read("vix", start="2026-01-01")
 series = port.series_map(["market_cap"], end="2026-06-30", codes=["sh600000"])
 ```
 
-## 本地研报入库与查询
+## 研报导入、获取与查询
 
 ```powershell
-python -m datahub.intake research report.pdf --db reports.sqlite --load --source 东方财富 --info-code AP202612021832308713 --title "研报题名" --org "机构" --date 2026-12-02 --url "https://data.eastmoney.com/report/info/AP202612021832308713.html"
-python -m datahub.research --db reports.sqlite query "<SHA-256>" --page 1
+python -m datahub.intake research report.pdf --db reports.sqlite --load
+python -m datahub.sync --source eastmoney_research --target research --db reports.sqlite --param info_code=AP202612021832308713 --param "title=研报题名" --param "org=机构" --param date=2026-12-02
 ```
 
-省略 `--load` 可预览。出处可省略。需要记录出处时，至少提供 `--source` 与 `--info-code`。
-查询也可指定 `--parser-id` 和 `--parser-version`。八份原件的同库结构对照和复跑脚本见
-`history/archive/tasks/2026-12-06-research-pipeline/`（本地任务归档）。
-## 从东方财富按小批清单获取
+文件导入省略 `--load` 可预览。可用 `--source`、`--info-code` 等参数登记出处。
+显式来源执行用 `--dry-run` 预览。命令逐份执行，可用脚本遍历清单并继续处理其他报告。
+同一原件和解析版本可重用，手工登记同一东方财富出处时用来源名 `东方财富` 和相同报告 ID。
 
-清单是 1 至 20 项的 JSON 数组。每项填写采集清单中的 `info_code`、`title`、`org` 和 `date`。
+```python
+from datahub.port import DataPort
 
-```json
-[{"info_code":"AP202612021832308713","title":"研报题名","org":"机构","date":"2026-12-02"}]
+report = DataPort("reports.sqlite").query_report("<SHA-256>", page=1)
 ```
 
-```powershell
-python -m datahub.research_fetch --db reports.sqlite --manifest reports.json
-python -m datahub.research_fetch --db reports.sqlite --manifest reports.json --load
-```
-
-逐份输出 JSON 结果。添加 `--load` 后，每份完整研报单独提交。出现失败时继续处理其余项，命令返回 1。
-可重跑原清单，已保存的原件和解析版本自动复用。手工导入同一东方财富出处时，使用 `--source 东方财富` 和相同的 `--info-code` 可复用出处记录。
+也可按 `parser_id` 和 `parser_version` 筛选。

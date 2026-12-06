@@ -19,7 +19,7 @@ from pathlib import Path
 import pandas as pd
 
 from datahub import DB_PATH
-from datahub.core.conn import connect
+from datahub.core.conn import connect, connection
 
 
 def _conn(path: Path | None = None) -> sqlite3.Connection:
@@ -264,3 +264,37 @@ def static_stats(table: str, path: Path | None = None) -> dict:
     with sqlite3.connect(str(p), timeout=30) as con:
         n = con.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
     return {"n_rows": int(n)}
+
+
+def query_report(db: Path, sha256: str, *, parser_id: str | None = None,
+                 parser_version: str | None = None, page: int | None = None) -> dict | None:
+    """Read an original and committed versions in a single SQLite snapshot."""
+    if page is not None and page < 1:
+        raise ValueError("page numbers start at 1")
+    if not db.is_file():
+        return None
+    with connection(db, readonly=True) as con:
+        con.execute("BEGIN")
+        if con.execute("SELECT name FROM sqlite_master WHERE name='report_original'").fetchone() is None:
+            return None
+        if con.execute("SELECT 1 FROM report_original WHERE sha256=?", (sha256,)).fetchone() is None:
+            return None
+        sources = con.execute(
+            """SELECT source, info_code, title, org, date, url FROM report_source
+               WHERE sha256=? ORDER BY source, info_code""", (sha256,))
+        versions = con.execute(
+            """SELECT parser_id, parser_version, page_count FROM report_parse WHERE sha256=?
+               AND (? IS NULL OR parser_id=?) AND (? IS NULL OR parser_version=?)
+               ORDER BY parser_id, parser_version""",
+            (sha256, parser_id, parser_id, parser_version, parser_version),
+        )
+        results = []
+        for version in versions:
+            pages = con.execute(
+                """SELECT page_number, text, status FROM report_page
+                   WHERE sha256=? AND parser_id=? AND parser_version=?
+                   AND (? IS NULL OR page_number=?) ORDER BY page_number""",
+                (sha256, version["parser_id"], version["parser_version"], page, page),
+            )
+            results.append({**dict(version), "pages": [dict(row) for row in pages]})
+        return {"sha256": sha256, "sources": [dict(row) for row in sources], "results": results}

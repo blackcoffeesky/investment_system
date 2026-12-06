@@ -8,7 +8,7 @@ import sys
 
 import pandas as pd
 
-from datahub.core.schema import DATA_SCHEMA_STATEMENTS
+from datahub.core.schema import DATA_SCHEMA_STATEMENTS, REPORT_COLUMNS, REPORT_SCHEMA_STATEMENTS
 from datahub.core.read import (LONG_SCHEMAS, STATIC_SCHEMAS, _long_columns,
                              _static_columns)
 
@@ -240,3 +240,21 @@ def write_holdings(con: sqlite3.Connection, changes: dict[str, pd.DataFrame], *,
     ensure_metadata(con, commit=False)
     refresh_metadata(con, commit=False)
     return {table: count}
+
+
+def write_reports(con: sqlite3.Connection, changes: dict[str, pd.DataFrame]) -> dict[str, int]:
+    """Write related rows in foreign-key order within the caller's transaction."""
+    for statement in REPORT_SCHEMA_STATEMENTS:
+        con.execute(statement)
+    counts = {}
+    for table, columns in REPORT_COLUMNS.items():
+        frame = changes[table]
+        if frame.empty:
+            continue
+        placeholders = ", ".join("?" for _ in columns)
+        sql = f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({placeholders})"
+        if table == "report_source":
+            sql += """ ON CONFLICT (sha256, source, info_code) DO UPDATE SET
+                       title=excluded.title, org=excluded.org, date=excluded.date, url=excluded.url"""
+        counts[table] = con.executemany(sql, frame[list(columns)].itertuples(index=False, name=None)).rowcount
+    return counts

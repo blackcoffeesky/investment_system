@@ -92,6 +92,14 @@ class DataPort:
 
         return read_many(names, start=start, end=end, path=Path(self.db_path))
 
+    def query_report(self, sha256: str, *, parser_id: str | None = None,
+                     parser_version: str | None = None, page: int | None = None) -> dict | None:
+        """读取绑定库中的报告及已提交的解析版本。"""
+        from datahub.core.read import query_report
+
+        return query_report(Path(self.db_path), sha256, parser_id=parser_id,
+                            parser_version=parser_version, page=page)
+
     def series_map(self, names: list[str], *,
                    start: str | None = None, end: str | None = None,
                    codes: list[str] | None = None) -> dict[str, pd.Series]:

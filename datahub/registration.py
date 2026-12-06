@@ -74,10 +74,12 @@ def provider_source(source_id: str, tables: tuple[str, ...], fetch: Callable[...
                            params={} if params is None else params)
 
 
-def api_declarations() -> tuple[tuple[tuple[Dataset, Source], ...], tuple[SyncPlan, ...]]:
+def source_declarations() -> tuple[tuple[tuple[Dataset, Source], ...], tuple[SyncPlan, ...]]:
     from datahub.sources.api import akshare, ashare, cftc, fred, fuyao, world_tension, xaus
 
-    providers = (fred, akshare, ashare, fuyao, cftc, world_tension, xaus)
+    from datahub.sources.crawlers import eastmoney
+
+    providers = (fred, akshare, ashare, fuyao, cftc, world_tension, xaus, eastmoney)
     return (tuple(entry for provider in providers for entry in provider.DECLARATIONS),
             tuple(plan for provider in providers for plan in provider.PLANS))
 
@@ -100,7 +102,7 @@ class Registry:
 
     def intake_datasets(self) -> dict[str, Dataset]:
         return {key: dataset for key, dataset in self.datasets.items()
-                if dataset.intake is not None}
+                if dataset.intake is not None and any(target in self.targets for target in dataset.targets)}
 
     def intake_dataset(self, key: str) -> Dataset | None:
         datasets = self.intake_datasets()
@@ -183,18 +185,14 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
                   parsers: Iterable[Parser] | None = None,
                   plans: Iterable[SyncPlan] | None = None) -> Registry:
     """装配并校验数据集、目标库、源与解析器之间的引用。"""
-    from datahub.sources.api import eastmoney_research
     from datahub.sources.manual import monthly, research, wgc
 
     paths = {key: Path(path) for key, path in
              ({BUSINESS_TARGET: DB_PATH} if targets is None else targets).items()}
-    declarations, default_plans = api_declarations() if datasets is None or sources is None else ((), ())
-    documents = (research.DATASET,) if RESEARCH_TARGET in paths else ()
-    ds = _index((*documents, *wgc.DATASETS, *(d for d, _ in declarations), *monthly.DECLARATIONS)
+    declarations, default_plans = source_declarations() if datasets is None or sources is None else ((), ())
+    ds = _index((*wgc.DATASETS, *(d for d, _ in declarations), *monthly.DECLARATIONS)
                 if datasets is None else datasets)
-    document_sources = ((eastmoney_research.DECLARATION,)
-                        if RESEARCH_TARGET in paths and research.DATASET.id in ds else ())
-    src = _index((*(s for _, s in declarations), *document_sources)
+    src = _index((s for _, s in declarations)
                  if sources is None else sources)
     production_plans = sources is None and plans is None
     plan_map: dict[str, SyncPlan] = {}
@@ -215,7 +213,7 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
     for entry in ds.values():
         if entry.daily_cutoff not in ("date", "none"):
             raise ValueError(f"数据集 {entry.id} 的截止日规则无效")
-        if not entry.targets or set(entry.targets) - paths.keys():
+        if not entry.targets or any(not target for target in entry.targets):
             raise ValueError(f"数据集 {entry.id} 引用了未知目标")
         writer = entry.write_table or entry.write
         handlers = (entry.validate, writer)

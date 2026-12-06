@@ -9,7 +9,7 @@ DataHub 编排金融表同步和独立导入，通过业务读端口提供查询
 手工文件 / Web → intake ├─ registration → pipeline → core writer → 金融表 SQLite
                         ┘                                     ├→ core/read → DataPort
                                                               └→ check → 运维健康
-本地 PDF / 显式来源获取 → intake → 研报 Dataset / PDF Parser → pipeline → core/research → SQLite
+本地 PDF / 显式来源获取 → intake → 研报 Dataset / PDF Parser → pipeline → core/write → SQLite → core/read → DataPort
 ```
 
 ## 2. 根目录核心文件
@@ -88,20 +88,19 @@ pipeline 自己打开的连接会关闭。预览借用连接时只调用差异�
 
 ### 研报导入与查询
 
-显式绑定 `research` 目标库后，注册表装配研报数据集和 PDF 解析器。
+注册表统一装配研报数据集、PDF 解析器与东方财富来源。来源执行前校验目标标识及库绑定，导入选项只展示已绑定目标的数据集。
 `intake` 传入文件或字节及可选出处。解析在事务外完成，校验后分为原件、出处、解析版本和页面四张关系表。
 预览读取候选差异，提交在同一个 `BEGIN IMMEDIATE` 内重算差异并按外键顺序批写。
 研报使用数据集批写回调，提交由 pipeline 负责。失败回滚该次导入的全部变更。
 
 解析失败标记为 `parse`，错误保留 `open_failed` 或 `partial` 及失败页信息。数据库写入和提交失败标记为 `write`。
-`research.py` 提供查询命令。存储层使用专用 SQL，按 SHA-256 找原件，按原件、来源和报告标识关联出处，
+查询经 `DataPort.query_report()` 使用绑定库。存储层使用专用 SQL，按 SHA-256 找原件，按原件、来源和报告标识关联出处，
 按原件、解析器 ID 和版本匹配不可变的解析结果，再按物理页码查询。
 已有版本可以添加或修订出处，完全重复的请求提交零行，`no_text` 页随完整版本持久化。
 
-`research_fetch.py` 从小批清单读取报告 ID、标题、机构和发布日期，通过注册的 `eastmoney_research` 来源下载。
-`sources/api/eastmoney_research.py` 根据 ID 构造报告页及 PDF 地址，获取 PDF 字节后交给同一个注册 parser。
-该来源在研报目标库绑定时装配，供显式执行。每份报告独立预览或原子提交，
-获取错误标记为 `fetch`，解析和写入沿用 pipeline 阶段。
+`sync.run_source()` 通过 `Source` 获取一份响应并提交给 `intake.submit()`，每次独立计算差异并整批提交。
+`sources/crawlers/eastmoney.py` 按报告 ID 构造 URL 并获取 PDF，标题、机构和日期来自显式参数。
+东方财富来源没有 `SyncPlan`。显式执行不推进日更同步记录。获取失败标记为 `fetch`，解析和写入沿用 pipeline 阶段。
 
 ## 3. 子目录实现
 
@@ -113,7 +112,7 @@ pipeline 自己打开的连接会关闭。预览借用连接时只调用差异�
 金融表 metadata 由对应维护入口更新。DataPort 提供原频率读取和派生查询，面板可见日对齐由 adapter 装配。
 派生字段与参数以 `derive.DERIVED` 为准。
 
-`core/research.py` 管理文档存储。原件文件仍由语料目录持有，数据库登记身份与文本产物。
+`schema.py` 定义研报四表，`write.py` 按依赖顺序批写，`read.py` 提供只读快照查询。研报数据集声明维护差异规则。原件文件仍由语料目录持有，数据库登记身份与文本产物。
 
 | 表 | 业务键与含义 |
 |---|---|

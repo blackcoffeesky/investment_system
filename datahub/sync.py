@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
+import json
+from pathlib import Path
 import sqlite3
+from typing import Any
 
 import pandas as pd
 
-from datahub import ROOT
+from datahub import DB_PATH, ROOT, intake, pipeline
 from datahub.core.conn import connect
 from datahub.core.schema import DATA_DDL
 from datahub.core import write
@@ -467,11 +471,36 @@ def backfill(table: str, *, chunk_calls: int = 10, registry: Registry | None = N
             print(f"  [warn] 收尾刷新失败（数据已逐批提交）：{type(exc).__name__}: {exc}")
         con.close()
 
+def run_source(source_id: str, *, target: str = BUSINESS_TARGET,
+               params: Mapping[str, Any] | None = None, dry_run: bool = False,
+               registry: Registry | None = None) -> pipeline.Execution:
+    """Fetch once and submit atomically to a bound target, using dataset differences."""
+    registry = registry if registry is not None else load_registry()
+    source = registry.sources.get(source_id)
+    if source is None:
+        raise intake.IntakeError("request", f"未知来源：{source_id}")
+    dataset = registry.datasets[source.dataset]
+    if target not in registry.targets or target not in dataset.targets:
+        raise intake.IntakeError("request", f"来源 {source_id} 的目标未绑定或不受支持：{target}")
+    if dataset.differences is None:
+        raise intake.IntakeError("request", f"数据集 {dataset.id} 未配置独立差异写入")
+    try:
+        payload = source.fetch(**(dict(source.params) | dict(params or {})))
+    except Exception as exc:
+        raise intake.IntakeError("fetch", str(exc)) from exc
+    return intake.submit(dataset.id, target, kind=source.output, content=payload,
+                         parser_id=source.parser_id, mode="preview" if dry_run else "commit",
+                         registry=registry)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m datahub.sync")
     ap.add_argument("--start", default="2000-01-01", help="起始日期")
     ap.add_argument("--end", default=None, help="截止日期（默认今天）")
     ap.add_argument("--only", default=None, help="只更新这些表，逗号分隔")
+    ap.add_argument("--source", help="显式执行一个注册来源并按整批提交")
+    ap.add_argument("--target", help="显式执行时的数据集目标标识，默认 business")
+    ap.add_argument("--db", type=Path, help="显式执行时绑定的 SQLite 文件")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true", help="忽略频率判断，强制更新")
     ap.add_argument("--param", action="append", default=[], metavar="KEY=VALUE",
@@ -486,10 +515,33 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     params: dict[str, str] = {}
     for kv in a.param:
-        k, _, v = kv.partition("=")
-        if not k:
+        k, sep, v = kv.partition("=")
+        if not k or (a.source and (not k.strip() or not sep)):
             ap.error(f"--param 需要 KEY=VALUE，收到 {kv!r}")
         params[k.strip()] = v.strip()
+    if a.source:
+        if a.only is not None or a.backfill is not None:
+            ap.error("--source 不能与 --only 或 --backfill 同时使用")
+        if a.force or a.start != "2000-01-01" or a.end is not None:
+            ap.error("显式执行请用 --param 指定来源参数，日更范围和强制选项只适用于计划执行")
+        target = a.target or BUSINESS_TARGET
+        targets = {BUSINESS_TARGET: DB_PATH}
+        if a.db is not None:
+            targets[target] = a.db
+        registry = load_registry(targets=targets)
+        try:
+            result = run_source(a.source, target=target, params=params, dry_run=a.dry_run,
+                                registry=registry)
+        except intake.IntakeError as exc:
+            print(json.dumps({"source": a.source, "stage": exc.stage, "error": str(exc)},
+                             ensure_ascii=False))
+            return 2 if exc.stage == "request" else 1
+        print(json.dumps({"source": a.source, "stage": "preview" if a.dry_run else "commit",
+                          "changes": {table: len(frame) for table, frame in result.changes.items()},
+                          "committed": result.committed}, ensure_ascii=False))
+        return 0
+    if a.target is not None or a.db is not None:
+        ap.error("--target 和 --db 只能与 --source 一起使用")
     if a.backfill:
         print(backfill(a.backfill, chunk_calls=a.chunk_calls, max_calls=a.max_calls))
         return 0

@@ -10,8 +10,7 @@ from typing import Any, Literal
 import pandas as pd
 
 from datahub import ROOT, pipeline, registration
-from datahub.core.research import ReportSource
-from datahub.sources.manual.research import PdfInput
+from datahub.sources.manual.research import PdfInput, ReportSource
 from datahub.pipeline import IntakeError as IntakeError
 from datahub.registration import Dataset, Registry
 

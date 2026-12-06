@@ -3,9 +3,8 @@ import re
 
 import requests
 
-from datahub.core.research import ReportSource
 from datahub.registration import Source
-from datahub.sources.manual.research import DATASET, PARSER, PdfInput
+from datahub.sources.manual.research import DATASET, PARSER, PdfInput, ReportSource
 
 SOURCE_NAME = "东方财富"
 MAX_PDF_BYTES = 30 * 1024 * 1024
@@ -18,8 +17,10 @@ def report_source(info_code: str, *, title: str = "", org: str = "", date: str =
     return ReportSource(SOURCE_NAME, info_code, title, org, date, url)
 
 
-def fetch(source: ReportSource) -> PdfInput:
-    origin = report_source(source.info_code, title=source.title, org=source.org, date=source.date)
+def fetch(*, info_code: str, title: str, org: str, date: str) -> PdfInput:
+    origin = report_source(info_code, title=title, org=org, date=date)
+    if not all(value.strip() for value in (title, org, date)):
+        raise ValueError("须提供研报标题、机构和发布日期")
     url = f"https://pdf.dfcfw.com/pdf/H3_{origin.info_code}_1.pdf"
     headers = {"Referer": origin.url, "Accept": "application/pdf", "User-Agent": "Mozilla/5.0"}
     payload = bytearray()
@@ -36,4 +37,6 @@ def fetch(source: ReportSource) -> PdfInput:
     return PdfInput(bytes(payload), origin)
 
 
-DECLARATION = Source("eastmoney_research", DATASET.id, "web", "raw", fetch, parser_id=PARSER.id)
+DECLARATIONS = ((DATASET, Source("eastmoney_research", DATASET.id, "web", "raw",
+                                 fetch, parser_id=PARSER.id)),)
+PLANS = ()

@@ -6,7 +6,8 @@ from unittest.mock import patch
 import sqlite3
 
 from datahub.core import conn
-from datahub.core.research import ReportSource, query_report
+from datahub.port import DataPort
+from datahub.sources.manual.research import ReportSource
 from datahub import intake, pipeline, registration
 from datahub.parsers.pdf_text import parse_pdf
 from datahub.sources.manual.research import PdfInput
@@ -52,9 +53,13 @@ def test_research_identity_origins_versions_and_page_query():
         upgraded = replace(parse_pdf(renamed), parser_version="next")
         with patch("datahub.sources.manual.research.parse_pdf", return_value=upgraded):
             assert _submit(db, renamed).committed == {"report_parse": 1, "report_page": 3}
-        found = query_report(db, digest)
+        updated = replace(other, title="Revised title")
+        assert _submit(db, renamed, updated).committed == {"report_source": 1}
+        found = DataPort(db).query_report(digest)
+        assert found is not None
+        assert {item["title"] for item in found["sources"]} == {"Title", "Revised title"}
         assert len(found["sources"]) == 2 and len(found["results"]) == 2
-        selected = query_report(db, digest, parser_version=upgraded.parser_version, page=2)
+        selected = DataPort(db).query_report(digest, parser_version=upgraded.parser_version, page=2)
         assert selected["results"] == [{
             "parser_id": upgraded.parser_id, "parser_version": "next", "page_count": 3,
             "pages": [{"page_number": 2, "text": "", "status": "no_text"}],
@@ -69,7 +74,7 @@ def test_research_failures_leave_no_partial_version_or_source():
 
         def commit(self):
             assert self.execute("SELECT COUNT(*) FROM report_page").fetchone()[0] == 3
-            assert query_report(db, digest) is None
+            assert DataPort(db).query_report(digest) is None
             self.rejected = True
             raise sqlite3.OperationalError("fixture commit refused")
 
@@ -81,7 +86,7 @@ def test_research_failures_leave_no_partial_version_or_source():
             failed = _failure(db, payload)
         assert failed.stage == "parse" and "partial" in str(failed) and "page 1" in str(failed)
         digest = hashlib.sha256(payload).hexdigest()
-        assert query_report(db, digest) is None
+        assert DataPort(db).query_report(digest) is None
         rejected = sqlite3.connect(db, factory=RejectCommit)
         connect = conn.connect
 
@@ -91,9 +96,9 @@ def test_research_failures_leave_no_partial_version_or_source():
         with patch.object(pipeline, "connect", side_effect=fail_writer):
             result = _failure(db, payload)
         assert rejected.rejected and result.stage == "write"
-        assert "fixture commit refused" in str(result) and query_report(db, digest) is None
+        assert "fixture commit refused" in str(result) and DataPort(db).query_report(digest) is None
         assert _submit(db, payload).written_rows == 6
-        before = query_report(db, digest)
+        before = DataPort(db).query_report(digest)
         with conn.transaction(db) as con:
             con.execute("""CREATE TRIGGER reject_page BEFORE INSERT ON report_page
                            WHEN NEW.page_number=2 BEGIN
@@ -102,7 +107,7 @@ def test_research_failures_leave_no_partial_version_or_source():
         with patch("datahub.sources.manual.research.parse_pdf", return_value=upgraded):
             failed = _failure(db, payload, replace(SOURCE, source="other"))
             assert failed.stage == "write" and "fixture page write failed" in str(failed)
-            assert query_report(db, digest) == before
+            assert DataPort(db).query_report(digest) == before
             with conn.transaction(db) as con:
                 con.execute("DROP TRIGGER reject_page")
             assert _submit(db, payload, replace(SOURCE, source="other")).written_rows == 5
@@ -116,5 +121,5 @@ def test_research_file_cli_without_source():
         args = ["research", str(pdf), "--db", str(db)]
         assert intake.main(args) == 0 and not db.exists()
         assert intake.main([*args, "--load"]) == 0
-        found = query_report(db, hashlib.sha256(pdf.read_bytes()).hexdigest())
+        found = DataPort(db).query_report(hashlib.sha256(pdf.read_bytes()).hexdigest())
         assert found is not None and found["sources"] == []

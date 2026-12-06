@@ -1,12 +1,54 @@
 """Research PDF dataset and its raw input adapter."""
 from dataclasses import astuple, dataclass
 from pathlib import Path
+import sqlite3
 
 import pandas as pd
 
-from datahub.core.research import TABLES, ReportSource, differences, write_reports
+from datahub.core.schema import REPORT_COLUMNS, REPORT_TABLES
+from datahub.core.write import write_reports
 from datahub.parsers.pdf_text import DocumentText, parse_pdf
 from datahub.registration import Dataset, IntakeOptions, Parser, RESEARCH_TARGET
+
+
+@dataclass(frozen=True)
+class ReportSource:
+    source: str
+    info_code: str
+    title: str
+    org: str
+    date: str
+    url: str
+
+
+_KEYS = {
+    "report_original": ("sha256",),
+    "report_source": ("sha256", "source", "info_code"),
+    "report_parse": ("sha256", "parser_id", "parser_version"),
+}
+
+
+def differences(con: sqlite3.Connection | None,
+                frames: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
+    if con is None:
+        return frames
+    existing = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    changes = frames.copy()
+    for table, keys in _KEYS.items():
+        frame = frames[table]
+        if frame.empty or table not in existing:
+            continue
+        row = tuple(frame.iloc[0][key] for key in keys)
+        where = " AND ".join(f"{key}=?" for key in keys)
+        columns = REPORT_COLUMNS[table]
+        previous = con.execute(f"SELECT {', '.join(columns)} FROM {table} WHERE {where}", row).fetchone()
+        if previous is not None and (
+            table != "report_source" or tuple(previous) == tuple(frame.iloc[0])
+        ):
+            changes[table] = frame.iloc[:0]
+    if changes["report_parse"].empty:
+        changes["report_page"] = frames["report_page"].iloc[:0]
+    return changes
 
 
 @dataclass(frozen=True)
@@ -36,21 +78,21 @@ def normalize(parsed: tuple[DocumentText, ReportSource | None]) -> dict[str, pd.
         raise ValueError("出处须提供 source 和 info_code")
     key = (result.sha256, result.parser_id, result.parser_version)
     return {
-        "report_original": pd.DataFrame([key[:1]], columns=["sha256"]),
+        "report_original": pd.DataFrame([key[:1]], columns=REPORT_COLUMNS["report_original"]),
         "report_source": pd.DataFrame(
             [(result.sha256, *astuple(source))] if source is not None else [],
-            columns=["sha256", "source", "info_code", "title", "org", "date", "url"],
+            columns=REPORT_COLUMNS["report_source"],
         ),
         "report_parse": pd.DataFrame([(*key, result.page_count)],
-                                     columns=["sha256", "parser_id", "parser_version", "page_count"]),
+                                     columns=REPORT_COLUMNS["report_parse"]),
         "report_page": pd.DataFrame(
             [(*key, page.page_number, page.text, page.status) for page in result.pages],
-            columns=["sha256", "parser_id", "parser_version", "page_number", "text", "status"],
+            columns=REPORT_COLUMNS["report_page"],
         ),
     }
 
 
-DATASET = Dataset("research", (RESEARCH_TARGET,), TABLES, validate=normalize,
+DATASET = Dataset("research", (RESEARCH_TARGET,), REPORT_TABLES, validate=normalize,
                   differences=differences, write=write_reports, inputs=("raw",),
                   intake=IntakeOptions(("raw",)), daily_cutoff="none")
 PARSER = Parser("research_pdf", ("pdf",), DATASET.id, parse)
