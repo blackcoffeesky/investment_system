@@ -78,7 +78,7 @@ def test_research_daily_pagination_failure_replay_and_empty():
         assert DataPort(db).query_report(sha256(payload).hexdigest()) == report
         requests.clear()
         detail, downloads = execute(NEXT)
-        assert detail["committed"] == {"report_source": 1} and len(downloads) == 2
+        assert detail["committed"] == {"report_original": 1} and len(downloads) == 2
         assert detail["window"] == [DAY, NEXT]
         assert all(r["beginTime"] == DAY and r["endTime"] == NEXT for r in requests)
         assert [r["pageNo"] for r in requests if r["qType"] == 0] == [1, 2]

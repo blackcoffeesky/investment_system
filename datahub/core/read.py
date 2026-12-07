@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+from hashlib import sha256 as hash_pdf
+import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -19,7 +21,7 @@ from pathlib import Path
 import pandas as pd
 
 from datahub.core.conn import connect, connection, database_path
-from datahub.core.schema import REPORT_STORAGE_TABLES
+from datahub.core.schema import REPORT_STORAGE_TABLES, legacy_reports
 
 
 def _conn(path: Path | None = None) -> sqlite3.Connection:
@@ -280,11 +282,17 @@ def query_report(db: Path, sha256: str, *, parser_id: str | None = None,
             return None
         if con.execute("SELECT 1 FROM report_original WHERE sha256=?", (sha256,)).fetchone() is None:
             return None
-        sources = con.execute(
-            """SELECT source, info_code, title, org, date, url FROM report_source
-               WHERE sha256=? ORDER BY source, info_code""", (sha256,))
+        if legacy_reports(con):
+            sources = [dict(row) for row in con.execute(
+                "SELECT source, info_code, title, org, date, url FROM report_source "
+                "WHERE sha256=? ORDER BY source, info_code", (sha256,))]
+            version_table = "report_parse"
+        else:
+            sources = json.loads(con.execute("SELECT origins FROM report_original WHERE sha256=?",
+                                             (sha256,)).fetchone()[0])
+            version_table = "report_page"
         versions = con.execute(
-            """SELECT parser_id, parser_version, page_count FROM report_parse WHERE sha256=?
+            f"""SELECT DISTINCT parser_id, parser_version, page_count FROM {version_table} WHERE sha256=?
                AND (? IS NULL OR parser_id=?) AND (? IS NULL OR parser_version=?)
                ORDER BY parser_id, parser_version""",
             (sha256, parser_id, parser_id, parser_version, parser_version),
@@ -298,4 +306,33 @@ def query_report(db: Path, sha256: str, *, parser_id: str | None = None,
                 (sha256, version["parser_id"], version["parser_version"], page, page),
             )
             results.append({**dict(version), "pages": [dict(row) for row in pages]})
-        return {"sha256": sha256, "sources": [dict(row) for row in sources], "results": results}
+        return {"sha256": sha256, "sources": sources, "results": results}
+
+
+def report_original_status(db: Path, directory: Path, digest: str) -> dict | None:
+    """Check the actual file without changing the established report query shape."""
+    if not db.is_file():
+        return None
+    with connection(db, readonly=True) as con:
+        columns = con.execute("PRAGMA table_info(report_original)").fetchall()
+        if not columns:
+            return None
+        legacy = legacy_reports(con)
+        selection = "NULL, NULL" if legacy else "relative_path, size_bytes"
+        row = con.execute(f"SELECT {selection} FROM report_original WHERE sha256=?", (digest,)).fetchone()
+    if row is None:
+        return None
+    relative, size = row
+    status = "pending"
+    if relative is not None:
+        if relative != f"{digest}.pdf":
+            status = "invalid_path"
+        else:
+            path = directory / relative
+            try:
+                with path.open("rb") as pdf:
+                    contents = pdf.read(size + 1)
+                status = "available" if len(contents) == size and hash_pdf(contents).hexdigest() == digest else "hash_mismatch"
+            except FileNotFoundError:
+                status = "missing"
+    return {"sha256": digest, "relative_path": relative, "size_bytes": size, "status": status}

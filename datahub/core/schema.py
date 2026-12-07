@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 
 # ---------------------------------------------------------------- 金融数据
@@ -210,17 +211,79 @@ REPORT_SCHEMA_STATEMENTS = (
 
 _REPORT_VERSION_KEY = ("sha256", "parser_id", "parser_version")
 REPORT_COLUMNS = {
-    "report_original": ("sha256",),
-    "report_source": ("sha256", "source", "info_code", "title", "org", "date", "url"),
-    "report_parse": (*_REPORT_VERSION_KEY, "page_count"),
-    "report_page": (*_REPORT_VERSION_KEY, "page_number", "text", "status"),
+    "report_original": ("sha256", "relative_path", "size_bytes", "published_date", "origins"),
+    "report_page": (*_REPORT_VERSION_KEY, "page_number", "text", "status", "page_count"),
 }
 REPORT_TABLES = tuple(REPORT_COLUMNS)
+REPORT_STORAGE_TABLES = (*REPORT_TABLES, "report_source", "report_parse", "report_sync")
+REPORT_FILE_DDL = (
+    """CREATE TABLE IF NOT EXISTS report_original (
+        sha256 TEXT PRIMARY KEY NOT NULL,
+        relative_path TEXT, size_bytes INTEGER, published_date TEXT,
+        origins TEXT NOT NULL,
+        CHECK ((relative_path IS NULL AND size_bytes IS NULL)
+            OR (relative_path IS NOT NULL AND size_bytes > 0))
+    )""",
+    """CREATE TABLE IF NOT EXISTS report_page (
+        sha256 TEXT NOT NULL REFERENCES report_original(sha256),
+        parser_id TEXT NOT NULL, parser_version TEXT NOT NULL,
+        page_number INTEGER NOT NULL CHECK (page_number > 0),
+        text TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('text','no_text')),
+        page_count INTEGER NOT NULL CHECK (page_count >= page_number),
+        PRIMARY KEY (sha256, parser_id, parser_version, page_number)
+    )""",
+)
 
 
-REPORT_STORAGE_TABLES = (*REPORT_TABLES, "report_sync")
+def legacy_reports(con: sqlite3.Connection) -> bool:
+    columns = {row[1] for row in con.execute("PRAGMA table_info(report_original)")}
+    return bool(columns and "relative_path" not in columns)
+
 
 REPORT_SYNC_DDL = """CREATE TABLE IF NOT EXISTS report_sync (
     source_id TEXT PRIMARY KEY NOT NULL,
     window_start TEXT NOT NULL
 )"""
+
+
+def migrate_report_copy(con: sqlite3.Connection, files: dict[str, tuple[str, int]]) -> tuple[int, int]:
+    """Convert legacy report tables on a copy in the caller's explicit transaction.
+
+    files maps known hashes to verified relative paths and byte counts.
+    """
+    if not con.in_transaction or not legacy_reports(con):
+        raise ValueError("迁移需要由调用方开启旧版研报副本事务")
+    if con.execute("""
+        SELECT 1 FROM report_parse v LEFT JOIN report_page p
+          USING (sha256, parser_id, parser_version)
+        GROUP BY v.sha256, v.parser_id, v.parser_version, v.page_count
+        HAVING COUNT(p.page_number) != v.page_count OR MIN(p.page_number) != 1
+          OR MAX(p.page_number) != v.page_count
+    """).fetchone():
+        raise ValueError("旧库存在不完整的解析版本")
+    for table in ("report_original", "report_page"):
+        con.execute(f"ALTER TABLE {table} RENAME TO legacy_{table}")
+    for ddl in REPORT_FILE_DDL:
+        con.execute(ddl)
+    total = found = 0
+    for (digest,) in con.execute("SELECT sha256 FROM legacy_report_original"):
+        origins = [dict(zip(("source", "info_code", "title", "org", "date", "url"), row))
+                   for row in con.execute(
+                       "SELECT source, info_code, title, org, date, url FROM report_source "
+                       "WHERE sha256=? ORDER BY source, info_code", (digest,))]
+        date = min((origin["date"] for origin in origins if origin["date"]), default=None)
+        path, size = files.get(digest, (None, None))
+        con.execute("INSERT INTO report_original VALUES (?, ?, ?, ?, ?)",
+                    (digest, path, size, date, json.dumps(origins, ensure_ascii=False)))
+        total += 1
+        found += path is not None
+    inserted = con.execute("""
+        INSERT INTO report_page
+        SELECT p.sha256, p.parser_id, p.parser_version, p.page_number, p.text, p.status, v.page_count
+        FROM legacy_report_page p JOIN report_parse v USING (sha256, parser_id, parser_version)
+    """).rowcount
+    if inserted != con.execute("SELECT COUNT(*) FROM legacy_report_page").fetchone()[0]:
+        raise ValueError("旧库存在未登记版本的页")
+    for table in ("legacy_report_page", "report_parse", "report_source", "legacy_report_original"):
+        con.execute(f"DROP TABLE {table}")
+    return total, found

@@ -218,15 +218,25 @@ def _run_items(source: Source, dataset: Dataset, registry: Registry, con: sqlite
             try:
                 payload = call_with_retry(item.fetch)
                 stage = "data"
-                if con is None:
+                from datahub.sources.crawlers.eastmoney import DATASET as RESEARCH_DATASET, execute_report
+
+                if dataset is RESEARCH_DATASET:
+                    db = registry.targets[BUSINESS_TARGET]
+                    execution = execute_report(con if con is not None else db, db, payload,
+                                               parser=parser, mode="preview" if con is None else "commit")
+                elif con is None:
                     pipeline.prepare(dataset, pipeline.Input(source.output, payload, parser=parser))
+                    continue
                 else:
                     execution = pipeline.execute(dataset, con,
                                                  pipeline.Input(source.output, payload, parser=parser),
                                                  mode="commit")
-                    for table, count in execution.committed.items():
-                        committed[table] = committed.get(table, 0) + count
+                for table, count in execution.committed.items():
+                    committed[table] = committed.get(table, 0) + count
             except Exception as exc:
+                if isinstance(exc, pipeline.IntakeError):
+                    for table, count in exc.committed.items():
+                        committed[table] = committed.get(table, 0) + count
                 if isinstance(exc, pipeline.IntakeError):
                     stage = "data" if exc.stage == "write" else exc.stage
                 failures.append({"item": item.key, "stage": stage, "error": str(exc),

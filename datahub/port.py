@@ -100,6 +100,14 @@ class DataPort:
         return query_report(Path(self.db_path), sha256, parser_id=parser_id,
                             parser_version=parser_version, page=page)
 
+    def report_original_status(self, sha256: str) -> dict | None:
+        """Check whether a registered report has a usable PDF in the original store."""
+        from datahub.core.read import report_original_status
+        from datahub.sources.crawlers.eastmoney import original_directory
+
+        db = Path(self.db_path)
+        return report_original_status(db, original_directory(db), sha256)
+
     def series_map(self, names: list[str], *,
                    start: str | None = None, end: str | None = None,
                    codes: list[str] | None = None) -> dict[str, pd.Series]:

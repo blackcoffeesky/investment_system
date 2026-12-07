@@ -10,7 +10,7 @@ from typing import Any, Literal
 import pandas as pd
 
 from datahub import ROOT, pipeline, registration
-from datahub.sources.crawlers.eastmoney import PdfInput, ReportSource
+from datahub.sources.crawlers.eastmoney import DATASET as RESEARCH_DATASET, PdfInput, ReportSource, execute_report
 from datahub.pipeline import IntakeError as IntakeError
 from datahub.registration import Dataset, Registry
 
@@ -37,6 +37,11 @@ def submit(dataset_id: str, target_id: str, *, kind: str, content: Any,
             raise ValueError("标准输入无需解析器")
     except ValueError as exc:
         raise IntakeError("parse", str(exc)) from exc
+    if dataset is RESEARCH_DATASET:
+        if parser is None:
+            raise IntakeError("validate", "研报导入须使用 PDF 解析器")
+        return execute_report(registry.targets[target_id], registry.targets[target_id], content,
+                              parser=parser, mode=mode)
     return pipeline.execute(dataset, registry.targets[target_id],
                             pipeline.Input(kind, content, input_format, parser), mode=mode)
 
