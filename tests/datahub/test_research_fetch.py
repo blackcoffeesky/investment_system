@@ -116,13 +116,17 @@ def test_research_and_financial_sync_share_bound_db_without_metadata_crossing():
         assert port.query_report(sha256(payload).hexdigest()) is not None
         with closing(sqlite3.connect(db)) as con, con:
             assert con.execute("SELECT * FROM sync_log").fetchall() == before
-            con.execute("INSERT INTO metadata(name) VALUES ('report_page')")
-        assert not set(port.tables()).intersection(REPORT_TABLES)
-        assert not any(row["table"] in REPORT_TABLES for row in freshness(today=DAY, path=db))
-        assert not any(row["table"] in REPORT_TABLES for row in data_health(DAY, path=db))
+
+        assert set(REPORT_TABLES) <= set(port.tables())
+        digest = sha256(payload).hexdigest()
+        assert len(port.read("report_original", sha256=digest)) == 1
+        assert port.read("report_page", sha256=digest, page=2).iloc[0]["status"] == "no_text"
+        assert {row["table"] for row in freshness(today=DAY, path=db)} >= set(REPORT_TABLES)
+        assert {row["table"] for row in data_health(DAY, path=db)} >= set(REPORT_TABLES)
         sync.run(only=["vix"], registry=registry, today=DAY, force=True)
         with closing(sqlite3.connect(db)) as con, con:
-            assert not con.execute("SELECT name FROM metadata WHERE name LIKE 'report_%'").fetchall()
+            assert dict(con.execute("SELECT name,n_rows FROM metadata WHERE name LIKE 'report_%'")) == {
+                "report_original": 1, "report_page": 3}
             assert con.execute("SELECT COUNT(*) FROM report_page").fetchone() == (3,)
         from fastapi import FastAPI
         from fastapi.responses import JSONResponse
@@ -139,4 +143,12 @@ def test_research_and_financial_sync_share_bound_db_without_metadata_crossing():
         with bind_database(db), TestClient(app) as client:
             response = client.get("/data?only=all")
         assert response.status_code == 200
-        assert "vix" in response.json() and not set(response.json()).intersection(REPORT_TABLES)
+        assert "vix" in response.json() and set(REPORT_TABLES) <= set(response.json())
+
+        assert port.check().empty or "document_state" not in port.check()
+        with closing(sqlite3.connect(db)) as con, con:
+            con.execute("DELETE FROM report_page WHERE page_number=2")
+        from datahub.sources.crawlers.eastmoney import original_directory
+
+        (original_directory(db) / f"{digest}.pdf").write_bytes(b"corrupt")
+        assert set(port.check()["document_state"].dropna()) == {"hash_mismatch", "invalid_version"}

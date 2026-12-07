@@ -265,4 +265,7 @@ def write_reports(con: sqlite3.Connection, changes: dict[str, pd.DataFrame]) -> 
                     or sorted(frame["page_number"]) != list(range(1, len(frame) + 1))):
                 raise ValueError("写入研报页必须包含一个版本的完整页集合")
         counts[table] = con.executemany(sql, frame[list(columns)].itertuples(index=False, name=None)).rowcount
+    from datahub.core.metadata_maintenance import update_report_metadata
+
+    update_report_metadata(con)
     return counts

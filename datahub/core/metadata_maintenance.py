@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import sqlite3
 
-from datahub.core.schema import EAV_TABLES, REPORT_STORAGE_TABLES, migrate_data_tables, migrate_metadata
+from datahub.core.schema import EAV_TABLES, REPORT_INTERNAL_TABLES, legacy_reports, migrate_data_tables, migrate_metadata
 from datahub.core.read import LONG_SCHEMAS, STATIC_SCHEMAS
 
-INFRA_TABLES = ("metadata", "missing", "sync_log", "sqlite_sequence", *REPORT_STORAGE_TABLES)
+INFRA_TABLES = ("metadata", "missing", "sync_log", "sqlite_sequence", *REPORT_INTERNAL_TABLES)
 
 # 自动建表时的元信息提示（不写的话会按日频猜测，过期判断会误报）
 FREQ_HINT = {
@@ -69,6 +69,8 @@ def ensure_metadata(con: sqlite3.Connection, *, commit: bool = True) -> int:
 
     n = 0
     for name in names:
+        if name in REPORT_KINDS:
+            continue
         if name in have:
             continue
         cols = [r[1] for r in con.execute(f'PRAGMA table_info("{name}")')]
@@ -92,6 +94,7 @@ def ensure_metadata(con: sqlite3.Connection, *, commit: bool = True) -> int:
             (name, name, freq, "", "", "", 0, "自动创建", kind,
              ",".join(c for c in cols if c != "date"), market, lag))
         n += 1
+    update_report_metadata(con)
     if commit:
         con.commit()
     return n
@@ -106,6 +109,8 @@ def refresh_metadata(con: sqlite3.Connection, *, commit: bool = True) -> int:
     """
     n = 0
     for name, _kind in con.execute("SELECT name, kind FROM metadata").fetchall():
+        if name in REPORT_KINDS:
+            continue
         cols = [r[1] for r in con.execute(f'PRAGMA table_info("{name}")')]
         if not cols:
             continue
@@ -130,3 +135,31 @@ def refresh_metadata(con: sqlite3.Connection, *, commit: bool = True) -> int:
     if commit:
         con.commit()
     return n
+
+
+REPORT_KINDS = {"report_original": ("文档原件", "document", "PDF"),
+                "report_page": ("文档页面", "document_page", "页")}
+
+
+def update_report_metadata(con: sqlite3.Connection) -> None:
+    """Refresh counts and publication bounds without loading page text."""
+    if legacy_reports(con) or not con.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='report_original'"
+    ).fetchone():
+        return
+    from datahub.core.schema import METADATA_DDL, REPORT_COLUMNS
+
+    con.execute(METADATA_DDL)
+    for name, (display, kind, unit) in REPORT_KINDS.items():
+        relation = ("report_original o" if name == "report_original"
+                    else "report_page p LEFT JOIN report_original o USING(sha256)")
+        first, last, count = con.execute(
+            f"SELECT MIN(o.published_date), MAX(o.published_date), COUNT(*) FROM {relation}"
+        ).fetchone()
+        con.execute("""
+            INSERT INTO metadata(name, display, kind, freq, market, unit, columns, start_date, end_date, n_rows, note)
+            VALUES (?, ?, ?, 'SPARSE', 'NONE', ?, ?, ?, ?, ?, '日期覆盖按原件发布日期')
+            ON CONFLICT(name) DO UPDATE SET kind=excluded.kind, freq=excluded.freq,
+            columns=excluded.columns, start_date=excluded.start_date, end_date=excluded.end_date,
+            n_rows=excluded.n_rows, note=excluded.note
+        """, (name, display, kind, unit, ",".join(REPORT_COLUMNS[name]), first, last, count))

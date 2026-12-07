@@ -215,7 +215,7 @@ REPORT_COLUMNS = {
     "report_page": (*_REPORT_VERSION_KEY, "page_number", "text", "status", "page_count"),
 }
 REPORT_TABLES = tuple(REPORT_COLUMNS)
-REPORT_STORAGE_TABLES = (*REPORT_TABLES, "report_source", "report_parse", "report_sync")
+REPORT_INTERNAL_TABLES = ("report_source", "report_parse", "report_sync")
 REPORT_FILE_DDL = (
     """CREATE TABLE IF NOT EXISTS report_original (
         sha256 TEXT PRIMARY KEY NOT NULL,

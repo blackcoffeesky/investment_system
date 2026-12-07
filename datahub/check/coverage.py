@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from datahub.core.schema import REPORT_STORAGE_TABLES
+from datahub.core.schema import REPORT_INTERNAL_TABLES, REPORT_TABLES
 from datahub.core.conn import connect
 from datahub.registration import Registry, load_registry
 from shared.utils.trading_calendar import last_closed_trading_day, trading_days
@@ -129,11 +129,15 @@ def freshness(tables=None, *, today: str | pd.Timestamp | None = None,
     idx = meta.set_index("name")
     names = list(tables) if tables is not None else [str(n) for n in idx.index]
 
+    scanned = _report_scan_date(path)
     frozen = _frozen_tables()
     skipped_frozen: list[str] = []
     out: list[dict] = []
     for t in names:
-        if t in REPORT_STORAGE_TABLES:
+        if t in REPORT_INTERNAL_TABLES:
+            continue
+        if t in REPORT_TABLES and t in idx.index:
+            out.append(_report_coverage(t, idx.loc[t], scanned))
             continue
         if t not in idx.index:
             print(f"[新鲜度] 监控清单里的 {t!r} 不在 metadata 里（改名/删表了？"
@@ -243,15 +247,20 @@ def data_health(today: "str | pd.Timestamp | None" = None,
     on_demand -= frozen
 
     manual = {table: hint for table, hint in registry.file_hints().items()
-              if table not in REPORT_STORAGE_TABLES}
+              if table not in REPORT_INTERNAL_TABLES}
 
     # 监控范围 = metadata 表 ∪ 手工导入表 ∪ **源注册表里出现的所有表**。
     # 只按 metadata 遍历的话，"源登记了但表没建/元数据丢了"会被完全漏掉——
     # 那正是最该报的情形（抓取会失败、检查也没有它）。
+    scanned = _report_scan_date(path)
     names = sorted(set(str(n) for n in idx.index) | set(manual) | auto | on_demand | frozen)
     out: list[dict] = []
     for name in names:
-        if name in REPORT_STORAGE_TABLES:
+        if name in REPORT_INTERNAL_TABLES:
+            continue
+        if name in REPORT_TABLES:
+            if name in idx.index:
+                out.append(_report_coverage(name, idx.loc[name], scanned))
             continue
         row = idx.loc[name] if name in idx.index else None
         kind = _txt(row.get("kind")) if row is not None else ""
@@ -399,3 +408,23 @@ def _as_now(today: "str | pd.Timestamp | None" = None) -> pd.Timestamp:
         return pd.Timestamp.now(tz="Asia/Shanghai")
     ts = pd.Timestamp(today)
     return ts.tz_localize("Asia/Shanghai") if ts.tzinfo is None else ts
+
+
+def _report_scan_date(path: Path | None) -> str | None:
+    from datahub.core.conn import connection
+
+    with connection(path, readonly=True) as con:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE name='report_sync'").fetchone():
+            return None
+        row = con.execute("SELECT window_start FROM report_sync WHERE source_id='eastmoney_research'").fetchone()
+        return row[0] if row else None
+
+
+def _report_coverage(table: str, meta: pd.Series, scanned: str | None) -> dict:
+    actual = _txt(meta.get("end_date"))
+    return {"table": table, "freq": "SPARSE", "kind": meta.get("kind"),
+            "category": "document", "level": "ok", "actual": actual, "expect": "",
+            "latest_publication": actual or None, "scan_restart_date": scanned,
+            "stale": False, "overdue": False, "days_behind": 0,
+            "empty": not _int(meta.get("n_rows")), "missing_meta": False, "lag_days": 0,
+            "text": "覆盖按原件发布日期；采集窗口起点单独记录，空发布日不计缺口"}

@@ -65,6 +65,7 @@ python -m datahub.sync --only report_original --start 2026-12-02 --end 2026-12-0
 from datahub.port import DataPort
 
 report = DataPort().query_report("<SHA-256>", page=1)
+pages = DataPort().read("report_page", sha256="<SHA-256>", page=1)
 ```
 
 也可按 `parser_id` 和 `parser_version` 筛选。用 `DataPort().report_original_status(sha256)`

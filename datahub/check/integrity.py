@@ -9,7 +9,7 @@ from typing import cast
 import pandas as pd
 
 from datahub.core.conn import connect, connection
-from datahub.core.schema import EAV_TABLES, REPORT_STORAGE_TABLES
+from datahub.core.schema import EAV_TABLES, REPORT_INTERNAL_TABLES, REPORT_TABLES, legacy_reports
 from datahub.check.acknowledgements import _confirmed_dates, unacked
 from datahub.check.coverage import (
     SPARSE_MAX_AGE,
@@ -77,9 +77,12 @@ def run(path: Path | None = None, recent_days: int = 90,
     `today`：**可指定"今天是哪天"**（默认现在）。不传的话整个结果随真实日期变，
     测试与回归都不复现。
     """
+    from datahub.core.conn import database_path
+
     with connection(path, timeout=5.0, readonly=True) as con:
+        report_rows = _research_checks(con, database_path(path))
         meta = cast(pd.DataFrame, pd.read_sql("SELECT * FROM metadata", con))
-        meta = meta.loc[~meta["name"].isin(REPORT_STORAGE_TABLES)]
+        meta = meta.loc[~meta["name"].isin((*REPORT_INTERNAL_TABLES, *REPORT_TABLES))]
         acked = _confirmed_dates(con)
 
     ack_map: dict[str, set[str]] = {}
@@ -94,7 +97,7 @@ def run(path: Path | None = None, recent_days: int = 90,
     # 报出来只会和 `freshness` 的结论互相打脸。过滤**必须在**，别删。
     frozen = _frozen_tables()
     skipped_frozen: list[str] = []
-    rows = []
+    rows = report_rows
     for m in meta.to_dict("records"):
         name = m["name"]
         # EAV 登记优先于 metadata.kind。
@@ -331,3 +334,44 @@ def find_gaps(table: str, *, lookback: int | None = None,
         return out
     finally:
         con.close()
+
+
+def _research_checks(con, db: Path) -> list[dict]:
+    from datahub.core.read import report_original_status
+    from datahub.sources.crawlers.eastmoney import original_directory
+
+    if legacy_reports(con) or not con.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='report_original'"
+    ).fetchone():
+        return []
+    output = []
+    directory = original_directory(db)
+    for digest, parsed in con.execute("""
+        SELECT o.sha256, EXISTS(SELECT 1 FROM report_page p WHERE p.sha256=o.sha256)
+        FROM report_original o
+    """):
+        artifact = report_original_status(db, directory, digest)
+        if artifact is None:
+            continue
+        state = artifact["status"]
+        if state == "available":
+            state = "complete" if parsed else "unparsed"
+        if state == "complete":
+            continue
+        output.append({"name": "report_original", "sha256": digest, "freq": "SPARSE",
+                       "issues": state, "document_state": state,
+                       "status": "warning" if state in ("pending", "unparsed") else "data"})
+    invalid = con.execute("""
+        SELECT p.sha256, p.parser_id, p.parser_version FROM report_page p
+        LEFT JOIN report_original o USING(sha256)
+        GROUP BY p.sha256, p.parser_id, p.parser_version
+        HAVING COUNT(o.sha256) != COUNT(*) OR min(p.page_number) != 1
+            OR max(p.page_number) != count(*) OR min(p.page_count) != count(*)
+            OR max(p.page_count) != count(*)
+            OR SUM(p.status NOT IN ('text', 'no_text')) != 0
+    """)
+    for digest, parser, version in invalid:
+        output.append({"name": "report_page", "sha256": digest, "freq": "SPARSE",
+                       "issues": f"解析版本不完整或原件未登记：{parser}/{version}",
+                       "document_state": "invalid_version", "status": "data"})
+    return output

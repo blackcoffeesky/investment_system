@@ -80,11 +80,13 @@ class DataPort:
     # ---------------- 读
     def read(self, name: str, *, column: str | None = None,
              start: str | None = None, end: str | None = None,
-             codes: list[str] | None = None):
+             codes: list[str] | None = None, sha256: str | None = None,
+             parser_id: str | None = None, parser_version: str | None = None, page: int | None = None):
         """读一张表。`codes` 只对 long/static 有意义，其余 kind 会告警并忽略。"""
         from datahub.core.read import read
 
-        return read(name, column=column, start=start, end=end, codes=codes, path=Path(self.db_path))
+        return read(name, column=column, start=start, end=end, codes=codes, path=Path(self.db_path),
+                    sha256=sha256, parser_id=parser_id, parser_version=parser_version, page=page)
 
     def read_many(self, names: list[str], *, start: str | None = None,
                   end: str | None = None) -> pd.DataFrame:

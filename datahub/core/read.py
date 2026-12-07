@@ -21,7 +21,7 @@ from pathlib import Path
 import pandas as pd
 
 from datahub.core.conn import connect, connection, database_path
-from datahub.core.schema import REPORT_STORAGE_TABLES, legacy_reports
+from datahub.core.schema import REPORT_COLUMNS, REPORT_INTERNAL_TABLES, legacy_reports
 
 
 def _conn(path: Path | None = None) -> sqlite3.Connection:
@@ -40,13 +40,13 @@ def tables(path: Path | None = None) -> list[str]:
     """
     with closing(_conn(path)) as con:
         rows = con.execute("SELECT name FROM metadata ORDER BY name").fetchall()
-    return [r["name"] for r in rows if r["name"] not in REPORT_STORAGE_TABLES]
+    return [r["name"] for r in rows if r["name"] not in REPORT_INTERNAL_TABLES]
 
 
 def metadata(path: Path | None = None) -> pd.DataFrame:
     with closing(_conn(path)) as con:
         rows = pd.read_sql("SELECT * FROM metadata ORDER BY name", con)
-        return rows.loc[~rows["name"].isin(REPORT_STORAGE_TABLES)].reset_index(drop=True)
+        return rows.loc[~rows["name"].isin(REPORT_INTERNAL_TABLES)].reset_index(drop=True)
 
 
 def kind_of(name: str, path: Path | None = None) -> str:
@@ -70,12 +70,22 @@ def kind_of(name: str, path: Path | None = None) -> str:
 def read(name: str, *, column: str | None = None,
          start: str | None = None, end: str | None = None,
          codes: list[str] | None = None,
-         path: Path | None = None):
+         path: Path | None = None, sha256: str | None = None, parser_id: str | None = None,
+         parser_version: str | None = None, page: int | None = None):
     """按 kind 分派：single → Series；multi → DataFrame（或指定 column 取 Series）。
 
     `codes` 只对 **long** 表有意义（下推到 SQL 的 `WHERE code IN (...)`）；
     打到其它 kind 上会**打一行警告并忽略**——不能静默忽略，否则调用方会以为筛过了。
     """
+    if name in REPORT_COLUMNS:
+        with connection(path, readonly=True) as con:
+            cursor = _report_rows(con, name, sha256, parser_id=parser_id,
+                                  parser_version=parser_version, page=page, start=start, end=end,
+                                  column=column)
+            return pd.DataFrame.from_records(cursor.fetchall(),
+                                             columns=[field[0] for field in cursor.description])
+    if any(value is not None for value in (sha256, parser_id, parser_version, page)):
+        raise ValueError("研报键筛选仅适用于研报表")
     k = kind_of(name, path)
     if k == "eav":
         raise ValueError(
@@ -269,6 +279,34 @@ def static_stats(table: str, path: Path | None = None) -> dict:
     return {"n_rows": int(n)}
 
 
+def _report_rows(con: sqlite3.Connection, name: str, digest: str | None, *,
+                 parser_id: str | None = None, parser_version: str | None = None,
+                 page: int | None = None, start: str | None = None, end: str | None = None,
+                 column: str | None = None):
+    pages = name == "report_page"
+    if page is not None and page < 1:
+        raise ValueError("page numbers start at 1")
+    if not pages and any(value is not None for value in (parser_id, parser_version, page)):
+        raise ValueError("解析版本和页码仅用于 report_page")
+    if column is not None and column not in REPORT_COLUMNS[name]:
+        raise ValueError(f"未知研报列：{column}")
+    fields = f"r.{column}" if column else "r.*"
+    relation = f"{name} r"
+    day = "r.published_date"
+    if pages:
+        relation += " LEFT JOIN report_original o ON o.sha256=r.sha256"
+        day = "o.published_date"
+    filters = [("r.sha256", "=", digest), (day, ">=", start), (day, "<=", end)]
+    if pages:
+        filters += [("r.parser_id", "=", parser_id), ("r.parser_version", "=", parser_version),
+                    ("r.page_number", "=", page)]
+    active = [(key, op, value) for key, op, value in filters if value is not None]
+    where = " WHERE " + " AND ".join(f"{key} {op} ?" for key, op, _ in active) if active else ""
+    ordering = "r.sha256, r.parser_id, r.parser_version, r.page_number" if pages else "r.sha256"
+    return con.execute(f"SELECT {fields} FROM {relation}{where} ORDER BY {ordering}",
+                       [value for _, _, value in active])
+
+
 def query_report(db: Path, sha256: str, *, parser_id: str | None = None,
                  parser_version: str | None = None, page: int | None = None) -> dict | None:
     """Read an original and committed versions in a single SQLite snapshot."""
@@ -288,8 +326,7 @@ def query_report(db: Path, sha256: str, *, parser_id: str | None = None,
                 "WHERE sha256=? ORDER BY source, info_code", (sha256,))]
             version_table = "report_parse"
         else:
-            sources = json.loads(con.execute("SELECT origins FROM report_original WHERE sha256=?",
-                                             (sha256,)).fetchone()[0])
+            sources = json.loads(_report_rows(con, "report_original", sha256, column="origins").fetchone()[0])
             version_table = "report_page"
         versions = con.execute(
             f"""SELECT DISTINCT parser_id, parser_version, page_count FROM {version_table} WHERE sha256=?
@@ -299,13 +336,19 @@ def query_report(db: Path, sha256: str, *, parser_id: str | None = None,
         )
         results = []
         for version in versions:
-            pages = con.execute(
-                """SELECT page_number, text, status FROM report_page
-                   WHERE sha256=? AND parser_id=? AND parser_version=?
-                   AND (? IS NULL OR page_number=?) ORDER BY page_number""",
-                (sha256, version["parser_id"], version["parser_version"], page, page),
-            )
-            results.append({**dict(version), "pages": [dict(row) for row in pages]})
+            if version_table == "report_page":
+                pages = _report_rows(con, "report_page", sha256, parser_id=version["parser_id"],
+                                     parser_version=version["parser_version"], page=page)
+            else:
+                pages = con.execute(
+                    """SELECT page_number, text, status FROM report_page
+                       WHERE sha256=? AND parser_id=? AND parser_version=?
+                       AND (? IS NULL OR page_number=?) ORDER BY page_number""",
+                    (sha256, version["parser_id"], version["parser_version"], page, page),
+                )
+            results.append({**dict(version), "pages": [
+                {key: row[key] for key in ("page_number", "text", "status")} for row in pages
+            ]})
         return {"sha256": sha256, "sources": sources, "results": results}
 
 
