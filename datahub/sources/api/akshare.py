@@ -25,7 +25,7 @@ import numpy as np
 
 import pandas as pd
 
-from datahub.sources.base import (long_observations, _clip, dated_values, _existing_keys, _read_cached,
+from datahub.sources.base import (long_observations, history_start, _clip, dated_values, _existing_keys, _read_cached,
                                       _with_prefix)
 
 
@@ -70,32 +70,42 @@ def _ohlcv(d: pd.DataFrame, date_col: str, start: str, end: str,
     return pd.DataFrame(out).loc[start:end].dropna(how="all")
 
 
-def index_tx(symbol: str, start: str, end: str, **_) -> pd.DataFrame:
+def index_tx(symbol: str, start: str, end: str, table: str = "", **_) -> pd.DataFrame:
     """腾讯指数日线 → OHLCV。"""
+    if table:
+        start = history_start(start, end, (table,), days=14)
     return _ohlcv(_ak().stock_zh_index_daily_tx(symbol=symbol), "date", start, end,
                   volume_cols=("amount", "volume"))
 
 
-def index_sina(symbol: str, start: str, end: str, **_) -> pd.Series:
+def index_sina(symbol: str, start: str, end: str, table: str = "", **_) -> pd.Series:
+    if table:
+        start = history_start(start, end, (table,), days=14)
     d = _ak().stock_zh_index_daily(symbol=symbol)
     d["date"] = pd.to_datetime(d["date"])
     return _clip(d.set_index("date")["close"].astype(float), start, end)
 
 
-def fut_daily(symbol: str, start: str, end: str, **_) -> pd.DataFrame:
+def fut_daily(symbol: str, start: str, end: str, table: str = "", **_) -> pd.DataFrame:
     """上期所主力连续（沪金 OHLCV）。"""
+    if table:
+        start = history_start(start, end, (table,), days=14)
     return _ohlcv(_ak().futures_main_sina(symbol=symbol), "日期", start, end,
                   volume_cols=("成交量", "volume"))
 
 
-def fut_hold(symbol: str, start: str, end: str, **_) -> pd.Series:
+def fut_hold(symbol: str, start: str, end: str, table: str = "", **_) -> pd.Series:
+    if table:
+        start = history_start(start, end, (table,), days=14)
     d = _ak().futures_main_sina(symbol=symbol)
     d["日期"] = pd.to_datetime(d["日期"])
     return _clip(pd.to_numeric(d.set_index("日期")["持仓量"], errors="coerce"), start, end)
 
 
-def margin_total(start: str, end: str, **_) -> pd.Series:
+def margin_total(start: str, end: str, table: str = "", **_) -> pd.Series:
     """沪深两融余额合计（亿元）。接口按年取，所以逐年循环。"""
+    if table:
+        start = history_start(start, end, (table,), days=14)
     ak = _ak()
     out = []
     for y in range(pd.Timestamp(start).year, pd.Timestamp(end).year + 1):
@@ -129,29 +139,41 @@ def _cn_month(d: pd.DataFrame, col: str) -> pd.Series:
     return s.dropna().sort_index()
 
 
-def cn_cpi(start: str, end: str, **_) -> pd.Series:
+def cn_cpi(start: str, end: str, table: str = "", **_) -> pd.Series:
+    if table:
+        start = history_start(start, end, (table,), days=120)
     return _clip(_cn_month(_ak().macro_china_cpi(), "全国-同比增长"), start, end)
 
 
-def cn_ppi(start: str, end: str, **_) -> pd.Series:
+def cn_ppi(start: str, end: str, table: str = "", **_) -> pd.Series:
+    if table:
+        start = history_start(start, end, (table,), days=120)
     return _clip(_cn_month(_ak().macro_china_ppi(), "当月同比增长"), start, end)
 
 
-def cn_pmi(start: str, end: str, **_) -> pd.Series:
+def cn_pmi(start: str, end: str, table: str = "", **_) -> pd.Series:
+    if table:
+        start = history_start(start, end, (table,), days=120)
     return _clip(_cn_month(_ak().macro_china_pmi(), "制造业-指数"), start, end)
 
 
-def cn_retail(start: str, end: str, **_) -> pd.Series:
+def cn_retail(start: str, end: str, table: str = "", **_) -> pd.Series:
     """社零累计同比（旧口径，保留对照）。"""
+    if table:
+        start = history_start(start, end, (table,), days=120)
     return _clip(_cn_month(_ak().macro_china_consumer_goods_retail(), "累计-同比增长"), start, end)
 
 
-def cn_retail_mom(start: str, end: str, **_) -> pd.Series:
+def cn_retail_mom(start: str, end: str, table: str = "", **_) -> pd.Series:
     """社零**当月同比**。位置/边际都用它——累计同比带季节性。"""
+    if table:
+        start = history_start(start, end, (table,), days=120)
     return _clip(_cn_month(_ak().macro_china_consumer_goods_retail(), "同比增长"), start, end)
 
 
-def cn_money(start: str, end: str, **_) -> pd.DataFrame:
+def cn_money(start: str, end: str, table: str = "", **_) -> pd.DataFrame:
+    if table:
+        start = history_start(start, end, MONEY_TABLES, days=120)
     d = _ak().macro_china_money_supply()
     idx = _month_index(d["月份"])          # 保持月初（库里 m1/m2 的历史约定）
 
@@ -172,15 +194,21 @@ def _econ_calendar(d: pd.DataFrame, start: str, end: str) -> pd.Series:
     return _clip(s[~s.index.duplicated(keep="last")], start, end)
 
 
-def cn_industrial(start: str, end: str, **_) -> pd.Series:
+def cn_industrial(start: str, end: str, table: str = "", **_) -> pd.Series:
+    if table:
+        start = history_start(start, end, (table,), days=120)
     return _econ_calendar(_ak().macro_china_industrial_production_yoy(), start, end)
 
 
-def cn_exports(start: str, end: str, **_) -> pd.Series:
+def cn_exports(start: str, end: str, table: str = "", **_) -> pd.Series:
+    if table:
+        start = history_start(start, end, (table,), days=120)
     return _econ_calendar(_ak().macro_china_exports_yoy(), start, end)
 
 
-def stock_market_cap(start: str, end: str, **_) -> pd.DataFrame:
+def stock_market_cap(start: str, end: str, table: str = "", **_) -> pd.DataFrame:
+    if table:
+        start = history_start(start, end, MARKET_CAP_TABLES, days=120)
     d = _ak().macro_china_stock_market_cap()
     raw = (d[d.columns[0]].astype(str).str.replace("年", "-", regex=False)
            .str.replace("月份", "", regex=False).str.replace("月", "", regex=False))
@@ -225,6 +253,7 @@ def etf_shares(start: str, end: str, weeks: int | None = ETF_DEFAULT_WEEKS,
     注意：akshare 的 `基金代码` 是裸 6 位（`510050`），`ALL_ETFS` 也按裸码比对，
     只在**入库前**统一加前缀（`_with_prefix`）。
     """
+    start = min(start, str((pd.Timestamp(end) - pd.Timedelta(weeks=weeks)).date())) if weeks else start
     begin = max(pd.Timestamp(start),
                 pd.Timestamp(end) - pd.Timedelta(weeks=weeks) if weeks else pd.Timestamp(start))
     days = pd.bdate_range(start=begin, end=end)
@@ -392,7 +421,7 @@ def share_change(start: str = "1990-01-01", end: str = "",
     for k, full in enumerate(codes, 1):
         raw = full[2:] if full[:2] in ("sh", "sz", "bj") else full
         try:
-            d = _share_change_one(raw, latest.get(full) or start, end)
+            d = _share_change_one(raw, latest.get(full) or min(start, "2000-01-01"), end)
         except Exception:  # noqa: BLE001
             failures.append(full)
             continue

@@ -76,11 +76,11 @@ def test_research_daily_pagination_failure_replay_and_empty():
         assert port.query_report(digest) is None
         assert not eastmoney.original_directory(db).exists()
         with closing(sqlite3.connect(db)) as con, con:
-            assert con.execute("SELECT scanned_through,pending_from,last_at FROM sync_log").fetchone() == (None, DAY, None)
-            con.execute("""CREATE TRIGGER reject_scan BEFORE UPDATE OF scanned_through ON sync_log
+            assert con.execute("SELECT name,last_at FROM sync_log").fetchall() == []
+            con.execute("""CREATE TRIGGER reject_scan BEFORE INSERT ON sync_log
                            BEGIN SELECT RAISE(ABORT, 'fixture cursor refused'); END""")
         fail = False
-        detail, _ = execute(NEXT, dry_run=True)
+        detail, _ = execute(NEXT, start=DAY, end=NEXT, dry_run=True)
         assert detail["status"] == "dry" and detail["window"] == [DAY, NEXT]
         assert port.query_report(digest) is None and not eastmoney.original_directory(db).exists()
 
@@ -96,24 +96,24 @@ def test_research_daily_pagination_failure_replay_and_empty():
 
         failing = sqlite3.connect(db, factory=RejectOriginalCommit)
         with patch.object(sync, "connect", return_value=failing):
-            detail, _ = execute(NEXT)
+            detail, _ = execute(NEXT, start=DAY, end=NEXT)
         assert failing.rejected and detail["stage"] == "data"
         assert "fixture original commit refused" in detail["msg"] and detail["committed"] == {}
         assert port.query_report(digest) is None
         published = eastmoney.original_directory(db) / f"{digest}.pdf"
         before_retry = published.stat().st_mtime_ns
 
-        detail, _ = execute(NEXT)
+        detail, _ = execute(NEXT, start=DAY, end=NEXT)
         assert detail["stage"] == "sync" and "fixture cursor refused" in detail["msg"]
         assert detail["committed"] == {"report_original": 1}
         assert published.stat().st_mtime_ns == before_retry
         report = port.query_report(digest)
         assert report is not None and len(report["sources"]) == 2 and report["results"] == []
         with closing(sqlite3.connect(db)) as con, con:
-            assert con.execute("SELECT scanned_through,pending_from FROM sync_log").fetchone() == (None, DAY)
+            assert con.execute("SELECT name,last_at FROM sync_log").fetchall() == []
             con.execute("DROP TRIGGER reject_scan")
         requests.clear()
-        detail, _ = execute(NEXT)
+        detail, _ = execute(NEXT, start=DAY, end=NEXT)
         assert detail["status"] == "ok" and detail["rows"] == 0 and detail["window"] == [DAY, NEXT]
         assert all(call["beginTime"] == DAY and call["endTime"] == NEXT for call in requests)
         assert [call["pageNo"] for call in requests if call["qType"] == 0] == [1, 2]
@@ -134,9 +134,9 @@ def test_research_daily_pagination_failure_replay_and_empty():
         empty = True
         detail, downloads = execute("2026-12-12")
         assert detail["status"] == "无新增" and not downloads
-        assert detail["window"] == [NEXT, "2026-12-09"]
+        assert detail["window"] == ["2026-12-12", "2026-12-12"]
         with closing(sqlite3.connect(db)) as con, con:
-            assert con.execute("SELECT scanned_through,pending_from FROM sync_log").fetchone() == ("2026-12-09", None)
+            assert con.execute("SELECT name,last_at FROM sync_log").fetchone()[0] == "report_original"
 
 
 def test_research_and_financial_sync_share_bound_db_without_metadata_crossing():

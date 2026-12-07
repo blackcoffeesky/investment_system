@@ -148,7 +148,7 @@ class Manager:
                 break
 
 
-            results[name] = self._execute(st)
+            results[name] = self._execute(st, regular_fetch=not only)
             if results[name]["status"] in ("blocked", "waiting_ack"):
                 break
 
@@ -163,7 +163,7 @@ class Manager:
                                         for k, v in results.items() if isinstance(v, dict)))
         return results
 
-    def _execute(self, st: BaseState) -> dict:
+    def _execute(self, st: BaseState, *, regular_fetch: bool = True) -> dict:
         name = st.name
         # attempts 记的是"没跑顺的次数"：DONE/SNOOZED 不累加，避免每天正常跑也涨
         prev_attempts = int(self._snap.get(name, {}).get("attempts") or 0)
@@ -172,7 +172,8 @@ class Manager:
                               attempts=prev_attempts, touch=True)
         self._set(name, StateStatus.RUNNING.value)
 
-        ctx = Context(services=self.services, logger=self.log, state_name=name)
+        ctx = Context(services=self.services, logger=self.log, state_name=name,
+                      store=self.store, run_id=self.run_id, regular_fetch=regular_fetch)
         try:
             st.start(ctx)
             result = st.run(ctx)

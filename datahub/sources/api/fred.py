@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from datahub.sources.base import _clip, dated_series
+from datahub.sources.base import _clip, dated_series, history_start
 
 from functools import partial
 import sqlite3
@@ -18,7 +18,7 @@ from datahub.registration import BUSINESS_TARGET, Dataset, IntakeOptions, SyncPl
 VIX_TABLE = "vix"
 VIX_NOTE = "FRED"
 
-def fred(series_id: str, start: str, end: str, **_) -> pd.Series:
+def fred(series_id: str, start: str, end: str, table: str = "", **_) -> pd.Series:
     """FRED 单序列。走代理（国内直连不稳）。"""
     import os
 
@@ -26,11 +26,13 @@ def fred(series_id: str, start: str, end: str, **_) -> pd.Series:
 
     os.environ.setdefault("HTTP_PROXY", "http://127.0.0.1:7890")
     os.environ.setdefault("HTTPS_PROXY", "http://127.0.0.1:7890")
+    if table:
+        start = history_start(start, end, (table,), days=14)
     df = web.DataReader(series_id, "fred", start=start, end=end)
     return _clip(df[series_id].astype(float), start, end)
 
 
-def us_cpi_surprise(start: str, end: str, **_) -> pd.Series:
+def us_cpi_surprise(start: str, end: str, table: str = "", **_) -> pd.Series:
     """美国 CPI 意外指数 = 同比 − AR(1) 预期（pp）。
 
     做法（标准、可复现）：
@@ -44,6 +46,8 @@ def us_cpi_surprise(start: str, end: str, **_) -> pd.Series:
     """
     import numpy as np
 
+    if table:
+        start = history_start(start, end, (table,), days=120)
     hist_start = str((pd.Timestamp(start) - pd.Timedelta(days=800)).date())
     cpi = fred("CPIAUCSL", start=hist_start, end=end)
     yoy = (cpi / cpi.shift(12) - 1.0) * 100.0

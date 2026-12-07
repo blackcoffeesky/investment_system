@@ -46,9 +46,10 @@ class FakeDS:
             })
         return rows
 
-    def run_update(self):
+    def run_update(self, **kwargs):
         class R:
             success = True
+            window_complete = True
             failed = 0
             details = []
 

@@ -141,6 +141,32 @@ class OpsStore:
         with connection(self.db_path) as con:
             return [dict(r) for r in con.execute(sql, args).fetchall()]
 
+    def fetch_progress(self) -> dict:
+        row = self.state("fetch")
+        return json.loads(row["payload"] or "{}") if row else {}
+
+    def record_fetch(self, request: dict, completed: bool | None) -> dict:
+        """Persist the requested window independently of the operational status."""
+        with connection(self.db_path) as con, con:
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute("SELECT payload FROM ops_state WHERE state='fetch'").fetchone()
+            progress = json.loads(row[0] or "{}") if row else {}
+            if completed is None and request["mode"] == "regular":
+                boundary = progress.get("confirmed_end") or progress.get("pending_start") or request["end"]
+                request = {**request, "start": min(boundary, request["end"])}
+            if completed is None or progress.get("request", {}).get("run_id") == request["run_id"]:
+                progress["request"] = {**request, "completed": completed}
+            if request["mode"] == "regular":
+                if completed is None:
+                    progress["pending_start"] = min(progress.get("pending_start", request["start"]), request["start"])
+                elif completed:
+                    progress["confirmed_end"] = max(progress.get("confirmed_end", request["end"]), request["end"])
+                    progress.pop("pending_start", None)
+            con.execute("""INSERT INTO ops_state(state,status,payload) VALUES ('fetch','pending',?)
+                        ON CONFLICT(state) DO UPDATE SET payload=excluded.payload""",
+                        (json.dumps(progress, ensure_ascii=False),))
+        return request
+
     # ---------------- 写：状态 + 消息，一个事务
     def save_result(self, state: str, status: str, *,
                     messages: Iterable[dict] = (),

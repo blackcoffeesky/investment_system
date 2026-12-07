@@ -41,6 +41,10 @@ class UpdateReport:
         return self.failed == 0
 
     @property
+    def window_complete(self) -> bool:
+        return bool(self.details) and all(row.get("window_complete") is True for row in self.details)
+
+    @property
     def all_transient(self) -> bool:
         """**有失败，且失败全是 transient**（网络抖动 / 超时 / 5xx / 限流）。
 
@@ -249,8 +253,9 @@ class DataPort:
         return load_registry().scheduled_tables(enabled_only=True)
 
     # ---------------- 受控动作
-    def run_update(self, start: str = "2000-01-01", end: str | None = None,
-                   only: list[str] | None = None) -> UpdateReport:
+    def run_update(self, start: str | None = None, end: str | None = None,
+                   only: list[str] | None = None, *, dry_run: bool = False,
+                   param_override: dict[str, str] | None = None) -> UpdateReport:
         from datahub import DB_PATH
         from datahub.registration import BUSINESS_TARGET, load_registry
         from datahub.sync import run
@@ -259,7 +264,12 @@ class DataPort:
         # 它按 `PRAGMA data_version` 发现自己库有新提交后清空（跨进程同样有效）。
         registry = (None if Path(self.db_path) == Path(DB_PATH) else
                     load_registry(targets={BUSINESS_TARGET: self.db_path}))
-        df = run(start=start, end=end, only=only, registry=registry)
+        options = {}
+        if dry_run:
+            options["dry_run"] = True
+        if param_override is not None:
+            options["param_override"] = param_override
+        df = run(start=start, end=end, only=only, registry=registry, **options)
         # 空报告（没有任何源被选中 / 全部被过滤掉）不能炸：`df["status"]` 会 KeyError，
         # 而那个报错读起来像"源挂了"，实际是"这张表不归 update 管"。
         if df is None or len(df) == 0 or "status" not in df.columns:

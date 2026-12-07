@@ -334,3 +334,11 @@ my_web.register_module()
 
 `python -m service.panel_health` 是部署数据的独立鲜度检查入口，通过公开 adapter 查询
 各面板，使用 5 个自然日阈值并输出退出状态。固定输入的 adapter 日期测试负责代码回归。
+
+### Fetch 请求窗口
+
+常规 Fetch 在 Asia/Shanghai 取一次业务日期。使用上次已确认请求的结束日作为闭区间起点，首次从当天开始。若首次中断或部分成功，保留首次起点供重扫。
+Ops Store 使用 `ops_state.payload` 保存实际请求的 `run_id`、`mode`、`start`、`end`、完成结果及单调递增的 `confirmed_end`。
+旧状态若没有窗口字段，从首次请求初始化。运行结束时间和状态机的告警、静音或完成状态不决定窗口推进。
+DataHub 来源全部完成才确认窗口，计划跳过及明确无新增可完成，已调用但未确认的空响应、失败和覆盖不足留待重扫。
+直接调用 DataHub 的 CLI、定向补抓、预演和历史回补不写此状态。

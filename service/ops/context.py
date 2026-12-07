@@ -62,6 +62,9 @@ class Context:
     services: ServiceBag = field(default_factory=ServiceBag)
     logger: Any = None
     state_name: str = ""
+    store: Any = None
+    run_id: str = ""
+    regular_fetch: bool = True
 
     def __post_init__(self) -> None:
         if self.logger is None:

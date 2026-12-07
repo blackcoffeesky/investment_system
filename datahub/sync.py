@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from datetime import date
+import re
 import sqlite3
 
 import pandas as pd
@@ -214,7 +216,21 @@ def _record_scan(con, table, end, *, automatic):
                 (pd.Timestamp.now().isoformat(timespec="seconds"), end, end, table))
 
 
-def run(start: str = DEFAULT_START, end: str | None = None,
+def request_window(start: str | None, end: str | None, *, today: str | None = None) -> tuple[str, str]:
+    if start is None and end is None:
+        start = end = today or str(pd.Timestamp.now(tz="Asia/Shanghai").date())
+    first, last = start if start is not None else end, end if end is not None else start
+    assert first is not None and last is not None
+    for value in (first, last):
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+            raise ValueError("日期必须使用 YYYY-MM-DD")
+        date.fromisoformat(value)
+    if first > last:
+        raise ValueError("起始日期不能晚于结束日期")
+    return first, last
+
+
+def run(start: str | None = None, end: str | None = None,
         only: list[str] | None = None, dry_run: bool = False,
         force: bool = False,
         param_override: dict[str, str] | None = None,
@@ -226,8 +242,7 @@ def run(start: str = DEFAULT_START, end: str | None = None,
     用途是限量验证：`--only shares_history --param max_codes=20` 只抓 20 只跑通链路，
     不改注册值。
     """
-    default_end = end is None
-    end = end or str(pd.Timestamp.today().date())
+    start, end = request_window(start, end, today=today)
     active_registry = registry if registry is not None else load_registry()
     schedules = list(active_registry.scheduled_sources())
     picked = [(source, dataset, schedule) for source, dataset, schedule in schedules if schedule.enabled]
@@ -262,12 +277,12 @@ def run(start: str = DEFAULT_START, end: str | None = None,
 
     results = []
     today = (pd.Timestamp(today).normalize() if today
-             else pd.Timestamp.today().normalize())
+             else pd.Timestamp.now(tz="Asia/Shanghai").tz_localize(None).normalize())
     for source, dataset, schedule in picked:
         tables = list(dataset.tables)
         table_group = "|".join(tables)
         windowed = schedule.scan_window_days is not None
-        automatic = windowed and default_end and start == DEFAULT_START and not (param_override or {}).get("info_code")
+        automatic = False
         request_start, request_end = start, end
 
         # **按该源全部表判断**：任一张"应到而未到"就调一次；全覆盖才跳过
@@ -292,9 +307,10 @@ def run(start: str = DEFAULT_START, end: str | None = None,
             _params = {**source.params, **(param_override or {})}
             if windowed:
                 stage = "sync"
-                request_start, request_end = _scan_window(
-                    con, path, tables[0], schedule, start,
-                    str(today.date()) if default_end else end, today, automatic=automatic)
+                if con is not None:
+                    from datahub.core.schema import ensure_scan_columns
+
+                    ensure_scan_columns(con)
                 stage = "source"
             with bind_database(path):
                 obj = call_with_retry(
@@ -434,6 +450,9 @@ def run(start: str = DEFAULT_START, end: str | None = None,
         finally:
             con.close()
 
+    for row in results:
+        row["window_complete"] = ((row["status"] in ("ok", "无新增") and not row.get("partial"))
+                                  or (row["status"] == "跳过" and not row.get("_called")))
     return pd.DataFrame(results)
 
 
@@ -534,7 +553,7 @@ def backfill(table: str, *, chunk_calls: int = 10, registry: Registry | None = N
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m datahub.sync")
-    ap.add_argument("--start", default="2000-01-01", help="起始日期")
+    ap.add_argument("--start", default=None, help="起始日期")
     ap.add_argument("--end", default=None, help="截止日期（默认今天）")
     ap.add_argument("--only", default=None, help="只更新这些表，逗号分隔")
     ap.add_argument("--dry-run", action="store_true")

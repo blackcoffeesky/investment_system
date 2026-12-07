@@ -16,6 +16,22 @@ def _clip(s: pd.Series, start: str, end: str) -> pd.Series:
     return s.loc[(s.index >= pd.Timestamp(start)) & (s.index <= pd.Timestamp(end))]
 
 
+def history_start(start: str, end: str, tables: tuple[str, ...], *, days: int,
+                  cold_start: str = "2016-01-01") -> str:
+    """Map a request window to the source's observation-date lookback."""
+    from datahub.core.conn import connection, database_path
+
+    if not database_path().is_file():
+        return min(start, cold_start)
+    with connection(readonly=True) as con:
+        for table in tables:
+            if not con.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
+                return min(start, cold_start)
+            if not con.execute(f'SELECT 1 FROM "{table}" LIMIT 1').fetchone():
+                return min(start, cold_start)
+    return min(start, str((pd.Timestamp(end) - pd.Timedelta(days=days)).date()))
+
+
 def observation_dates(index: pd.Index) -> pd.DatetimeIndex:
     if pd.api.types.is_numeric_dtype(index.dtype):
         raise ValueError("日期须为日期或日期字符串")

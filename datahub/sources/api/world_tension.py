@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import pandas as pd
 
-from datahub.sources.base import _clip
+from datahub.sources.base import _clip, history_start
 from datahub.sources.base import series_dataset
 from datahub.registration import SyncPlan, provider_source
 
 from datahub.sources.api._http import _get
 
-def world_tension(start: str, end: str, index: str = "world_tension", **_) -> pd.Series:
+def world_tension(start: str, end: str, index: str = "world_tension", table: str = "", **_) -> pd.Series:
     """World Tension Meter：地缘紧张指数（0–100）。CC BY 4.0，需注明出处。
 
     该站 2026-03-23 才建账本；单次最多 366 天，所以按年切段拉取。
     """
+    if table:
+        start = history_start(start, end, (table,), days=14, cold_start="2026-03-23")
     import requests
 
     frames = []

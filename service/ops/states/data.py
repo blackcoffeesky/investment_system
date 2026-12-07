@@ -7,12 +7,16 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from service.ops.states.base_state import BaseState
 from service.ops.messages import Message, MessageLevel, StateResult
 
 # ---------------------------------------------------------------- 常量
-# 每次抓数回溯多少天。建库时用 CLI 的 --full 或手动传更长的 start。
-FETCH_LOOKBACK_DAYS = 400
+def _business_date() -> str:
+    return datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+
 
 # 新鲜度判定**只在数据层**（`datahub.port.data_health`）：期望覆盖日、宽限、
 # SPARSE 上限、空表与冻结表的分类都由那边给结论。这里只决定消息级别与阻塞策略。
@@ -29,7 +33,14 @@ class FetchState(BaseState):
         ctx.logger.info("[fetch] 开始拉取全部启用源")
 
     def run(self, ctx) -> StateResult:
-        report = ctx.data.run_update()
+        end = _business_date()
+        request = {"run_id": ctx.run_id, "mode": "regular" if ctx.regular_fetch else "directed",
+                   "start": end, "end": end}
+        if ctx.store is not None:
+            request = ctx.store.record_fetch(request, None)
+        report = ctx.data.run_update(start=request["start"], end=end)
+        if ctx.store is not None:
+            ctx.store.record_fetch(request, report.window_complete)
         if report.success:
             return StateResult.ok(report.summary(), self.name)
 
