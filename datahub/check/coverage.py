@@ -129,13 +129,12 @@ def freshness(tables=None, *, today: str | pd.Timestamp | None = None,
     idx = meta.set_index("name")
     names = list(tables) if tables is not None else [str(n) for n in idx.index]
 
-    scanned = _report_scan_date(path)
     frozen = _frozen_tables()
     skipped_frozen: list[str] = []
     out: list[dict] = []
     for t in names:
         if t in REPORT_TABLES and t in idx.index:
-            out.append(_report_coverage(t, idx.loc[t], scanned))
+            out.append(_report_coverage(t, idx.loc[t]))
             continue
         if t not in idx.index:
             print(f"[新鲜度] 监控清单里的 {t!r} 不在 metadata 里（改名/删表了？"
@@ -249,13 +248,12 @@ def data_health(today: "str | pd.Timestamp | None" = None,
     # 监控范围 = metadata 表 ∪ 手工导入表 ∪ **源注册表里出现的所有表**。
     # 只按 metadata 遍历的话，"源登记了但表没建/元数据丢了"会被完全漏掉——
     # 那正是最该报的情形（抓取会失败、检查也没有它）。
-    scanned = _report_scan_date(path)
     names = sorted(set(str(n) for n in idx.index) | set(manual) | auto | on_demand | frozen)
     out: list[dict] = []
     for name in names:
         if name in REPORT_TABLES:
             if name in idx.index:
-                out.append(_report_coverage(name, idx.loc[name], scanned))
+                out.append(_report_coverage(name, idx.loc[name]))
             continue
         row = idx.loc[name] if name in idx.index else None
         kind = _txt(row.get("kind")) if row is not None else ""
@@ -405,26 +403,11 @@ def _as_now(today: "str | pd.Timestamp | None" = None) -> pd.Timestamp:
     return ts.tz_localize("Asia/Shanghai") if ts.tzinfo is None else ts
 
 
-def _report_scan_date(path: Path | None) -> tuple[str | None, str | None]:
-    from datahub.core.conn import connection
-
-    from datahub.core.schema import scan_boundary
-
-    with connection(path, readonly=True) as con:
-        boundary = scan_boundary(con, "report_original")
-        columns = {row[1] for row in con.execute("PRAGMA table_info(sync_log)")}
-        scanned = None
-        if "scanned_through" in columns:
-            row = con.execute("SELECT scanned_through FROM sync_log WHERE name='report_original'").fetchone()
-            scanned = row[0] if row else None
-        return boundary, scanned
-
-
-def _report_coverage(table: str, meta: pd.Series, scan: tuple[str | None, str | None]) -> dict:
+def _report_coverage(table: str, meta: pd.Series) -> dict:
     actual = _txt(meta.get("end_date"))
     return {"table": table, "freq": "SPARSE", "kind": meta.get("kind"),
             "category": "document", "level": "ok", "actual": actual, "expect": "",
-            "latest_publication": actual or None, "scan_restart_date": scan[0], "scanned_through": scan[1],
+            "latest_publication": actual or None,
             "stale": False, "overdue": False, "days_behind": 0,
             "empty": not _int(meta.get("n_rows")), "missing_meta": False, "lag_days": 0,
-            "text": "覆盖按原件发布日期；采集窗口起点单独记录，空发布日不计缺口"}
+            "text": "覆盖按原件发布日期，空发布日不计缺口"}

@@ -10,7 +10,7 @@ import sqlite3
 import pandas as pd
 
 from datahub import ROOT, pipeline
-from datahub.core.conn import bind_database, connect, connection
+from datahub.core.conn import bind_database, connect
 from datahub.core.schema import DATA_DDL
 from datahub.core import write
 from datahub.core.metadata_maintenance import ensure_metadata, refresh_metadata
@@ -18,7 +18,6 @@ from datahub.registration import BUSINESS_TARGET, Registry, SyncPlan, Source, lo
 from datahub.sources.api.ashare import QuotaExhausted
 
 MISSING_DIR = ROOT / "data" / "missing"
-DEFAULT_START = "2000-01-01"
 
 
 def _period_end(freq: str, today: pd.Timestamp, lag: int) -> pd.Timestamp | None:
@@ -70,7 +69,7 @@ def _source_due(con: sqlite3.Connection, schedule: SyncPlan, tables: list[str],
     triggered: list[str] = []
     covered: list[tuple[str, object, object]] = []
     oldest_sparse: pd.Timestamp | None = None
-    sparse_days_eff = int(schedule.min_interval_days or sparse_days)
+    sparse_days_eff = sparse_days if schedule.min_interval_days is None else schedule.min_interval_days
 
     for t in tables:
         row = con.execute("SELECT freq, lag_days, end_date FROM metadata WHERE name=?",
@@ -85,6 +84,9 @@ def _source_due(con: sqlite3.Connection, schedule: SyncPlan, tables: list[str],
             triggered.append(t)
             continue
         if freq in ("SPARSE", "EVENT"):
+            if sparse_days_eff == 0:
+                triggered.append(t)
+                continue
             last = _last_synced(con, t)
             if last is None:
                 triggered.append(t)
@@ -145,7 +147,7 @@ def _still_behind(con: sqlite3.Connection, tables: list[str],
 
 
 def _mark_synced(con: sqlite3.Connection, table: str, *, commit: bool = True) -> None:
-    con.execute("INSERT OR REPLACE INTO sync_log(name, last_at) VALUES (?,?)",
+    con.execute("INSERT INTO sync_log(name, last_at) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET last_at=excluded.last_at",
                 (table, pd.Timestamp.now().isoformat(timespec="seconds")))
     if commit:
         con.commit()
@@ -180,40 +182,6 @@ def _dry_report(source: Source, schedule: SyncPlan, tables: list[str],
              "multi" if isinstance(response, pd.DataFrame) else "single")
     print(f"  [dry] {tables[0]:22s} {label:6s} {len(response):5d} 行  {source.fetch.__name__}")
     return {**details, "rows": len(response), "msg": ""}
-
-
-def _scan_window(con, path, table, schedule, start, end, today, *, automatic):
-    from datahub.core.schema import ensure_scan_columns, scan_boundary
-
-    if con is not None:
-        ensure_scan_columns(con)
-    if start == DEFAULT_START:
-        start = min(end, str(today.date()))
-    if automatic:
-        if con is not None:
-            start = scan_boundary(con, table) or start
-            con.execute("""INSERT INTO sync_log(name, pending_from) VALUES (?, ?)
-                           ON CONFLICT(name) DO UPDATE SET pending_from=COALESCE(pending_from, excluded.pending_from)
-                           WHERE scanned_through IS NULL""", (table, start))
-            con.commit()
-        elif path.is_file():
-            with connection(path, readonly=True) as reader:
-                start = scan_boundary(reader, table) or start
-    limit = pd.Timestamp(start) + pd.Timedelta(days=schedule.scan_window_days - 1)
-    if not automatic and end > str(limit.date()):
-        raise ValueError(f"显式采集最多 {schedule.scan_window_days} 天，请分段运行")
-    return start, min(end, str(limit.date()))
-
-
-def _record_scan(con, table, end, *, automatic):
-    if not automatic:
-        con.execute("""INSERT INTO sync_log(name, last_at) VALUES (?, ?)
-                    ON CONFLICT(name) DO UPDATE SET last_at=excluded.last_at""",
-                    (table, pd.Timestamp.now().isoformat(timespec="seconds")))
-        return
-    con.execute("""UPDATE sync_log SET last_at=?, scanned_through=MAX(COALESCE(scanned_through, ?), ?),
-                   pending_from=NULL WHERE name=?""",
-                (pd.Timestamp.now().isoformat(timespec="seconds"), end, end, table))
 
 
 def request_window(start: str | None, end: str | None, *, today: str | None = None) -> tuple[str, str]:
@@ -272,8 +240,7 @@ def run(start: str | None = None, end: str | None = None,
         con = None if dry_run else (connect() if registry is None else connect(path))
     if con is not None:
         con.executescript(DATA_DDL)
-        write.ensure_tables(con, sorted({table for _, dataset, plan in picked
-                                        if plan.scan_window_days is None for table in dataset.tables}))
+        write.ensure_tables(con, sorted({table for _, dataset, _ in picked for table in dataset.tables}))
 
     results = []
     today = (pd.Timestamp(today).normalize() if today
@@ -281,14 +248,10 @@ def run(start: str | None = None, end: str | None = None,
     for source, dataset, schedule in picked:
         tables = list(dataset.tables)
         table_group = "|".join(tables)
-        windowed = schedule.scan_window_days is not None
-        automatic = False
-        request_start, request_end = start, end
-
         # **按该源全部表判断**：任一张"应到而未到"就调一次；全覆盖才跳过
         triggered: list[str] = list(tables)
         why = ""
-        if con is not None and not force and not windowed:
+        if con is not None and not force:
             due, triggered, why = _source_due(con, schedule, tables, today)
             if not due:
                 print(f"  {tables[0]:22s} 跳过  {why}")
@@ -305,16 +268,9 @@ def run(start: str | None = None, end: str | None = None,
             from datahub.sources.retry import call_with_retry
 
             _params = {**source.params, **(param_override or {})}
-            if windowed:
-                stage = "sync"
-                if con is not None:
-                    from datahub.core.schema import ensure_scan_columns
-
-                    ensure_scan_columns(con)
-                stage = "source"
             with bind_database(path):
                 obj = call_with_retry(
-                    lambda: source.fetch(start=request_start, end=request_end, table=tables[0], **_params),
+                    lambda: source.fetch(start=start, end=end, table=tables[0], **_params),
                     on_retry=lambda n, exc: print(
                         f"  {tables[0]:22s} 第 {n} 次重试（{type(exc).__name__}）"))
 
@@ -322,20 +278,13 @@ def run(start: str | None = None, end: str | None = None,
             #  **明确确认无新增**（`declares_unchanged`）→ `无新增` + 推进 sync_log；
             #  否则 → `跳过` + **不推进**（盘中空、盘后重跑要能真抓）。
             if obj is None or (hasattr(obj, "__len__") and len(obj) == 0):
-                if windowed and dry_run:
-                    results.append({**_dry_report(source, schedule, tables, obj, triggered),
-                                    "window": [request_start, request_end]})
-                    continue
                 if schedule.declares_unchanged and not dry_run:
                     # **一个同步单元**：全部 `sync_log` 写完后一次提交，
                     # 否则第二张表失败时第一张已经推进（跨表不一致）。
                     stage = "sync"
                     try:
-                        if windowed:
-                            _record_scan(con, tables[0], request_end, automatic=automatic)
-                        else:
-                            for t in tables:
-                                _mark_synced(con, t, commit=False)
+                        for t in tables:
+                            _mark_synced(con, t, commit=False)
                         con.commit()
                     except Exception:  # noqa: BLE001
                         try:
@@ -348,8 +297,7 @@ def run(start: str | None = None, end: str | None = None,
                     results.append({"table": table_group, "status": "无新增", "rows": 0,
                                     "msg": msg, "tables": tables,
                                     "triggered_by": triggered, "partial": [],
-                                    "_called": True,
-                                    **({"window": [request_start, request_end]} if windowed else {})})
+                                    "_called": True})
                 else:
                     msg = "本次返回空，原因未确认（下次仍会尝试）"
                     print(f"  {tables[0]:22s} 跳过  {msg}  {source.fetch.__name__}")
@@ -359,10 +307,7 @@ def run(start: str | None = None, end: str | None = None,
                 continue
 
             if dry_run:
-                detail = _dry_report(source, schedule, tables, obj, triggered)
-                if windowed:
-                    detail["window"] = [request_start, request_end]
-                results.append(detail)
+                results.append(_dry_report(source, schedule, tables, obj, triggered))
                 continue
 
             assert con is not None
@@ -372,18 +317,15 @@ def run(start: str | None = None, end: str | None = None,
                           if source.output == "raw" else None)
                 with bind_database(path):
                     execution = pipeline.execute(dataset, con, pipeline.Input(source.output, obj, parser=parser),
-                                                 mode="daily", end=request_end)
+                                                 mode="daily", end=end)
             except pipeline.IntakeError as exc:
                 committed.update(exc.committed)
                 stage = "data" if exc.stage == "write" else exc.stage
                 raise exc.__cause__ or exc
             committed.update(execution.committed)
             stage = "sync"
-            if windowed:
-                _record_scan(con, tables[0], request_end, automatic=automatic)
-            else:
-                for table in tables:
-                    _mark_synced(con, table, commit=False)
+            for table in tables:
+                _mark_synced(con, table, commit=False)
             _apply_note(con, source, schedule, tables)
             con.commit()
             partial = _still_behind(con, tables, today)
@@ -395,7 +337,7 @@ def run(start: str | None = None, end: str | None = None,
             results.append({"table": table_group, "status": "ok", "rows": count,
                             "committed": committed, "msg": msg, "tables": tables,
                             "triggered_by": triggered, "partial": partial, "_called": True,
-                            **({"window": [request_start, request_end]} if windowed else {})})
+                            "window_complete": not partial and any(not frame.empty for frame in execution.changes.values())})
         except Exception as e:  # noqa: BLE001
             from datahub.sources.retry import classify_error
 
@@ -419,8 +361,7 @@ def run(start: str | None = None, end: str | None = None,
             results.append({"table": table_group, "status": "失败", "rows": done, "msg": msg,
                             "kind": classify_error(e), "stage": stage,
                             "committed": dict(committed), "tables": tables,
-                            "triggered_by": triggered, "partial": partial, "_called": True,
-                            **({"window": [request_start, request_end]} if windowed else {})})
+                            "triggered_by": triggered, "partial": partial, "_called": True})
             print(f"  {table_group:22s} 失败  {msg}")
             if not dry_run:
                 MISSING_DIR.mkdir(parents=True, exist_ok=True)
@@ -451,8 +392,8 @@ def run(start: str | None = None, end: str | None = None,
             con.close()
 
     for row in results:
-        row["window_complete"] = ((row["status"] in ("ok", "无新增") and not row.get("partial"))
-                                  or (row["status"] == "跳过" and not row.get("_called")))
+        row.setdefault("window_complete", row["status"] == "无新增"
+                       or (row["status"] == "跳过" and not row.get("_called")))
     return pd.DataFrame(results)
 
 
@@ -583,7 +524,7 @@ def main(argv: list[str] | None = None) -> int:
              param_override=params or None)
     print("\n汇总：")
     print(df.groupby("status").size().to_string())
-    return int("window" in df and bool(((df["status"] == "失败") & df["window"].notna()).any()))
+    return int((df["status"] == "失败").any())
 
 
 if __name__ == "__main__":

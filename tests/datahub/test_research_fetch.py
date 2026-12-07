@@ -81,7 +81,7 @@ def test_research_daily_pagination_failure_replay_and_empty():
                            BEGIN SELECT RAISE(ABORT, 'fixture cursor refused'); END""")
         fail = False
         detail, _ = execute(NEXT, start=DAY, end=NEXT, dry_run=True)
-        assert detail["status"] == "dry" and detail["window"] == [DAY, NEXT]
+        assert detail["status"] == "dry"
         assert port.query_report(digest) is None and not eastmoney.original_directory(db).exists()
 
         class RejectOriginalCommit(sqlite3.Connection):
@@ -114,7 +114,7 @@ def test_research_daily_pagination_failure_replay_and_empty():
             con.execute("DROP TRIGGER reject_scan")
         requests.clear()
         detail, _ = execute(NEXT, start=DAY, end=NEXT)
-        assert detail["status"] == "ok" and detail["rows"] == 0 and detail["window"] == [DAY, NEXT]
+        assert detail["status"] == "ok" and detail["rows"] == 0
         assert all(call["beginTime"] == DAY and call["endTime"] == NEXT for call in requests)
         assert [call["pageNo"] for call in requests if call["qType"] == 0] == [1, 2]
         args = ["research", "--db", str(db), "--load"]
@@ -134,7 +134,7 @@ def test_research_daily_pagination_failure_replay_and_empty():
         empty = True
         detail, downloads = execute("2026-12-12")
         assert detail["status"] == "无新增" and not downloads
-        assert detail["window"] == ["2026-12-12", "2026-12-12"]
+        assert requests[-1]["beginTime"] == requests[-1]["endTime"] == "2026-12-12"
         with closing(sqlite3.connect(db)) as con, con:
             assert con.execute("SELECT name,last_at FROM sync_log").fetchone()[0] == "report_original"
 
@@ -200,3 +200,51 @@ def test_research_and_financial_sync_share_bound_db_without_metadata_crossing():
 
         (original_directory(db) / f"{digest}.pdf").write_bytes(b"corrupt")
         assert set(port.check()["document_state"].dropna()) == {"hash_mismatch", "invalid_version"}
+
+def test_research_scans_every_segment_and_preserves_existing_sync_log():
+    with TemporaryDirectory() as folder:
+        root = Path(folder)
+        for legacy_columns in (False, True):
+            db = root / f"business-{legacy_columns}.sqlite"
+            registry = registration.load_registry(targets={"business": db})
+            with closing(sqlite3.connect(db)) as con, con:
+                extra = ", scanned_through TEXT, pending_from TEXT" if legacy_columns else ""
+                con.execute(f"CREATE TABLE sync_log(name TEXT PRIMARY KEY, last_at TEXT{extra})")
+                con.execute("INSERT INTO sync_log(name,last_at) VALUES ('vix','2001-01-02')")
+                if legacy_columns:
+                    con.execute("INSERT INTO sync_log VALUES ('report_original','old','retired-value',NULL)")
+            windows = []
+            fail_second = True
+
+            def request(url, **kwargs):
+                if "reportapi" not in url:
+                    return _response(body=_fixture())
+                params = kwargs["params"]
+                windows.append((params["beginTime"], params["endTime"]))
+                if fail_second and params["beginTime"] == "2026-12-08":
+                    raise ValueError("fixture later segment failed")
+                data = [_item(FIRST)] if params["qType"] == 0 and params["beginTime"] == "2026-12-01" else []
+                return _response(data, TotalPage=int(bool(data)))
+
+            with (patch.object(eastmoney.requests, "get", side_effect=request),
+                  patch.object(sync, "MISSING_DIR", root / "logs")):
+                def run():
+                    return sync.run(start="2026-12-01", end="2026-12-09", only=["report_original"],
+                                    today="2026-12-09", registry=registry).iloc[0]
+
+                assert run()["stage"] == "source"
+                assert DataPort(db).query_report(sha256(_fixture()).hexdigest()) is None
+                fail_second = False
+                windows.clear()
+                result = run()
+                assert result["status"] == "ok" and result["rows"] == 1
+                assert windows == [("2026-12-01", "2026-12-07")] * 3 + [("2026-12-08", "2026-12-09")] * 3
+                assert run()["rows"] == 0
+
+            with closing(sqlite3.connect(db)) as con:
+                assert con.execute("SELECT last_at FROM sync_log WHERE name='vix'").fetchone() == ("2001-01-02",)
+                assert con.execute("SELECT COUNT(*) FROM report_original").fetchone() == (1,)
+                assert con.execute("SELECT COUNT(*) FROM report_page").fetchone() == (0,)
+                assert len(con.execute("PRAGMA table_info(sync_log)").fetchall()) == (4 if legacy_columns else 2)
+                if legacy_columns:
+                    assert con.execute("SELECT scanned_through FROM sync_log WHERE name='report_original'").fetchone() == ("retired-value",)

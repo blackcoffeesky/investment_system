@@ -1,7 +1,7 @@
 """Eastmoney report discovery, PDF intake, and research dataset contracts."""
 
 from dataclasses import asdict, dataclass
-from datetime import date as Date
+from datetime import date as Date, timedelta
 from hashlib import sha256
 import json
 import os
@@ -221,35 +221,39 @@ def fetch(start: str, end: str, table: str, *, info_code: str | None = None,
         report_source(info_code)
     reports: dict[str, ReportSource] = {}
     page_size = 50
-    for category in (0, 1, 2):
-        for page in range(1, int(max_pages) + 1):
-            params = {"industryCode": "*", "industry": "*", "pageNo": page,
-                      "pageSize": page_size, "qType": category, "beginTime": start, "endTime": end}
-            response = requests.get("https://reportapi.eastmoney.com/report/list", params=params,
-                                    headers={"User-Agent": "Mozilla/5.0"}, timeout=(10, 30))
-            response.raise_for_status()
-            payload = response.json()
-            records = payload.get("data")
-            if not isinstance(records, list):
-                raise ValueError("东方财富研报清单响应缺少 data 列表")
-            for record in records:
-                code = record["infoCode"]
-                published = Date.fromisoformat(record["publishDate"][:10])
-                if not first <= published <= last or (info_code is not None and code != info_code):
-                    continue
-                if code not in reports:
-                    reports[code] = report_source(code, title=record.get("title") or "",
-                                                  org=record.get("orgSName") or record.get("orgName") or "",
-                                                  date=published.isoformat())
-            pages = payload.get("TotalPage") or payload.get("totalPage")
-            if not records and pages is not None and page < int(pages):
-                raise ValueError("东方财富研报清单在分页结束前返回空页")
-            if not records or (pages is not None and page >= int(pages)) or (
-                pages is None and len(records) < page_size
-            ):
-                break
-        else:
-            raise ValueError(f"东方财富研报类别 {category} 超过分页上限，未完成日期窗口")
+    segment_start = first
+    while segment_start <= last:
+        segment_end = min(segment_start + timedelta(days=6), last)
+        for category in (0, 1, 2):
+            for page in range(1, int(max_pages) + 1):
+                params = {"industryCode": "*", "industry": "*", "pageNo": page,
+                          "pageSize": page_size, "qType": category, "beginTime": segment_start.isoformat(), "endTime": segment_end.isoformat()}
+                response = requests.get("https://reportapi.eastmoney.com/report/list", params=params,
+                                        headers={"User-Agent": "Mozilla/5.0"}, timeout=(10, 30))
+                response.raise_for_status()
+                payload = response.json()
+                records = payload.get("data")
+                if not isinstance(records, list):
+                    raise ValueError("东方财富研报清单响应缺少 data 列表")
+                for record in records:
+                    code = record["infoCode"]
+                    published = Date.fromisoformat(record["publishDate"][:10])
+                    if not segment_start <= published <= segment_end or (info_code is not None and code != info_code):
+                        continue
+                    if code not in reports:
+                        reports[code] = report_source(code, title=record.get("title") or "",
+                                                      org=record.get("orgSName") or record.get("orgName") or "",
+                                                      date=published.isoformat())
+                pages = payload.get("TotalPage") or payload.get("totalPage")
+                if not records and pages is not None and page < int(pages):
+                    raise ValueError("东方财富研报清单在分页结束前返回空页")
+                if not records or (pages is not None and page >= int(pages)) or (
+                    pages is None and len(records) < page_size
+                ):
+                    break
+            else:
+                raise ValueError(f"东方财富研报{segment_start} 至 {segment_end} 类别 {category} 超过分页上限，未完成日期窗口")
+        segment_start = segment_end + timedelta(days=1)
     if info_code is not None and not reports:
         raise ValueError(f"指定研报 {info_code} 未出现在 {start} 至 {end} 的清单")
     rows = []
@@ -311,7 +315,7 @@ ORIGINAL_DATASET = Dataset("report_original", (BUSINESS_TARGET,), ("report_origi
 
 DECLARATIONS = ((ORIGINAL_DATASET, Source("eastmoney_research", ORIGINAL_DATASET.id, "web",
                                           "standard", fetch)),)
-PLANS = (SyncPlan("eastmoney_research", "documents", declares_unchanged=True, scan_window_days=7),)
+PLANS = (SyncPlan("eastmoney_research", "documents", declares_unchanged=True, min_interval_days=0),)
 
 
 def pending_originals(db: Path, limit: int) -> list[str]:

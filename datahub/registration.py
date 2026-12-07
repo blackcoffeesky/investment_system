@@ -51,7 +51,6 @@ class SyncPlan:
     declares_unchanged: bool = False
     note: str = ""
     backfill: Callable[..., Any] | None = None
-    scan_window_days: int | None = None
 
 
 @dataclass(frozen=True)

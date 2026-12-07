@@ -204,20 +204,3 @@ REPORT_FILE_DDL = (
         PRIMARY KEY (sha256, parser_id, parser_version, page_number)
     )""",
 )
-
-
-def ensure_scan_columns(con: sqlite3.Connection) -> None:
-    columns = {row[1] for row in con.execute("PRAGMA table_info(sync_log)")}
-    for name in ("scanned_through", "pending_from"):
-        if name not in columns:
-            con.execute(f"ALTER TABLE sync_log ADD COLUMN {name} TEXT")
-
-
-def scan_boundary(con: sqlite3.Connection, key: str) -> str | None:
-    columns = {row[1] for row in con.execute("PRAGMA table_info(sync_log)")}
-    if {"scanned_through", "pending_from"} <= columns:
-        row = con.execute("SELECT COALESCE(scanned_through, pending_from) FROM sync_log WHERE name=?",
-                          (key,)).fetchone()
-        if row and row[0]:
-            return row[0]
-    return None

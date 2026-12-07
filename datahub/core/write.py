@@ -154,12 +154,17 @@ def ensure_tables(con: sqlite3.Connection, tables: list[str]) -> list[str]:
     """抓取前初始化已登记的表结构，提交独立的初始化事务。"""
     if con.in_transaction:
         raise sqlite3.ProgrammingError("ensure_tables 需要没有挂起事务的连接")
-    made = [table for table in tables if table in LONG_SCHEMAS or table in STATIC_SCHEMAS]
+    made = [table for table in tables if table in LONG_SCHEMAS or table in STATIC_SCHEMAS or table in REPORT_COLUMNS]
     if not made:
         return made
     con.execute("BEGIN")
     try:
+        if any(table in REPORT_COLUMNS for table in made):
+            for statement in REPORT_FILE_DDL:
+                con.execute(statement)
         for table in made:
+            if table in REPORT_COLUMNS:
+                continue
             if table in LONG_SCHEMAS:
                 con.execute(_ddl_long(table))
                 _ensure_long_columns(con, table)
