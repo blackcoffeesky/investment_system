@@ -152,16 +152,12 @@ class OpsStore:
             row = con.execute("SELECT payload FROM ops_state WHERE state='fetch'").fetchone()
             progress = json.loads(row[0] or "{}") if row else {}
             if completed is None and request["mode"] == "regular":
-                boundary = progress.get("confirmed_end") or progress.get("pending_start") or request["end"]
+                boundary = progress.get("confirmed_end") or request["end"]
                 request = {**request, "start": min(boundary, request["end"])}
             if completed is None or progress.get("request", {}).get("run_id") == request["run_id"]:
                 progress["request"] = {**request, "completed": completed}
-            if request["mode"] == "regular":
-                if completed is None:
-                    progress["pending_start"] = min(progress.get("pending_start", request["start"]), request["start"])
-                elif completed:
-                    progress["confirmed_end"] = max(progress.get("confirmed_end", request["end"]), request["end"])
-                    progress.pop("pending_start", None)
+            if request["mode"] == "regular" and completed:
+                progress["confirmed_end"] = max(progress.get("confirmed_end", request["end"]), request["end"])
             con.execute("""INSERT INTO ops_state(state,status,payload) VALUES ('fetch','pending',?)
                         ON CONFLICT(state) DO UPDATE SET payload=excluded.payload""",
                         (json.dumps(progress, ensure_ascii=False),))

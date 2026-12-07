@@ -72,3 +72,18 @@ def test_fetch_replays_a_partially_committed_window():
             manager.store.record_fetch({"run_id": "old", "mode": "regular",
                                         "start": "2026-12-02", "end": "2026-12-03"}, True)
             assert manager.store.fetch_progress()["confirmed_end"] == "2026-12-06"
+
+def test_first_failed_fetch_restarts_from_next_business_date():
+    with TemporaryDirectory() as directory:
+        from service.ops.store import OpsStore
+
+        store = OpsStore(Path(directory) / "ops.sqlite")
+        first = store.record_fetch({"run_id": "first", "mode": "regular",
+                                    "start": "2026-12-06", "end": "2026-12-06"}, None)
+        store.record_fetch(first, False)
+        assert "confirmed_end" not in store.fetch_progress()
+        second = store.record_fetch({"run_id": "second", "mode": "regular",
+                                     "start": "2026-12-06", "end": "2026-12-07"}, None)
+        assert second["start"] == second["end"] == "2026-12-07"
+        store.record_fetch(second, True)
+        assert store.fetch_progress()["confirmed_end"] == "2026-12-07"
