@@ -14,7 +14,7 @@ from datahub.core.conn import bind_database, connection
 from datahub.core.schema import REPORT_TABLES
 from datahub.port import DataPort
 from datahub.sources.crawlers import eastmoney
-from datahub.sources.manual.research import PdfInput
+from datahub.sources.crawlers.eastmoney import PdfInput
 from tests.datahub.test_pdf_text import _fixture
 
 DAY = "2026-12-02"

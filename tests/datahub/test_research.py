@@ -7,10 +7,9 @@ import sqlite3
 
 from datahub.core import conn
 from datahub.port import DataPort
-from datahub.sources.manual.research import ReportSource
 from datahub import intake, pipeline, registration
 from datahub.parsers.pdf_text import parse_pdf
-from datahub.sources.manual.research import PdfInput
+from datahub.sources.crawlers.eastmoney import PdfInput, ReportSource
 from tests.datahub.test_pdf_text import _fixture
 
 
@@ -50,7 +49,7 @@ def test_research_identity_origins_versions_and_page_query():
         other = replace(SOURCE, source="another")
         assert _submit(db, renamed, other).committed == {"report_source": 1}
         upgraded = replace(parse_pdf(renamed), parser_version="next")
-        with patch("datahub.sources.manual.research.parse_pdf", return_value=upgraded):
+        with patch("datahub.sources.crawlers.eastmoney.parse_pdf", return_value=upgraded):
             assert _submit(db, renamed).committed == {"report_parse": 1, "report_page": 3}
         updated = replace(other, title="Revised title")
         assert _submit(db, renamed, updated).committed == {"report_source": 1}
@@ -103,7 +102,7 @@ def test_research_failures_leave_no_partial_version_or_source():
                            WHEN NEW.page_number=2 BEGIN
                            SELECT RAISE(ABORT, 'fixture page write failed'); END""")
         upgraded = replace(parse_pdf(payload), parser_version="next")
-        with patch("datahub.sources.manual.research.parse_pdf", return_value=upgraded):
+        with patch("datahub.sources.crawlers.eastmoney.parse_pdf", return_value=upgraded):
             failed = _failure(db, payload, replace(SOURCE, source="other"))
             assert failed.stage == "write" and "fixture page write failed" in str(failed)
             assert DataPort(db).query_report(digest) == before

@@ -17,11 +17,10 @@ BUSINESS_TARGET = "business"
 
 @dataclass(frozen=True)
 class IntakeOptions:
-    inputs: tuple[str, ...]
-    label: str = ""
-    note: str = ""
-    aliases: tuple[str, ...] = ()
-
+    inputs: tuple[str, ...]      # What types of inputs can be manually imported?（"raw" / "standard"）
+    label: str = ""              # Display Name
+    note: str = ""               # import tips
+    aliases: tuple[str, ...] = () # CLI aliases
 
 @dataclass(frozen=True)
 class Dataset:
@@ -195,7 +194,8 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
                   parsers: Iterable[Parser] | None = None,
                   plans: Iterable[SyncPlan] | None = None) -> Registry:
     """装配并校验数据集、目标库、源与解析器之间的引用。"""
-    from datahub.sources.manual import monthly, research, wgc
+    from datahub.sources.crawlers import eastmoney
+    from datahub.sources.manual import monthly, wgc
 
     paths = {key: Path(path) for key, path in
              ({BUSINESS_TARGET: DB_PATH} if targets is None else targets).items()}
@@ -218,7 +218,7 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
         if set(plan_map) != set(_PLAN_ORDER):
             raise ValueError("同步计划与生产顺序清单不一致")
         plan_map = {key: plan_map[key] for key in _PLAN_ORDER}
-    ps = _index((parser for parser in (*wgc.PARSERS, research.PARSER) if parser.dataset in ds)
+    ps = _index((parser for parser in (*wgc.PARSERS, eastmoney.PARSER) if parser.dataset in ds)
                 if parsers is None else parsers)
     for entry in ds.values():
         if entry.daily_cutoff not in ("date", "none"):
