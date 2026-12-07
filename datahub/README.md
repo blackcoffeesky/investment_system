@@ -74,4 +74,11 @@ pages = DataPort().read("report_page", sha256="<SHA-256>", page=1)
 也可按 `parser_id` 和 `parser_version` 筛选。用 `DataPort().report_original_status(sha256)`
 核对原件状态。PDF 默认保存于库旁 `data/<库名>-pdfs/`，可用 `DATAHUB_REPORT_DIR` 指定原件目录。
 解析失败保留原件，重跑可把已保存的 PDF 交回 `datahub.intake`。
-旧库仍可查询，写入前需要单独安排结构迁移。
+旧库需要先转换副本。源库用只读备份，失败时副本内的结构迁移回滚，源库仍可用于恢复。
+
+```powershell
+python -m datahub.migrate_research --source old.sqlite --copy research-copy.sqlite --pdf-root "<PDF 语料目录>"
+```
+
+`--copy` 必须是新路径。命令输出副本原件目录和可用、待补数量。后续读取该副本时，若设置过
+`DATAHUB_REPORT_DIR`，应指向命令报告的目录。

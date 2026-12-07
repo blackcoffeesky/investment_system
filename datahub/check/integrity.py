@@ -9,7 +9,7 @@ from typing import cast
 import pandas as pd
 
 from datahub.core.conn import connect, connection
-from datahub.core.schema import EAV_TABLES, REPORT_INTERNAL_TABLES, REPORT_TABLES, legacy_reports
+from datahub.core.schema import EAV_TABLES, REPORT_TABLES
 from datahub.check.acknowledgements import _confirmed_dates, unacked
 from datahub.check.coverage import (
     SPARSE_MAX_AGE,
@@ -82,7 +82,7 @@ def run(path: Path | None = None, recent_days: int = 90,
     with connection(path, timeout=5.0, readonly=True) as con:
         report_rows = _research_checks(con, database_path(path))
         meta = cast(pd.DataFrame, pd.read_sql("SELECT * FROM metadata", con))
-        meta = meta.loc[~meta["name"].isin((*REPORT_INTERNAL_TABLES, *REPORT_TABLES))]
+        meta = meta.loc[~meta["name"].isin(REPORT_TABLES)]
         acked = _confirmed_dates(con)
 
     ack_map: dict[str, set[str]] = {}
@@ -340,7 +340,7 @@ def _research_checks(con, db: Path) -> list[dict]:
     from datahub.core.read import report_original_status
     from datahub.sources.crawlers.eastmoney import original_directory
 
-    if legacy_reports(con) or not con.execute(
+    if not con.execute(
         "SELECT 1 FROM sqlite_master WHERE name='report_original'"
     ).fetchone():
         return []

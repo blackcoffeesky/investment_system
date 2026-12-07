@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import sqlite3
 
-from datahub.core.schema import EAV_TABLES, REPORT_INTERNAL_TABLES, legacy_reports, migrate_data_tables, migrate_metadata
+from datahub.core.schema import EAV_TABLES, migrate_data_tables, migrate_metadata
 from datahub.core.read import LONG_SCHEMAS, STATIC_SCHEMAS
 
-INFRA_TABLES = ("metadata", "missing", "sync_log", "sqlite_sequence", *REPORT_INTERNAL_TABLES)
+INFRA_TABLES = ("metadata", "missing", "sync_log", "sqlite_sequence")
 
 # 自动建表时的元信息提示（不写的话会按日频猜测，过期判断会误报）
 FREQ_HINT = {
@@ -143,7 +143,7 @@ REPORT_KINDS = {"report_original": ("文档原件", "document", "PDF"),
 
 def update_report_metadata(con: sqlite3.Connection) -> None:
     """Refresh counts and publication bounds without loading page text."""
-    if legacy_reports(con) or not con.execute(
+    if not con.execute(
         "SELECT 1 FROM sqlite_master WHERE name='report_original'"
     ).fetchone():
         return

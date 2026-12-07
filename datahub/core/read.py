@@ -21,7 +21,7 @@ from pathlib import Path
 import pandas as pd
 
 from datahub.core.conn import connect, connection, database_path
-from datahub.core.schema import REPORT_COLUMNS, REPORT_INTERNAL_TABLES, legacy_reports
+from datahub.core.schema import REPORT_COLUMNS
 
 
 def _conn(path: Path | None = None) -> sqlite3.Connection:
@@ -40,13 +40,12 @@ def tables(path: Path | None = None) -> list[str]:
     """
     with closing(_conn(path)) as con:
         rows = con.execute("SELECT name FROM metadata ORDER BY name").fetchall()
-    return [r["name"] for r in rows if r["name"] not in REPORT_INTERNAL_TABLES]
+    return [r["name"] for r in rows]
 
 
 def metadata(path: Path | None = None) -> pd.DataFrame:
     with closing(_conn(path)) as con:
-        rows = pd.read_sql("SELECT * FROM metadata ORDER BY name", con)
-        return rows.loc[~rows["name"].isin(REPORT_INTERNAL_TABLES)].reset_index(drop=True)
+        return pd.read_sql("SELECT * FROM metadata ORDER BY name", con)
 
 
 def kind_of(name: str, path: Path | None = None) -> str:
@@ -320,32 +319,17 @@ def query_report(db: Path, sha256: str, *, parser_id: str | None = None,
             return None
         if con.execute("SELECT 1 FROM report_original WHERE sha256=?", (sha256,)).fetchone() is None:
             return None
-        if legacy_reports(con):
-            sources = [dict(row) for row in con.execute(
-                "SELECT source, info_code, title, org, date, url FROM report_source "
-                "WHERE sha256=? ORDER BY source, info_code", (sha256,))]
-            version_table = "report_parse"
-        else:
-            sources = json.loads(_report_rows(con, "report_original", sha256, column="origins").fetchone()[0])
-            version_table = "report_page"
+        sources = json.loads(_report_rows(con, "report_original", sha256, column="origins").fetchone()[0])
         versions = con.execute(
-            f"""SELECT DISTINCT parser_id, parser_version, page_count FROM {version_table} WHERE sha256=?
+            """SELECT DISTINCT parser_id, parser_version, page_count FROM report_page WHERE sha256=?
                AND (? IS NULL OR parser_id=?) AND (? IS NULL OR parser_version=?)
                ORDER BY parser_id, parser_version""",
             (sha256, parser_id, parser_id, parser_version, parser_version),
         )
         results = []
         for version in versions:
-            if version_table == "report_page":
-                pages = _report_rows(con, "report_page", sha256, parser_id=version["parser_id"],
-                                     parser_version=version["parser_version"], page=page)
-            else:
-                pages = con.execute(
-                    """SELECT page_number, text, status FROM report_page
-                       WHERE sha256=? AND parser_id=? AND parser_version=?
-                       AND (? IS NULL OR page_number=?) ORDER BY page_number""",
-                    (sha256, version["parser_id"], version["parser_version"], page, page),
-                )
+            pages = _report_rows(con, "report_page", sha256, parser_id=version["parser_id"],
+                                 parser_version=version["parser_version"], page=page)
             results.append({**dict(version), "pages": [
                 {key: row[key] for key in ("page_number", "text", "status")} for row in pages
             ]})
@@ -360,9 +344,8 @@ def report_original_status(db: Path, directory: Path, digest: str) -> dict | Non
         columns = con.execute("PRAGMA table_info(report_original)").fetchall()
         if not columns:
             return None
-        legacy = legacy_reports(con)
-        selection = "NULL, NULL" if legacy else "relative_path, size_bytes"
-        row = con.execute(f"SELECT {selection} FROM report_original WHERE sha256=?", (digest,)).fetchone()
+        row = con.execute("SELECT relative_path, size_bytes FROM report_original WHERE sha256=?",
+                          (digest,)).fetchone()
     if row is None:
         return None
     relative, size = row

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from datahub.core.schema import REPORT_INTERNAL_TABLES, REPORT_TABLES
+from datahub.core.schema import REPORT_TABLES
 from datahub.core.conn import connect
 from datahub.registration import Registry, load_registry
 from shared.utils.trading_calendar import last_closed_trading_day, trading_days
@@ -134,8 +134,6 @@ def freshness(tables=None, *, today: str | pd.Timestamp | None = None,
     skipped_frozen: list[str] = []
     out: list[dict] = []
     for t in names:
-        if t in REPORT_INTERNAL_TABLES:
-            continue
         if t in REPORT_TABLES and t in idx.index:
             out.append(_report_coverage(t, idx.loc[t], scanned))
             continue
@@ -246,8 +244,7 @@ def data_health(today: "str | pd.Timestamp | None" = None,
     on_demand -= auto
     on_demand -= frozen
 
-    manual = {table: hint for table, hint in registry.file_hints().items()
-              if table not in REPORT_INTERNAL_TABLES}
+    manual = registry.file_hints()
 
     # 监控范围 = metadata 表 ∪ 手工导入表 ∪ **源注册表里出现的所有表**。
     # 只按 metadata 遍历的话，"源登记了但表没建/元数据丢了"会被完全漏掉——
@@ -256,8 +253,6 @@ def data_health(today: "str | pd.Timestamp | None" = None,
     names = sorted(set(str(n) for n in idx.index) | set(manual) | auto | on_demand | frozen)
     out: list[dict] = []
     for name in names:
-        if name in REPORT_INTERNAL_TABLES:
-            continue
         if name in REPORT_TABLES:
             if name in idx.index:
                 out.append(_report_coverage(name, idx.loc[name], scanned))
@@ -416,7 +411,7 @@ def _report_scan_date(path: Path | None) -> tuple[str | None, str | None]:
     from datahub.core.schema import scan_boundary
 
     with connection(path, readonly=True) as con:
-        boundary = scan_boundary(con, "report_original", "eastmoney_research")
+        boundary = scan_boundary(con, "report_original")
         columns = {row[1] for row in con.execute("PRAGMA table_info(sync_log)")}
         scanned = None
         if "scanned_through" in columns:

@@ -13,7 +13,7 @@ import sqlite3
 import pandas as pd
 import requests
 
-from datahub.core.schema import REPORT_COLUMNS, REPORT_TABLES, legacy_reports
+from datahub.core.schema import REPORT_COLUMNS, REPORT_TABLES
 from datahub.core.write import write_reports
 from datahub.parsers.pdf_text import DocumentText, PARSER_ID, PARSER_VERSION, parse_pdf
 from datahub.registration import BUSINESS_TARGET, Dataset, IntakeOptions, Parser, Source, SyncPlan
@@ -79,8 +79,6 @@ def differences(con: sqlite3.Connection | None,
                 frames: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
     if con is None:
         return frames
-    if legacy_reports(con):
-        raise ValueError("旧版研报库须先在副本迁移")
     if not con.execute("SELECT 1 FROM sqlite_master WHERE name='report_original'").fetchone():
         return frames
     changes = frames.copy()
@@ -269,8 +267,6 @@ def fetch(start: str, end: str, table: str, *, info_code: str | None = None,
 def _write_original_batch(con: sqlite3.Connection, table: str, batch: pd.DataFrame) -> int:
     from datahub.core.conn import database_path
 
-    if legacy_reports(con):
-        raise ValueError("旧版研报库须先在副本迁移")
     count = 0
     store = original_directory(database_path())
     merged = {}
@@ -327,8 +323,6 @@ def pending_originals(db: Path, limit: int) -> list[str]:
     if not db.is_file():
         return []
     with connection(db, readonly=True) as con:
-        if legacy_reports(con):
-            raise ValueError("旧版研报库须先在副本迁移")
         if not con.execute("SELECT 1 FROM sqlite_master WHERE name='report_original'").fetchone():
             return []
         candidates = con.execute("""

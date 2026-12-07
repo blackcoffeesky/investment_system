@@ -180,7 +180,7 @@ def _dry_report(source: Source, schedule: SyncPlan, tables: list[str],
     return {**details, "rows": len(response), "msg": ""}
 
 
-def _scan_window(con, path, table, source, schedule, start, end, today, *, automatic):
+def _scan_window(con, path, table, schedule, start, end, today, *, automatic):
     from datahub.core.schema import ensure_scan_columns, scan_boundary
 
     if con is not None:
@@ -189,14 +189,14 @@ def _scan_window(con, path, table, source, schedule, start, end, today, *, autom
         start = min(end, str(today.date()))
     if automatic:
         if con is not None:
-            start = scan_boundary(con, table, source.id) or start
+            start = scan_boundary(con, table) or start
             con.execute("""INSERT INTO sync_log(name, pending_from) VALUES (?, ?)
                            ON CONFLICT(name) DO UPDATE SET pending_from=COALESCE(pending_from, excluded.pending_from)
                            WHERE scanned_through IS NULL""", (table, start))
             con.commit()
         elif path.is_file():
             with connection(path, readonly=True) as reader:
-                start = scan_boundary(reader, table, source.id) or start
+                start = scan_boundary(reader, table) or start
     limit = pd.Timestamp(start) + pd.Timedelta(days=schedule.scan_window_days - 1)
     if not automatic and end > str(limit.date()):
         raise ValueError(f"显式采集最多 {schedule.scan_window_days} 天，请分段运行")
@@ -293,7 +293,7 @@ def run(start: str = DEFAULT_START, end: str | None = None,
             if windowed:
                 stage = "sync"
                 request_start, request_end = _scan_window(
-                    con, path, tables[0], source, schedule, start,
+                    con, path, tables[0], schedule, start,
                     str(today.date()) if default_end else end, today, automatic=automatic)
                 stage = "source"
             with bind_database(path):
