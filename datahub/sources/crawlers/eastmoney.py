@@ -2,7 +2,6 @@
 
 from dataclasses import asdict, dataclass
 from datetime import date as Date
-from functools import partial
 from hashlib import sha256
 import json
 import os
@@ -16,8 +15,8 @@ import requests
 
 from datahub.core.schema import REPORT_COLUMNS, REPORT_TABLES, legacy_reports
 from datahub.core.write import write_reports
-from datahub.parsers.pdf_text import DocumentText, parse_pdf
-from datahub.registration import BUSINESS_TARGET, Dataset, IntakeOptions, Parser, Source, SyncItem, SyncPlan
+from datahub.parsers.pdf_text import DocumentText, PARSER_ID, PARSER_VERSION, parse_pdf
+from datahub.registration import BUSINESS_TARGET, Dataset, IntakeOptions, Parser, Source, SyncPlan
 
 
 @dataclass(frozen=True)
@@ -215,8 +214,8 @@ def _download(origin: ReportSource) -> PdfInput:
 
 
 def fetch(start: str, end: str, table: str, *, info_code: str | None = None,
-          max_pages: int | str = 30) -> list[SyncItem]:
-    """Discover unique reports by inclusive publication date, deferring each PDF download."""
+          max_pages: int | str = 30) -> pd.DataFrame:
+    """Discover and download a complete inclusive publication window."""
     first, last = Date.fromisoformat(start), Date.fromisoformat(end)
     if first > last or table != DATASET.tables[0] or int(max_pages) < 1:
         raise ValueError("研报日期范围、目标表或分页上限无效")
@@ -253,9 +252,96 @@ def fetch(start: str, end: str, table: str, *, info_code: str | None = None,
                 break
         else:
             raise ValueError(f"东方财富研报类别 {category} 超过分页上限，未完成日期窗口")
-    return [SyncItem(code, partial(_download, origin)) for code, origin in reports.items()]
+    if info_code is not None and not reports:
+        raise ValueError(f"指定研报 {info_code} 未出现在 {start} 至 {end} 的清单")
+    rows = []
+    for code, origin in reports.items():
+        try:
+            request = _download(origin)
+            data, digest, name = _original(request)
+        except Exception as exc:
+            raise ValueError(f"研报 {code} 下载失败：{exc}") from exc
+        rows.append((digest, name, len(data), origin.date or None,
+                     json.dumps([asdict(origin)], ensure_ascii=False), data))
+    return pd.DataFrame(rows, columns=[*REPORT_COLUMNS["report_original"], "_pdf"])
 
 
-DECLARATIONS = ((DATASET, Source("eastmoney_research", DATASET.id, "web", "raw",
-                                 fetch, parser_id=PARSER.id)),)
-PLANS = (SyncPlan("eastmoney_research", "documents", commit_policy="items"),)
+def _write_original_batch(con: sqlite3.Connection, table: str, batch: pd.DataFrame) -> int:
+    from datahub.core.conn import database_path
+
+    if legacy_reports(con):
+        raise ValueError("旧版研报库须先在副本迁移")
+    count = 0
+    store = original_directory(database_path())
+    merged = {}
+    for digest, name, size, day, origins, data in batch.itertuples(index=False, name=None):
+        publish_pdf(store, name, data)
+        entries = json.loads(merged[digest][4]) if digest in merged else []
+        entries.extend(json.loads(origins))
+        entries.sort(key=lambda entry: (entry["source"], entry["info_code"]))
+        day = min((entry["date"] for entry in entries if entry["date"]), default=None)
+        merged[digest] = (digest, name, size, day, json.dumps(entries, ensure_ascii=False))
+    for row in merged.values():
+        frames = {"report_original": pd.DataFrame([row], columns=REPORT_COLUMNS["report_original"]),
+                  "report_page": pd.DataFrame(columns=REPORT_COLUMNS["report_page"])}
+        changes = differences(con, frames)
+        if not changes[table].empty:
+            count += write_reports(con, changes, refresh=False).get(table, 0)
+    if count:
+        from datahub.core.metadata_maintenance import update_report_metadata
+
+        update_report_metadata(con)
+    return count
+
+
+def parse_original(db: Path, digest: str):
+    """Parse a registered file and commit one complete version via the pipeline."""
+    from datahub import pipeline
+    from datahub.core.read import report_original_status
+
+    directory = original_directory(db)
+    artifact = report_original_status(db, directory, digest)
+    if artifact is None or artifact["status"] != "available":
+        state = "unregistered" if artifact is None else artifact["status"]
+        raise pipeline.IntakeError("parse", f"原件 {digest}：{state}")
+    return pipeline.execute(DATASET, db, pipeline.Input("raw", directory / artifact["relative_path"],
+                                                       parser=PARSER), mode="commit")
+
+
+ORIGINAL_DATASET = Dataset("report_original", (BUSINESS_TARGET,), ("report_original",),
+                           validate=lambda frame: frame, inputs=("standard",),
+                           write_table=_write_original_batch, daily_cutoff="none")
+
+
+DECLARATIONS = ((ORIGINAL_DATASET, Source("eastmoney_research", ORIGINAL_DATASET.id, "web",
+                                          "standard", fetch)),)
+PLANS = (SyncPlan("eastmoney_research", "documents", declares_unchanged=True, scan_window_days=7),)
+
+
+def pending_originals(db: Path, limit: int) -> list[str]:
+    from datahub.core.conn import connection
+    from datahub.core.read import report_original_status
+
+    if limit < 1:
+        raise ValueError("limit 必须为正整数")
+    if not db.is_file():
+        return []
+    with connection(db, readonly=True) as con:
+        if legacy_reports(con):
+            raise ValueError("旧版研报库须先在副本迁移")
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE name='report_original'").fetchone():
+            return []
+        candidates = con.execute("""
+            SELECT o.sha256 FROM report_original o WHERE o.relative_path IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM report_page p WHERE p.sha256=o.sha256
+                              AND p.parser_id=? AND p.parser_version=?)
+            ORDER BY o.published_date DESC, o.sha256
+        """, (PARSER_ID, PARSER_VERSION))
+        selected = []
+        for (digest,) in candidates:
+            state = report_original_status(db, original_directory(db), digest)
+            if state is not None and state["status"] == "available":
+                selected.append(digest)
+                if len(selected) == limit:
+                    break
+        return selected

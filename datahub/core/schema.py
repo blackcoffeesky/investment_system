@@ -287,3 +287,23 @@ def migrate_report_copy(con: sqlite3.Connection, files: dict[str, tuple[str, int
     for table in ("legacy_report_page", "report_parse", "report_source", "legacy_report_original"):
         con.execute(f"DROP TABLE {table}")
     return total, found
+
+
+def ensure_scan_columns(con: sqlite3.Connection) -> None:
+    columns = {row[1] for row in con.execute("PRAGMA table_info(sync_log)")}
+    for name in ("scanned_through", "pending_from"):
+        if name not in columns:
+            con.execute(f"ALTER TABLE sync_log ADD COLUMN {name} TEXT")
+
+
+def scan_boundary(con: sqlite3.Connection, key: str, source_id: str) -> str | None:
+    columns = {row[1] for row in con.execute("PRAGMA table_info(sync_log)")}
+    if {"scanned_through", "pending_from"} <= columns:
+        row = con.execute("SELECT COALESCE(scanned_through, pending_from) FROM sync_log WHERE name=?",
+                          (key,)).fetchone()
+        if row and row[0]:
+            return row[0]
+    if con.execute("SELECT 1 FROM sqlite_master WHERE name='report_sync'").fetchone():
+        row = con.execute("SELECT window_start FROM report_sync WHERE source_id=?", (source_id,)).fetchone()
+        return row[0] if row else None
+    return None

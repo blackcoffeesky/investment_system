@@ -54,11 +54,14 @@ series = port.series_map(["market_cap"], end="2026-06-30", codes=["sh600000"])
 
 ```powershell
 python -m datahub.intake research report.pdf --load
+python -m datahub.sync --only report_original
+python -m datahub.intake research --load --parse-pending 20
+python -m datahub.intake research --load --parse-hash "<SHA-256>"
 python -m datahub.sync --only report_original --start 2026-12-02 --end 2026-12-02 --param info_code=AP202612021832308713
 ```
 
 文件导入省略 `--load` 可预览。可用 `--source`、`--info-code` 等参数登记出处。
-`sync --only report_original` 更新自动窗口，`--dry-run` 获取并验证但不写库。补抓可传发布日期范围和报告 ID。单篇失败后，同一批的其他报告继续处理。
+`sync --only report_original` 更新自动窗口，`--dry-run` 获取并验证但不写库。补抓可传发布日期范围和报告 ID。某份下载失败时整批不登记，自动窗口留待重跑。
 同一原件和解析版本可重用，手工登记同一东方财富出处时用来源名 `东方财富` 和相同报告 ID。
 
 ```python

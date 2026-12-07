@@ -51,13 +51,7 @@ class SyncPlan:
     declares_unchanged: bool = False
     note: str = ""
     backfill: Callable[..., Any] | None = None
-    commit_policy: Literal["tables", "items"] = "tables"
-
-
-@dataclass(frozen=True)
-class SyncItem:
-    key: str
-    fetch: Callable[[], Any]
+    scan_window_days: int | None = None
 
 
 @dataclass(frozen=True)
@@ -149,15 +143,13 @@ class Registry:
             raise ValueError("找不到唯一适用的解析器，请核对格式或指定 parser_id")
         return candidates[0]
 
-    def scheduled_sources(self, *, financial_only: bool = False) -> Iterable[tuple[Source, Dataset, SyncPlan]]:
+    def scheduled_sources(self) -> Iterable[tuple[Source, Dataset, SyncPlan]]:
         for plan in self.plans.values():
-            if financial_only and plan.commit_policy == "items":
-                continue
             source = self.sources[plan.source_id]
             yield source, self.datasets[source.dataset], plan
 
     def scheduled_tables(self, *, enabled_only: bool = False) -> set[str]:
-        return {table for _, dataset, plan in self.scheduled_sources(financial_only=True)
+        return {table for _, dataset, plan in self.scheduled_sources()
                 if plan.enabled or not enabled_only for table in dataset.tables}
 
     def manual_tables(self) -> set[str]:
@@ -200,7 +192,7 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
     paths = {key: Path(path) for key, path in
              ({BUSINESS_TARGET: DB_PATH} if targets is None else targets).items()}
     declarations, default_plans = source_declarations() if datasets is None or sources is None else ((), ())
-    ds = _index((*wgc.DATASETS, *(d for d, _ in declarations), *monthly.DECLARATIONS)
+    ds = _index((*wgc.DATASETS, *(d for d, _ in declarations), *monthly.DECLARATIONS, eastmoney.DATASET)
                 if datasets is None else datasets)
     src = _index((s for _, s in declarations)
                  if sources is None else sources)
@@ -255,11 +247,7 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
         if (plan is not None and plan.backfill is not None
                 and (len(dataset.tables) != 1 or entry.output != "standard")):
             raise ValueError(f"计划来源 {entry.id} 的回填需要单表标准输入")
-        if plan is not None and plan.commit_policy == "items" and (
-            entry.output != "raw" or dataset.write is None or dataset.differences is None
-        ):
-            raise ValueError(f"计划来源 {entry.id} 缺少逐件原子导入契约")
-        if plan is not None and plan.commit_policy == "tables" and not callable(dataset.write_table):
+        if plan is not None and not callable(dataset.write_table):
             raise ValueError(f"计划来源 {entry.id} 缺少日更写入契约")
         if entry.output not in dataset.inputs:
             raise ValueError(f"源 {entry.id} 输出了数据集不支持的输入种类：{entry.output}")

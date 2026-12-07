@@ -7,9 +7,10 @@ from datahub.registration import load_registry
 
 def test_all_scheduled_api_sources_project_without_opening_unconfigured_intake():
     registry = load_registry()
-    scheduled = {source.id: (dataset, rule) for source, dataset, rule in registry.scheduled_sources(financial_only=True)}
-    assert len(scheduled) == 31
-    assert tuple(registry.plans) == (*scheduled, "eastmoney_research")
+    scheduled = {source.id: (dataset, rule) for source, dataset, rule in registry.scheduled_sources()}
+    assert len(scheduled) == 32
+    assert tuple(registry.plans) == tuple(scheduled)
+    assert tuple(scheduled)[-1] == "eastmoney_research"
     assert all(dataset.validate and dataset.write_table for dataset, _ in scheduled.values())
     assert list(scheduled)[25:29] == [
         "gold_cpi_surprise", "etf_shares", "company", "stock_daily",
@@ -46,7 +47,7 @@ registry = load_registry()
 assert "vix" in registry.intake_datasets()
 assert "vix" in registry.scheduled_tables(enabled_only=True)
 assert registry.manual_tables() == {
-    "equity_fin_monthly", "insider_net", "gold_etf_holdings", "cb_holdings"
+    "equity_fin_monthly", "insider_net", "gold_etf_holdings", "cb_holdings", "report_page"
 }
 assert not ({"datahub.sync"} & sys.modules.keys())
 """], check=True)

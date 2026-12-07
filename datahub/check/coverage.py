@@ -54,7 +54,7 @@ def _frozen_tables(registry: Registry | None = None) -> set[str]:
     """
     registry = registry if registry is not None else load_registry()
     by_table: dict[str, list[bool]] = {}
-    for _, dataset, schedule in registry.scheduled_sources(financial_only=True):
+    for _, dataset, schedule in registry.scheduled_sources():
         for table in dataset.tables:
             by_table.setdefault(table, []).append(schedule.frozen)
     return {table for table, flags in by_table.items() if all(flags)}
@@ -241,7 +241,7 @@ def data_health(today: "str | pd.Timestamp | None" = None,
     # 源的分组：有启用源的算 auto；只有不启用源（且非 frozen）的算 on_demand
     auto: set[str] = set()
     on_demand: set[str] = set()
-    for _, dataset, schedule in registry.scheduled_sources(financial_only=True):
+    for _, dataset, schedule in registry.scheduled_sources():
         (auto if schedule.enabled else on_demand).update(dataset.tables)
     on_demand -= auto
     on_demand -= frozen
@@ -410,21 +410,26 @@ def _as_now(today: "str | pd.Timestamp | None" = None) -> pd.Timestamp:
     return ts.tz_localize("Asia/Shanghai") if ts.tzinfo is None else ts
 
 
-def _report_scan_date(path: Path | None) -> str | None:
+def _report_scan_date(path: Path | None) -> tuple[str | None, str | None]:
     from datahub.core.conn import connection
 
+    from datahub.core.schema import scan_boundary
+
     with connection(path, readonly=True) as con:
-        if not con.execute("SELECT 1 FROM sqlite_master WHERE name='report_sync'").fetchone():
-            return None
-        row = con.execute("SELECT window_start FROM report_sync WHERE source_id='eastmoney_research'").fetchone()
-        return row[0] if row else None
+        boundary = scan_boundary(con, "report_original", "eastmoney_research")
+        columns = {row[1] for row in con.execute("PRAGMA table_info(sync_log)")}
+        scanned = None
+        if "scanned_through" in columns:
+            row = con.execute("SELECT scanned_through FROM sync_log WHERE name='report_original'").fetchone()
+            scanned = row[0] if row else None
+        return boundary, scanned
 
 
-def _report_coverage(table: str, meta: pd.Series, scanned: str | None) -> dict:
+def _report_coverage(table: str, meta: pd.Series, scan: tuple[str | None, str | None]) -> dict:
     actual = _txt(meta.get("end_date"))
     return {"table": table, "freq": "SPARSE", "kind": meta.get("kind"),
             "category": "document", "level": "ok", "actual": actual, "expect": "",
-            "latest_publication": actual or None, "scan_restart_date": scanned,
+            "latest_publication": actual or None, "scan_restart_date": scan[0], "scanned_through": scan[1],
             "stale": False, "overdue": False, "days_behind": 0,
             "empty": not _int(meta.get("n_rows")), "missing_meta": False, "lag_days": 0,
             "text": "覆盖按原件发布日期；采集窗口起点单独记录，空发布日不计缺口"}

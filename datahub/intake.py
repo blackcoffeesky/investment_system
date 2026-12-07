@@ -10,7 +10,7 @@ from typing import Any, Literal
 import pandas as pd
 
 from datahub import ROOT, pipeline, registration
-from datahub.sources.crawlers.eastmoney import DATASET as RESEARCH_DATASET, PdfInput, ReportSource, execute_report
+from datahub.sources.crawlers.eastmoney import DATASET as RESEARCH_DATASET, PdfInput, ReportSource, execute_report, parse_original, pending_originals
 from datahub.pipeline import IntakeError as IntakeError
 from datahub.registration import Dataset, Registry
 
@@ -74,7 +74,7 @@ def main(argv: list[str] | None = None, *,
          registry: Registry | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m datahub.intake")
     ap.add_argument("dataset", help="数据集标识，如 cb_holdings")
-    ap.add_argument("raw", help="原始文件路径")
+    ap.add_argument("raw", nargs="?", help="原始文件路径")
     ap.add_argument("--load", action="store_true", help="解析后写入数据库")
     ap.add_argument("--dry-run", action="store_true", help="仅预览，优先于 --load")
     ap.add_argument("--kind", choices=("raw", "standard"), default="raw",
@@ -82,6 +82,9 @@ def main(argv: list[str] | None = None, *,
     ap.add_argument("--db", type=Path, help="研报 SQLite 路径")
     for field in ("source", "info-code", "title", "org", "date", "url"):
         ap.add_argument("--" + field)
+    parse_options = ap.add_mutually_exclusive_group()
+    parse_options.add_argument("--parse-hash", help="解析指定的已登记 PDF")
+    parse_options.add_argument("--parse-pending", type=int, metavar="LIMIT", help="解析至多 LIMIT 份待解析原件")
     a = ap.parse_args(argv)
     load = a.load and not a.dry_run
     try:
@@ -96,11 +99,31 @@ def main(argv: list[str] | None = None, *,
             if a.dataset != "research" or registry is not None:
                 raise IntakeError("request", "--db 仅用于绑定研报导入库")
             registry = registration.load_registry(targets={registration.BUSINESS_TARGET: a.db})
+        if a.parse_hash is not None or a.parse_pending is not None:
+            if a.dataset != "research" or a.raw or a.dry_run or not a.load or report_source:
+                raise IntakeError("request", "解析已登记文件请用 research --load，不传文件或出处")
+            registry = registry if registry is not None else registration.load_registry()
+            db = registry.targets[registration.BUSINESS_TARGET]
+            digests = [a.parse_hash] if a.parse_hash else pending_originals(db, a.parse_pending)
+            failed = 0
+            for digest in digests:
+                try:
+                    execution = parse_original(db, digest)
+                    print(f"{digest}：新增 {execution.written_rows} 页")
+                except IntakeError as exc:
+                    print(f"{digest} 解析失败（{exc.stage}）：{exc}", file=sys.stderr)
+                    failed += 1
+            return int(failed > 0)
+        if not a.raw:
+            raise IntakeError("request", "须提供原始文件或已登记原件筛选")
         result = submit_file(a.dataset, a.raw, kind=a.kind, load=load, registry=registry,
                              report_source=report_source)
-    except IntakeError as exc:
-        print(f"导入失败（{exc.stage}）：{exc}", file=sys.stderr)
-        return 2 if exc.stage == "request" else 1
+    except (IntakeError, ValueError, OSError) as exc:
+        stage = exc.stage if isinstance(exc, IntakeError) else "request"
+        print(f"导入失败（{stage}）：{exc}", file=sys.stderr)
+        if isinstance(exc, IntakeError) and exc.committed:
+            print(f"已提交：{exc.committed}", file=sys.stderr)
+        return 2 if stage == "request" else 1
     print(f"数据集 {a.dataset}，解析 {result.parsed_rows} 行")
     for table, changes in result.changes.items():
         print(f"  {table} 新增/修订 {len(changes)} 行")

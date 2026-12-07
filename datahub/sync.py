@@ -12,7 +12,7 @@ from datahub.core.conn import bind_database, connect, connection
 from datahub.core.schema import DATA_DDL
 from datahub.core import write
 from datahub.core.metadata_maintenance import ensure_metadata, refresh_metadata
-from datahub.registration import BUSINESS_TARGET, Dataset, Registry, SyncPlan, Source, load_registry
+from datahub.registration import BUSINESS_TARGET, Registry, SyncPlan, Source, load_registry
 from datahub.sources.api.ashare import QuotaExhausted
 
 MISSING_DIR = ROOT / "data" / "missing"
@@ -180,84 +180,38 @@ def _dry_report(source: Source, schedule: SyncPlan, tables: list[str],
     return {**details, "rows": len(response), "msg": ""}
 
 
-def _run_items(source: Source, dataset: Dataset, registry: Registry, con: sqlite3.Connection | None,
-               start: str, end: str, today: pd.Timestamp, params: dict, *, default_end: bool) -> dict:
-    """Commit each discovered item independently, then advance a complete automatic window."""
-    from datahub.core.schema import REPORT_SYNC_DDL
-    from datahub.sources.retry import call_with_retry, classify_error
+def _scan_window(con, path, table, source, schedule, start, end, today, *, automatic):
+    from datahub.core.schema import ensure_scan_columns, scan_boundary
 
-    tables = list(dataset.tables)
-    result = {"table": "|".join(tables), "status": "ok", "rows": 0, "msg": "",
-              "tables": tables, "triggered_by": tables, "partial": [], "_called": True}
-    committed: dict[str, int] = {}
-    failures = []
-    automatic = start == DEFAULT_START and default_end and not params.get("info_code")
-    stage = "source"
-    try:
-        if start == DEFAULT_START:
-            start = min(end, str(today.date()))
-            if automatic and con is not None:
-                stage = "sync"
-                con.execute(REPORT_SYNC_DDL)
-                con.execute("INSERT OR IGNORE INTO report_sync VALUES (?, ?)", (source.id, start))
-                con.commit()
-                start = con.execute("SELECT window_start FROM report_sync WHERE source_id=?",
-                                    (source.id,)).fetchone()[0]
-            elif automatic and registry.targets[BUSINESS_TARGET].is_file():
-                with connection(registry.targets[BUSINESS_TARGET], readonly=True) as reader:
-                    if reader.execute("SELECT 1 FROM sqlite_master WHERE name='report_sync'").fetchone():
-                        saved = reader.execute("SELECT window_start FROM report_sync WHERE source_id=?",
-                                               (source.id,)).fetchone()
-                        if saved is not None:
-                            start = saved[0]
-        stage = "source"
-        items = call_with_retry(lambda: source.fetch(start=start, end=end, table=tables[0], **params))
-        parser = registry.resolve_parser(dataset.id, None, source.parser_id)
-        for item in items:
-            stage = "source"
-            try:
-                payload = call_with_retry(item.fetch)
-                stage = "data"
-                from datahub.sources.crawlers.eastmoney import DATASET as RESEARCH_DATASET, execute_report
-
-                if dataset is RESEARCH_DATASET:
-                    db = registry.targets[BUSINESS_TARGET]
-                    execution = execute_report(con if con is not None else db, db, payload,
-                                               parser=parser, mode="preview" if con is None else "commit")
-                elif con is None:
-                    pipeline.prepare(dataset, pipeline.Input(source.output, payload, parser=parser))
-                    continue
-                else:
-                    execution = pipeline.execute(dataset, con,
-                                                 pipeline.Input(source.output, payload, parser=parser),
-                                                 mode="commit")
-                for table, count in execution.committed.items():
-                    committed[table] = committed.get(table, 0) + count
-            except Exception as exc:
-                if isinstance(exc, pipeline.IntakeError):
-                    for table, count in exc.committed.items():
-                        committed[table] = committed.get(table, 0) + count
-                if isinstance(exc, pipeline.IntakeError):
-                    stage = "data" if exc.stage == "write" else exc.stage
-                failures.append({"item": item.key, "stage": stage, "error": str(exc),
-                                 "kind": classify_error(exc.__cause__ or exc)})
-        if not failures and automatic and con is not None:
-            stage = "sync"
-            con.execute("UPDATE report_sync SET window_start=MAX(window_start, ?) WHERE source_id=?",
-                        (end, source.id))
-            con.commit()
-        result.update(status="dry" if con is None else ("ok" if items else "无新增"),
-                      items=len(items), window=[start, end])
-    except Exception as exc:
+    if con is not None:
+        ensure_scan_columns(con)
+    if start == DEFAULT_START:
+        start = min(end, str(today.date()))
+    if automatic:
         if con is not None:
-            con.rollback()
-        failures.append({"item": "", "stage": stage, "error": str(exc), "kind": classify_error(exc)})
-    if failures:
-        result.update(status="失败", stage=failures[0]["stage"],
-                      kind="transient" if all(failure["kind"] == "transient" for failure in failures)
-                      else "structural", msg="；".join(f'{failure["item"]} {failure["error"]}' for failure in failures))
-    result.update(committed=committed, rows=sum(committed.values()), item_failures=failures)
-    return result
+            start = scan_boundary(con, table, source.id) or start
+            con.execute("""INSERT INTO sync_log(name, pending_from) VALUES (?, ?)
+                           ON CONFLICT(name) DO UPDATE SET pending_from=COALESCE(pending_from, excluded.pending_from)
+                           WHERE scanned_through IS NULL""", (table, start))
+            con.commit()
+        elif path.is_file():
+            with connection(path, readonly=True) as reader:
+                start = scan_boundary(reader, table, source.id) or start
+    limit = pd.Timestamp(start) + pd.Timedelta(days=schedule.scan_window_days - 1)
+    if not automatic and end > str(limit.date()):
+        raise ValueError(f"显式采集最多 {schedule.scan_window_days} 天，请分段运行")
+    return start, min(end, str(limit.date()))
+
+
+def _record_scan(con, table, end, *, automatic):
+    if not automatic:
+        con.execute("""INSERT INTO sync_log(name, last_at) VALUES (?, ?)
+                    ON CONFLICT(name) DO UPDATE SET last_at=excluded.last_at""",
+                    (table, pd.Timestamp.now().isoformat(timespec="seconds")))
+        return
+    con.execute("""UPDATE sync_log SET last_at=?, scanned_through=MAX(COALESCE(scanned_through, ?), ?),
+                   pending_from=NULL WHERE name=?""",
+                (pd.Timestamp.now().isoformat(timespec="seconds"), end, end, table))
 
 
 def run(start: str = DEFAULT_START, end: str | None = None,
@@ -301,11 +255,10 @@ def run(start: str = DEFAULT_START, end: str | None = None,
     path = active_registry.targets[BUSINESS_TARGET]
     with bind_database(path):
         con = None if dry_run else (connect() if registry is None else connect(path))
-    financial = any(plan.commit_policy == "tables" for _, _, plan in picked)
-    if con is not None and financial:
+    if con is not None:
         con.executescript(DATA_DDL)
         write.ensure_tables(con, sorted({table for _, dataset, plan in picked
-                                        if plan.commit_policy == "tables" for table in dataset.tables}))
+                                        if plan.scan_window_days is None for table in dataset.tables}))
 
     results = []
     today = (pd.Timestamp(today).normalize() if today
@@ -313,19 +266,14 @@ def run(start: str = DEFAULT_START, end: str | None = None,
     for source, dataset, schedule in picked:
         tables = list(dataset.tables)
         table_group = "|".join(tables)
-        if schedule.commit_policy == "items":
-            with bind_database(path):
-                item_end = str(today.date()) if default_end else end
-                detail = _run_items(source, dataset, active_registry, con, start, item_end, today,
-                                    {**source.params, **(param_override or {})}, default_end=default_end)
-            results.append(detail)
-            print(f'  {table_group} {detail["status"]} {detail["msg"]}')
-            continue
+        windowed = schedule.scan_window_days is not None
+        automatic = windowed and default_end and start == DEFAULT_START and not (param_override or {}).get("info_code")
+        request_start, request_end = start, end
 
         # **按该源全部表判断**：任一张"应到而未到"就调一次；全覆盖才跳过
         triggered: list[str] = list(tables)
         why = ""
-        if con is not None and not force:
+        if con is not None and not force and not windowed:
             due, triggered, why = _source_due(con, schedule, tables, today)
             if not due:
                 print(f"  {tables[0]:22s} 跳过  {why}")
@@ -342,9 +290,15 @@ def run(start: str = DEFAULT_START, end: str | None = None,
             from datahub.sources.retry import call_with_retry
 
             _params = {**source.params, **(param_override or {})}
+            if windowed:
+                stage = "sync"
+                request_start, request_end = _scan_window(
+                    con, path, tables[0], source, schedule, start,
+                    str(today.date()) if default_end else end, today, automatic=automatic)
+                stage = "source"
             with bind_database(path):
                 obj = call_with_retry(
-                    lambda: source.fetch(start=start, end=end, table=tables[0], **_params),
+                    lambda: source.fetch(start=request_start, end=request_end, table=tables[0], **_params),
                     on_retry=lambda n, exc: print(
                         f"  {tables[0]:22s} 第 {n} 次重试（{type(exc).__name__}）"))
 
@@ -352,13 +306,20 @@ def run(start: str = DEFAULT_START, end: str | None = None,
             #  **明确确认无新增**（`declares_unchanged`）→ `无新增` + 推进 sync_log；
             #  否则 → `跳过` + **不推进**（盘中空、盘后重跑要能真抓）。
             if obj is None or (hasattr(obj, "__len__") and len(obj) == 0):
+                if windowed and dry_run:
+                    results.append({**_dry_report(source, schedule, tables, obj, triggered),
+                                    "window": [request_start, request_end]})
+                    continue
                 if schedule.declares_unchanged and not dry_run:
                     # **一个同步单元**：全部 `sync_log` 写完后一次提交，
                     # 否则第二张表失败时第一张已经推进（跨表不一致）。
                     stage = "sync"
                     try:
-                        for t in tables:
-                            _mark_synced(con, t, commit=False)
+                        if windowed:
+                            _record_scan(con, tables[0], request_end, automatic=automatic)
+                        else:
+                            for t in tables:
+                                _mark_synced(con, t, commit=False)
                         con.commit()
                     except Exception:  # noqa: BLE001
                         try:
@@ -371,7 +332,8 @@ def run(start: str = DEFAULT_START, end: str | None = None,
                     results.append({"table": table_group, "status": "无新增", "rows": 0,
                                     "msg": msg, "tables": tables,
                                     "triggered_by": triggered, "partial": [],
-                                    "_called": True})
+                                    "_called": True,
+                                    **({"window": [request_start, request_end]} if windowed else {})})
                 else:
                     msg = "本次返回空，原因未确认（下次仍会尝试）"
                     print(f"  {tables[0]:22s} 跳过  {msg}  {source.fetch.__name__}")
@@ -381,7 +343,10 @@ def run(start: str = DEFAULT_START, end: str | None = None,
                 continue
 
             if dry_run:
-                results.append(_dry_report(source, schedule, tables, obj, triggered))
+                detail = _dry_report(source, schedule, tables, obj, triggered)
+                if windowed:
+                    detail["window"] = [request_start, request_end]
+                results.append(detail)
                 continue
 
             assert con is not None
@@ -389,16 +354,20 @@ def run(start: str = DEFAULT_START, end: str | None = None,
             try:
                 parser = (active_registry.resolve_parser(dataset.id, None, source.parser_id)
                           if source.output == "raw" else None)
-                execution = pipeline.execute(dataset, con, pipeline.Input(source.output, obj, parser=parser),
-                                             mode="daily", end=end)
+                with bind_database(path):
+                    execution = pipeline.execute(dataset, con, pipeline.Input(source.output, obj, parser=parser),
+                                                 mode="daily", end=request_end)
             except pipeline.IntakeError as exc:
                 committed.update(exc.committed)
                 stage = "data" if exc.stage == "write" else exc.stage
                 raise exc.__cause__ or exc
             committed.update(execution.committed)
             stage = "sync"
-            for table in tables:
-                _mark_synced(con, table, commit=False)
+            if windowed:
+                _record_scan(con, tables[0], request_end, automatic=automatic)
+            else:
+                for table in tables:
+                    _mark_synced(con, table, commit=False)
             _apply_note(con, source, schedule, tables)
             con.commit()
             partial = _still_behind(con, tables, today)
@@ -409,7 +378,8 @@ def run(start: str = DEFAULT_START, end: str | None = None,
             print(f"  {table_group:22s} +{count:5d} 行  {source.fetch.__name__}")
             results.append({"table": table_group, "status": "ok", "rows": count,
                             "committed": committed, "msg": msg, "tables": tables,
-                            "triggered_by": triggered, "partial": partial, "_called": True})
+                            "triggered_by": triggered, "partial": partial, "_called": True,
+                            **({"window": [request_start, request_end]} if windowed else {})})
         except Exception as e:  # noqa: BLE001
             from datahub.sources.retry import classify_error
 
@@ -433,16 +403,15 @@ def run(start: str = DEFAULT_START, end: str | None = None,
             results.append({"table": table_group, "status": "失败", "rows": done, "msg": msg,
                             "kind": classify_error(e), "stage": stage,
                             "committed": dict(committed), "tables": tables,
-                            "triggered_by": triggered, "partial": partial, "_called": True})
+                            "triggered_by": triggered, "partial": partial, "_called": True,
+                            **({"window": [request_start, request_end]} if windowed else {})})
             print(f"  {table_group:22s} 失败  {msg}")
             if not dry_run:
                 MISSING_DIR.mkdir(parents=True, exist_ok=True)
                 with (MISSING_DIR / "update_failures.log").open("a", encoding="utf-8") as f:
                     f.write(f"[{pd.Timestamp.now():%Y-%m-%d %H:%M}] {table_group}\t{msg}\n")
 
-    if con is not None and not financial:
-        con.close()
-    if con is not None and financial:
+    if con is not None:
         # 收尾的元数据刷新是**独立单元**：数据早已提交，失败只影响"表清单/行数"的准确性。
         # 用 `stage="meta"` 单独报出来，不与数据失败混为一谈。
         try:
@@ -595,7 +564,7 @@ def main(argv: list[str] | None = None) -> int:
              param_override=params or None)
     print("\n汇总：")
     print(df.groupby("status").size().to_string())
-    return int("item_failures" in df and any(bool(value) for value in df["item_failures"].dropna()))
+    return int("window" in df and bool(((df["status"] == "失败") & df["window"].notna()).any()))
 
 
 if __name__ == "__main__":

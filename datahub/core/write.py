@@ -242,7 +242,7 @@ def write_holdings(con: sqlite3.Connection, changes: dict[str, pd.DataFrame], *,
     return {table: count}
 
 
-def write_reports(con: sqlite3.Connection, changes: dict[str, pd.DataFrame]) -> dict[str, int]:
+def write_reports(con: sqlite3.Connection, changes: dict[str, pd.DataFrame], *, refresh: bool = True) -> dict[str, int]:
     """Write original metadata or one complete parse version on the caller's transaction."""
     for statement in REPORT_FILE_DDL:
         con.execute(statement)
@@ -267,5 +267,6 @@ def write_reports(con: sqlite3.Connection, changes: dict[str, pd.DataFrame]) -> 
         counts[table] = con.executemany(sql, frame[list(columns)].itertuples(index=False, name=None)).rowcount
     from datahub.core.metadata_maintenance import update_report_metadata
 
-    update_report_metadata(con)
+    if refresh:
+        update_report_metadata(con)
     return counts
