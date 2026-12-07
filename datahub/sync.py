@@ -122,7 +122,11 @@ def _still_behind(con: sqlite3.Connection, tables: list[str],
     用来如实报"调用了但没补齐"：只报落后的表名，不拿总行数冒充每表成果。
     """
     behind: list[str] = []
+    from datahub.core.read import STATIC_SCHEMAS
+
     for t in tables:
+        if t in STATIC_SCHEMAS:
+            continue
         row = con.execute("SELECT freq, lag_days FROM metadata WHERE name=?", (t,)).fetchone()
         if row is None:
             # 还没有 metadata（首次）→ 不知道"应到"是什么，**不算落后**
