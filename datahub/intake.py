@@ -10,7 +10,7 @@ from typing import Any, Literal
 import pandas as pd
 
 from datahub import ROOT, pipeline, registration
-from datahub.sources.crawlers.eastmoney import DATASET as RESEARCH_DATASET, PdfInput, ReportSource, execute_report, parse_original, pending_originals
+from datahub.sources.crawlers.eastmoney import DATASET as RESEARCH_DATASET, PdfInput, ReportSource, execute_original
 from datahub.pipeline import IntakeError as IntakeError
 from datahub.registration import Dataset, Registry
 
@@ -40,7 +40,7 @@ def submit(dataset_id: str, target_id: str, *, kind: str, content: Any,
     if dataset is RESEARCH_DATASET:
         if parser is None:
             raise IntakeError("validate", "研报导入须使用 PDF 解析器")
-        return execute_report(registry.targets[target_id], registry.targets[target_id], content,
+        return execute_original(registry.targets[target_id], content,
                               parser=parser, mode=mode)
     return pipeline.execute(dataset, registry.targets[target_id],
                             pipeline.Input(kind, content, input_format, parser), mode=mode)
@@ -74,48 +74,26 @@ def main(argv: list[str] | None = None, *,
          registry: Registry | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m datahub.intake")
     ap.add_argument("dataset", help="数据集标识，如 cb_holdings")
-    ap.add_argument("raw", nargs="?", help="原始文件路径")
-    ap.add_argument("--load", action="store_true", help="解析后写入数据库")
+    ap.add_argument("raw", help="原始文件路径")
+    ap.add_argument("--load", action="store_true", help="写入数据库")
     ap.add_argument("--dry-run", action="store_true", help="仅预览，优先于 --load")
     ap.add_argument("--kind", choices=("raw", "standard"), default="raw",
                     help="输入类型（按注册数据集选择）")
     ap.add_argument("--db", type=Path, help="研报 SQLite 路径")
     for field in ("source", "info-code", "title", "org", "date", "url"):
         ap.add_argument("--" + field)
-    parse_options = ap.add_mutually_exclusive_group()
-    parse_options.add_argument("--parse-hash", help="解析指定的已登记 PDF")
-    parse_options.add_argument("--parse-pending", type=int, metavar="LIMIT", help="解析至多 LIMIT 份待解析原件")
     a = ap.parse_args(argv)
     load = a.load and not a.dry_run
     try:
         metadata = (a.source, a.info_code, a.title, a.org, a.date, a.url)
         report_source = None
         if any(value is not None for value in metadata):
-            if not a.source or not a.info_code:
-                raise IntakeError("request", "出处须提供 --source 和 --info-code")
-            report_source = ReportSource(a.source, a.info_code, a.title or "", a.org or "",
+            report_source = ReportSource(a.source or "manual", a.info_code or "", a.title or "", a.org or "",
                                          a.date or "", a.url or "")
         if a.db is not None:
             if a.dataset != "research" or registry is not None:
                 raise IntakeError("request", "--db 仅用于绑定研报导入库")
             registry = registration.load_registry(targets={registration.BUSINESS_TARGET: a.db})
-        if a.parse_hash is not None or a.parse_pending is not None:
-            if a.dataset != "research" or a.raw or a.dry_run or not a.load or report_source:
-                raise IntakeError("request", "解析已登记文件请用 research --load，不传文件或出处")
-            registry = registry if registry is not None else registration.load_registry()
-            db = registry.targets[registration.BUSINESS_TARGET]
-            digests = [a.parse_hash] if a.parse_hash else pending_originals(db, a.parse_pending)
-            failed = 0
-            for digest in digests:
-                try:
-                    execution = parse_original(db, digest)
-                    print(f"{digest}：新增 {execution.written_rows} 页")
-                except IntakeError as exc:
-                    print(f"{digest} 解析失败（{exc.stage}）：{exc}", file=sys.stderr)
-                    failed += 1
-            return int(failed > 0)
-        if not a.raw:
-            raise IntakeError("request", "须提供原始文件或已登记原件筛选")
         result = submit_file(a.dataset, a.raw, kind=a.kind, load=load, registry=registry,
                              report_source=report_source)
     except (IntakeError, ValueError, OSError) as exc:

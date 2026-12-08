@@ -346,32 +346,12 @@ def _research_checks(con, db: Path) -> list[dict]:
         return []
     output = []
     directory = original_directory(db)
-    for digest, parsed in con.execute("""
-        SELECT o.sha256, EXISTS(SELECT 1 FROM report_page p WHERE p.sha256=o.sha256)
-        FROM report_original o
-    """):
+    for (digest,) in con.execute("SELECT sha256 FROM report_original"):
         artifact = report_original_status(db, directory, digest)
-        if artifact is None:
+        if artifact is None or artifact["status"] == "available":
             continue
         state = artifact["status"]
-        if state == "available":
-            state = "complete" if parsed else "unparsed"
-        if state == "complete":
-            continue
         output.append({"name": "report_original", "sha256": digest, "freq": "SPARSE",
                        "issues": state, "document_state": state,
-                       "status": "warning" if state in ("pending", "unparsed") else "data"})
-    invalid = con.execute("""
-        SELECT p.sha256, p.parser_id, p.parser_version FROM report_page p
-        LEFT JOIN report_original o USING(sha256)
-        GROUP BY p.sha256, p.parser_id, p.parser_version
-        HAVING COUNT(o.sha256) != COUNT(*) OR min(p.page_number) != 1
-            OR max(p.page_number) != count(*) OR min(p.page_count) != count(*)
-            OR max(p.page_count) != count(*)
-            OR SUM(p.status NOT IN ('text', 'no_text')) != 0
-    """)
-    for digest, parser, version in invalid:
-        output.append({"name": "report_page", "sha256": digest, "freq": "SPARSE",
-                       "issues": f"解析版本不完整或原件未登记：{parser}/{version}",
-                       "document_state": "invalid_version", "status": "data"})
+                       "status": "warning" if state == "pending" else "data"})
     return output

@@ -73,7 +73,7 @@ def test_research_daily_pagination_failure_replay_and_empty():
         assert detail["stage"] == "source" and len(downloads) == 2
         digest = sha256(payload).hexdigest()
         port = DataPort(db)
-        assert port.query_report(digest) is None
+        assert not port.list_report_originals(digest)
         assert not eastmoney.original_directory(db).exists()
         with closing(sqlite3.connect(db)) as con, con:
             assert con.execute("SELECT name,last_at FROM sync_log").fetchall() == []
@@ -82,7 +82,7 @@ def test_research_daily_pagination_failure_replay_and_empty():
         fail = False
         detail, _ = execute(NEXT, start=DAY, end=NEXT, dry_run=True)
         assert detail["status"] == "dry"
-        assert port.query_report(digest) is None and not eastmoney.original_directory(db).exists()
+        assert not port.list_report_originals(digest) and not eastmoney.original_directory(db).exists()
 
         class RejectOriginalCommit(sqlite3.Connection):
             rejected = False
@@ -99,7 +99,7 @@ def test_research_daily_pagination_failure_replay_and_empty():
             detail, _ = execute(NEXT, start=DAY, end=NEXT)
         assert failing.rejected and detail["stage"] == "data"
         assert "fixture original commit refused" in detail["msg"] and detail["committed"] == {}
-        assert port.query_report(digest) is None
+        assert not port.list_report_originals(digest)
         published = eastmoney.original_directory(db) / f"{digest}.pdf"
         before_retry = published.stat().st_mtime_ns
 
@@ -107,8 +107,8 @@ def test_research_daily_pagination_failure_replay_and_empty():
         assert detail["stage"] == "sync" and "fixture cursor refused" in detail["msg"]
         assert detail["committed"] == {"report_original": 1}
         assert published.stat().st_mtime_ns == before_retry
-        report = port.query_report(digest)
-        assert report is not None and len(report["sources"]) == 2 and report["results"] == []
+        report = port.list_report_originals(digest)
+        assert len(report[0]["origins"]) == 2
         with closing(sqlite3.connect(db)) as con, con:
             assert con.execute("SELECT name,last_at FROM sync_log").fetchall() == []
             con.execute("DROP TRIGGER reject_scan")
@@ -117,10 +117,6 @@ def test_research_daily_pagination_failure_replay_and_empty():
         assert detail["status"] == "ok" and detail["rows"] == 0
         assert all(call["beginTime"] == DAY and call["endTime"] == NEXT for call in requests)
         assert [call["pageNo"] for call in requests if call["qType"] == 0] == [1, 2]
-        args = ["research", "--db", str(db), "--load"]
-        assert intake.main([*args, "--parse-pending", "2"]) == 0
-        assert len(port.query_report(digest)["results"][0]["pages"]) == 3
-        assert intake.main([*args, "--parse-hash", digest]) == 0
         detail, downloads = execute(NEXT, start=DAY, end=DAY, param_override={"info_code": FIRST})
         assert detail["rows"] == 0 and len(downloads) == 1
         detail, downloads = execute(NEXT, start=DAY, end=DAY,
@@ -160,22 +156,22 @@ def test_research_and_financial_sync_share_bound_db_without_metadata_crossing():
             before = con.execute("SELECT * FROM sync_log").fetchall()
         result = intake.submit("research", "business", kind="raw", content=PdfInput(payload),
                                format="pdf", mode="commit", registry=registry)
-        assert result.committed["report_page"] == 3
-        assert port.query_report(sha256(payload).hexdigest()) is not None
+        assert result.committed == {"report_original": 1}
+        assert port.list_report_originals(sha256(payload).hexdigest())
         with closing(sqlite3.connect(db)) as con, con:
             assert con.execute("SELECT * FROM sync_log").fetchall() == before
 
         assert set(REPORT_TABLES) <= set(port.tables())
         digest = sha256(payload).hexdigest()
         assert len(port.read("report_original", sha256=digest)) == 1
-        assert port.read("report_page", sha256=digest, page=2).iloc[0]["status"] == "no_text"
+        assert port.read_report_file(digest) == payload
         assert {row["table"] for row in freshness(today=DAY, path=db)} >= set(REPORT_TABLES)
         assert {row["table"] for row in data_health(DAY, path=db)} >= set(REPORT_TABLES)
         sync.run(only=["vix"], registry=registry, today=DAY, force=True)
         with closing(sqlite3.connect(db)) as con, con:
             assert dict(con.execute("SELECT name,n_rows FROM metadata WHERE name LIKE 'report_%'")) == {
-                "report_original": 1, "report_page": 3}
-            assert con.execute("SELECT COUNT(*) FROM report_page").fetchone() == (3,)
+                "report_original": 1}
+            assert not con.execute("SELECT 1 FROM sqlite_master WHERE name='report_page'").fetchone()
         from fastapi import FastAPI
         from fastapi.responses import JSONResponse
         from fastapi.testclient import TestClient
@@ -194,12 +190,10 @@ def test_research_and_financial_sync_share_bound_db_without_metadata_crossing():
         assert "vix" in response.json() and set(REPORT_TABLES) <= set(response.json())
 
         assert port.check().empty or "document_state" not in port.check()
-        with closing(sqlite3.connect(db)) as con, con:
-            con.execute("DELETE FROM report_page WHERE page_number=2")
         from datahub.sources.crawlers.eastmoney import original_directory
 
         (original_directory(db) / f"{digest}.pdf").write_bytes(b"corrupt")
-        assert set(port.check()["document_state"].dropna()) == {"hash_mismatch", "invalid_version"}
+        assert set(port.check()["document_state"].dropna()) == {"hash_mismatch"}
 
 def test_research_scans_every_segment_and_preserves_existing_sync_log():
     with TemporaryDirectory() as folder:
@@ -233,7 +227,7 @@ def test_research_scans_every_segment_and_preserves_existing_sync_log():
                                     today="2026-12-09", registry=registry).iloc[0]
 
                 assert run()["stage"] == "source"
-                assert DataPort(db).query_report(sha256(_fixture()).hexdigest()) is None
+                assert not DataPort(db).list_report_originals(sha256(_fixture()).hexdigest())
                 fail_second = False
                 windows.clear()
                 result = run()
@@ -244,7 +238,7 @@ def test_research_scans_every_segment_and_preserves_existing_sync_log():
             with closing(sqlite3.connect(db)) as con:
                 assert con.execute("SELECT last_at FROM sync_log WHERE name='vix'").fetchone() == ("2001-01-02",)
                 assert con.execute("SELECT COUNT(*) FROM report_original").fetchone() == (1,)
-                assert con.execute("SELECT COUNT(*) FROM report_page").fetchone() == (0,)
+                assert not con.execute("SELECT 1 FROM sqlite_master WHERE name='report_page'").fetchone()
                 assert len(con.execute("PRAGMA table_info(sync_log)").fetchall()) == (4 if legacy_columns else 2)
                 if legacy_columns:
                     assert con.execute("SELECT scanned_through FROM sync_log WHERE name='report_original'").fetchone() == ("retired-value",)

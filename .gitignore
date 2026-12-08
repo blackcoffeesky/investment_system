@@ -53,3 +53,5 @@ experiment/
 
 # service runtime state
 /service/ops.sqlite*
+
+/text_analysis/text_analysis.sqlite*

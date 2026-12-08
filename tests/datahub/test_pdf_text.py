@@ -4,7 +4,7 @@ from unittest.mock import patch
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from datahub.parsers import pdf_text
+from text_analysis import pdf_text
 
 
 def _fixture():

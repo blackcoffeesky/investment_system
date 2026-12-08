@@ -69,8 +69,7 @@ def kind_of(name: str, path: Path | None = None) -> str:
 def read(name: str, *, column: str | None = None,
          start: str | None = None, end: str | None = None,
          codes: list[str] | None = None,
-         path: Path | None = None, sha256: str | None = None, parser_id: str | None = None,
-         parser_version: str | None = None, page: int | None = None):
+         path: Path | None = None, sha256: str | None = None):
     """按 kind 分派：single → Series；multi → DataFrame（或指定 column 取 Series）。
 
     `codes` 只对 **long** 表有意义（下推到 SQL 的 `WHERE code IN (...)`）；
@@ -78,12 +77,10 @@ def read(name: str, *, column: str | None = None,
     """
     if name in REPORT_COLUMNS:
         with connection(path, readonly=True) as con:
-            cursor = _report_rows(con, name, sha256, parser_id=parser_id,
-                                  parser_version=parser_version, page=page, start=start, end=end,
-                                  column=column)
+            cursor = _report_rows(con, sha256, start=start, end=end, column=column)
             return pd.DataFrame.from_records(cursor.fetchall(),
                                              columns=[field[0] for field in cursor.description])
-    if any(value is not None for value in (sha256, parser_id, parser_version, page)):
+    if sha256 is not None:
         raise ValueError("研报键筛选仅适用于研报表")
     k = kind_of(name, path)
     if k == "eav":
@@ -278,65 +275,26 @@ def static_stats(table: str, path: Path | None = None) -> dict:
     return {"n_rows": int(n)}
 
 
-def _report_rows(con: sqlite3.Connection, name: str, digest: str | None, *,
-                 parser_id: str | None = None, parser_version: str | None = None,
-                 page: int | None = None, start: str | None = None, end: str | None = None,
-                 column: str | None = None):
-    pages = name == "report_page"
-    if page is not None and page < 1:
-        raise ValueError("page numbers start at 1")
-    if not pages and any(value is not None for value in (parser_id, parser_version, page)):
-        raise ValueError("解析版本和页码仅用于 report_page")
-    if column is not None and column not in REPORT_COLUMNS[name]:
+def _report_rows(con, digest, *, start=None, end=None, column=None):
+    if column is not None and column not in REPORT_COLUMNS["report_original"]:
         raise ValueError(f"未知研报列：{column}")
-    fields = f"r.{column}" if column else "r.*"
-    relation = f"{name} r"
-    day = "r.published_date"
-    if pages:
-        relation += " LEFT JOIN report_original o ON o.sha256=r.sha256"
-        day = "o.published_date"
-    filters = [("r.sha256", "=", digest), (day, ">=", start), (day, "<=", end)]
-    if pages:
-        filters += [("r.parser_id", "=", parser_id), ("r.parser_version", "=", parser_version),
-                    ("r.page_number", "=", page)]
+    filters = [("sha256", "=", digest), ("published_date", ">=", start), ("published_date", "<=", end)]
     active = [(key, op, value) for key, op, value in filters if value is not None]
     where = " WHERE " + " AND ".join(f"{key} {op} ?" for key, op, _ in active) if active else ""
-    ordering = "r.sha256, r.parser_id, r.parser_version, r.page_number" if pages else "r.sha256"
-    return con.execute(f"SELECT {fields} FROM {relation}{where} ORDER BY {ordering}",
+    return con.execute(f"SELECT {column or '*'} FROM report_original{where} ORDER BY sha256",
                        [value for _, _, value in active])
 
 
-def query_report(db: Path, sha256: str, *, parser_id: str | None = None,
-                 parser_version: str | None = None, page: int | None = None) -> dict | None:
-    """Read an original and committed versions in a single SQLite snapshot."""
-    if page is not None and page < 1:
-        raise ValueError("page numbers start at 1")
+def list_report_originals(db: Path, digest: str | None = None) -> list[dict]:
     if not db.is_file():
-        return None
+        return []
     with connection(db, readonly=True) as con:
-        con.execute("BEGIN")
-        if con.execute("SELECT name FROM sqlite_master WHERE name='report_original'").fetchone() is None:
-            return None
-        if con.execute("SELECT 1 FROM report_original WHERE sha256=?", (sha256,)).fetchone() is None:
-            return None
-        sources = json.loads(_report_rows(con, "report_original", sha256, column="origins").fetchone()[0])
-        versions = con.execute(
-            """SELECT DISTINCT parser_id, parser_version, page_count FROM report_page WHERE sha256=?
-               AND (? IS NULL OR parser_id=?) AND (? IS NULL OR parser_version=?)
-               ORDER BY parser_id, parser_version""",
-            (sha256, parser_id, parser_id, parser_version, parser_version),
-        )
-        results = []
-        for version in versions:
-            pages = _report_rows(con, "report_page", sha256, parser_id=version["parser_id"],
-                                 parser_version=version["parser_version"], page=page)
-            results.append({**dict(version), "pages": [
-                {key: row[key] for key in ("page_number", "text", "status")} for row in pages
-            ]})
-        return {"sha256": sha256, "sources": sources, "results": results}
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE name='report_original'").fetchone():
+            return []
+        return [{**dict(row), "origins": json.loads(row["origins"])} for row in _report_rows(con, digest)]
 
 
-def report_original_status(db: Path, directory: Path, digest: str) -> dict | None:
+def report_original_status(db: Path, directory: Path, digest: str, *, include_bytes=False) -> dict | None:
     """Check the actual file without changing the established report query shape."""
     if not db.is_file():
         return None
@@ -349,6 +307,7 @@ def report_original_status(db: Path, directory: Path, digest: str) -> dict | Non
     if row is None:
         return None
     relative, size = row
+    contents = None
     status = "pending"
     if relative is not None:
         if relative != f"{digest}.pdf":
@@ -361,4 +320,7 @@ def report_original_status(db: Path, directory: Path, digest: str) -> dict | Non
                 status = "available" if len(contents) == size and hash_pdf(contents).hexdigest() == digest else "hash_mismatch"
             except FileNotFoundError:
                 status = "missing"
-    return {"sha256": digest, "relative_path": relative, "size_bytes": size, "status": status}
+    result = {"sha256": digest, "relative_path": relative, "size_bytes": size, "status": status}
+    if include_bytes and status == "available":
+        result["content"] = contents
+    return result

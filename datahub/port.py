@@ -84,13 +84,12 @@ class DataPort:
     # ---------------- 读
     def read(self, name: str, *, column: str | None = None,
              start: str | None = None, end: str | None = None,
-             codes: list[str] | None = None, sha256: str | None = None,
-             parser_id: str | None = None, parser_version: str | None = None, page: int | None = None):
+             codes: list[str] | None = None, sha256: str | None = None):
         """读一张表。`codes` 只对 long/static 有意义，其余 kind 会告警并忽略。"""
         from datahub.core.read import read
 
         return read(name, column=column, start=start, end=end, codes=codes, path=Path(self.db_path),
-                    sha256=sha256, parser_id=parser_id, parser_version=parser_version, page=page)
+                    sha256=sha256)
 
     def read_many(self, names: list[str], *, start: str | None = None,
                   end: str | None = None) -> pd.DataFrame:
@@ -98,13 +97,20 @@ class DataPort:
 
         return read_many(names, start=start, end=end, path=Path(self.db_path))
 
-    def query_report(self, sha256: str, *, parser_id: str | None = None,
-                     parser_version: str | None = None, page: int | None = None) -> dict | None:
-        """读取绑定库中的报告及已提交的解析版本。"""
-        from datahub.core.read import query_report
+    def list_report_originals(self, sha256: str | None = None) -> list[dict]:
+        from datahub.core.read import list_report_originals
 
-        return query_report(Path(self.db_path), sha256, parser_id=parser_id,
-                            parser_version=parser_version, page=page)
+        return list_report_originals(Path(self.db_path), sha256)
+
+    def read_report_file(self, sha256: str) -> bytes:
+        from datahub.core.read import report_original_status
+        from datahub.sources.crawlers.eastmoney import original_directory
+
+        db = Path(self.db_path)
+        result = report_original_status(db, original_directory(db), sha256, include_bytes=True)
+        if result is None or result["status"] != "available":
+            raise ValueError(f"{sha256}: {result['status'] if result else 'unregistered'}")
+        return result["content"]
 
     def report_original_status(self, sha256: str) -> dict | None:
         """Check whether a registered report has a usable PDF in the original store."""

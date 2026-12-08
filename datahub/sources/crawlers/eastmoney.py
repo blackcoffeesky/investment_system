@@ -15,7 +15,6 @@ import requests
 
 from datahub.core.schema import REPORT_COLUMNS, REPORT_TABLES
 from datahub.core.write import write_reports
-from datahub.parsers.pdf_text import DocumentText, PARSER_ID, PARSER_VERSION, parse_pdf
 from datahub.registration import BUSINESS_TARGET, Dataset, IntakeOptions, Parser, Source, SyncPlan
 
 
@@ -47,7 +46,7 @@ def _original(request: PdfInput) -> tuple[bytes, str, str]:
             data = pdf.read(MAX_PDF_BYTES + 1)
     if not data.startswith(b"%PDF-") or len(data) > MAX_PDF_BYTES:
         raise ValueError("PDF 文件头无效或超过 30 MiB")
-    if request.source is not None and (not request.source.source.strip() or not request.source.info_code.strip()):
+    if request.source is not None and (not request.source.source.strip() or (request.source.source != "manual" and not request.source.info_code.strip())):
         raise ValueError("出处须提供 source 和 info_code")
     digest = sha256(data).hexdigest()
     return data, digest, f"{digest}.pdf"
@@ -99,88 +98,43 @@ def differences(con: sqlite3.Connection | None,
         values = (path, size, date, encoded)
         changes["report_original"] = (originals.iloc[:0] if previous and tuple(previous) == values
                                       else pd.DataFrame([(digest, *values)], columns=REPORT_COLUMNS["report_original"]))
-    pages = frames["report_page"]
-    if not pages.empty:
-        key = tuple(pages.iloc[0][["sha256", "parser_id", "parser_version"]])
-        if con.execute("SELECT 1 FROM report_page WHERE sha256=? AND parser_id=? AND parser_version=?",
-                       key).fetchone():
-            changes["report_page"] = pages.iloc[:0]
     return changes
 
 
-def parse(content: PdfInput | str | Path | bytes) -> DocumentText:
-    request = content if isinstance(content, PdfInput) else PdfInput(content)
-    result = parse_pdf(request.payload)
-    if result.status != "complete":
-        errors = [f"page {page.page_number}: {page.error}" for page in result.pages
-                  if page.status == "failed"]
-        raise ValueError(f"{result.status}: {result.error or ', '.join(errors)}")
-    return result
-
-
-def normalize(parsed: DocumentText | dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
-    if isinstance(parsed, dict):
-        return parsed
-    if (parsed.status != "complete" or parsed.sha256 is None or parsed.page_count is None
-            or parsed.page_count < 1
-            or [page.page_number for page in parsed.pages] != list(range(1, parsed.page_count + 1))
-            or any(page.status not in ("text", "no_text") for page in parsed.pages)):
-        raise ValueError("研报必须完整并保留连续的物理页码")
-    key = (parsed.sha256, parsed.parser_id, parsed.parser_version)
-    return {
-        "report_original": pd.DataFrame(columns=REPORT_COLUMNS["report_original"]),
-        "report_page": pd.DataFrame(
-            [(*key, page.page_number, page.text, page.status, parsed.page_count) for page in parsed.pages],
-            columns=REPORT_COLUMNS["report_page"],
-        ),
-    }
-
-
-DATASET = Dataset("research", (BUSINESS_TARGET,), REPORT_TABLES, validate=normalize,
+DATASET = Dataset("research", (BUSINESS_TARGET,), REPORT_TABLES, validate=lambda frames: frames,
                   differences=differences, write=write_reports, inputs=("raw", "standard"),
                   intake=IntakeOptions(("raw",)), daily_cutoff="none")
 
 
-def execute_report(target, db: Path, content, *, parser: Parser, mode):
-    """Save and register the original before parsing its immutable bytes."""
+def original_input(content):
+    request = content if isinstance(content, PdfInput) else PdfInput(content)
+    data, digest, name = _original(request)
+    source = request.source or ReportSource("manual", digest, "", "", "", "")
+    if not source.info_code:
+        source = ReportSource(source.source, digest, source.title, source.org, source.date, source.url)
+    frames = {"report_original": pd.DataFrame(
+        [(digest, name, len(data), source.date or None, json.dumps([asdict(source)], ensure_ascii=False))],
+        columns=REPORT_COLUMNS["report_original"])}
+    return data, name, frames
+
+
+PARSER = Parser("research_pdf", ("pdf",), DATASET.id, original_input)
+
+
+def execute_original(db: Path, content, *, parser: Parser, mode):
+    """Preview or register a PDF original without extracting text."""
     from datahub import pipeline
 
-    request = content if isinstance(content, PdfInput) else PdfInput(content)
     try:
-        data, digest, name = _original(request)
-    except (OSError, ValueError) as exc:
+        data, name, frames = parser.parse(content)
+    except (ValueError, OSError) as exc:
         raise pipeline.IntakeError("parse", str(exc)) from exc
-    origins = []
-    if request.source is not None:
-        origins.append(asdict(request.source))
-    frames = {
-        "report_original": pd.DataFrame(
-            [(digest, name, len(data), request.source.date or None if request.source else None,
-              json.dumps(origins, ensure_ascii=False))], columns=REPORT_COLUMNS["report_original"]),
-        "report_page": pd.DataFrame(columns=REPORT_COLUMNS["report_page"]),
-    }
     if mode == "commit":
         try:
-            path = publish_pdf(original_directory(db), name, data)
-        except (OSError, ValueError) as exc:
+            publish_pdf(original_directory(db), name, data)
+        except (ValueError, OSError) as exc:
             raise pipeline.IntakeError("write", str(exc)) from exc
-        payload = path
-    else:
-        payload = data
-    original = pipeline.execute(DATASET, target, pipeline.Input("standard", frames), mode=mode)
-    try:
-        pages = pipeline.execute(DATASET, target, pipeline.Input("raw", payload, parser=parser), mode=mode)
-    except pipeline.IntakeError as exc:
-        raise pipeline.IntakeError(exc.stage, str(exc), original.committed) from exc
-    assert isinstance(pages.data, dict)
-    return pipeline.Execution(
-        {**pages.data, "report_original": frames["report_original"]},
-        {**pages.changes, "report_original": original.changes["report_original"]},
-        {**original.committed, **pages.committed},
-    )
-
-
-PARSER = Parser("research_pdf", ("pdf",), DATASET.id, parse)
+    return pipeline.execute(DATASET, db, pipeline.Input("standard", frames), mode=mode)
 
 
 SOURCE_NAME = "东方财富"
@@ -282,8 +236,7 @@ def _write_original_batch(con: sqlite3.Connection, table: str, batch: pd.DataFra
         day = min((entry["date"] for entry in entries if entry["date"]), default=None)
         merged[digest] = (digest, name, size, day, json.dumps(entries, ensure_ascii=False))
     for row in merged.values():
-        frames = {"report_original": pd.DataFrame([row], columns=REPORT_COLUMNS["report_original"]),
-                  "report_page": pd.DataFrame(columns=REPORT_COLUMNS["report_page"])}
+        frames = {"report_original": pd.DataFrame([row], columns=REPORT_COLUMNS["report_original"])}
         changes = differences(con, frames)
         if not changes[table].empty:
             count += write_reports(con, changes, refresh=False).get(table, 0)
@@ -294,20 +247,6 @@ def _write_original_batch(con: sqlite3.Connection, table: str, batch: pd.DataFra
     return count
 
 
-def parse_original(db: Path, digest: str):
-    """Parse a registered file and commit one complete version via the pipeline."""
-    from datahub import pipeline
-    from datahub.core.read import report_original_status
-
-    directory = original_directory(db)
-    artifact = report_original_status(db, directory, digest)
-    if artifact is None or artifact["status"] != "available":
-        state = "unregistered" if artifact is None else artifact["status"]
-        raise pipeline.IntakeError("parse", f"原件 {digest}：{state}")
-    return pipeline.execute(DATASET, db, pipeline.Input("raw", directory / artifact["relative_path"],
-                                                       parser=PARSER), mode="commit")
-
-
 ORIGINAL_DATASET = Dataset("report_original", (BUSINESS_TARGET,), ("report_original",),
                            validate=lambda frame: frame, inputs=("standard",),
                            write_table=_write_original_batch, daily_cutoff="none")
@@ -316,30 +255,3 @@ ORIGINAL_DATASET = Dataset("report_original", (BUSINESS_TARGET,), ("report_origi
 DECLARATIONS = ((ORIGINAL_DATASET, Source("eastmoney_research", ORIGINAL_DATASET.id, "web",
                                           "standard", fetch)),)
 PLANS = (SyncPlan("eastmoney_research", "documents", declares_unchanged=True, min_interval_days=0),)
-
-
-def pending_originals(db: Path, limit: int) -> list[str]:
-    from datahub.core.conn import connection
-    from datahub.core.read import report_original_status
-
-    if limit < 1:
-        raise ValueError("limit 必须为正整数")
-    if not db.is_file():
-        return []
-    with connection(db, readonly=True) as con:
-        if not con.execute("SELECT 1 FROM sqlite_master WHERE name='report_original'").fetchone():
-            return []
-        candidates = con.execute("""
-            SELECT o.sha256 FROM report_original o WHERE o.relative_path IS NOT NULL
-              AND NOT EXISTS (SELECT 1 FROM report_page p WHERE p.sha256=o.sha256
-                              AND p.parser_id=? AND p.parser_version=?)
-            ORDER BY o.published_date DESC, o.sha256
-        """, (PARSER_ID, PARSER_VERSION))
-        selected = []
-        for (digest,) in candidates:
-            state = report_original_status(db, original_directory(db), digest)
-            if state is not None and state["status"] == "available":
-                selected.append(digest)
-                if len(selected) == limit:
-                    break
-        return selected

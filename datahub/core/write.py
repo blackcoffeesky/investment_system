@@ -248,7 +248,7 @@ def write_holdings(con: sqlite3.Connection, changes: dict[str, pd.DataFrame], *,
 
 
 def write_reports(con: sqlite3.Connection, changes: dict[str, pd.DataFrame], *, refresh: bool = True) -> dict[str, int]:
-    """Write original metadata or one complete parse version on the caller's transaction."""
+    """Write original metadata on the caller's transaction."""
     for statement in REPORT_FILE_DDL:
         con.execute(statement)
     counts = {}
@@ -258,17 +258,9 @@ def write_reports(con: sqlite3.Connection, changes: dict[str, pd.DataFrame], *, 
             continue
         placeholders = ", ".join("?" for _ in columns)
         sql = f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({placeholders})"
-        if table == "report_original":
-            sql += """ ON CONFLICT (sha256) DO UPDATE SET relative_path=excluded.relative_path,
-                       size_bytes=excluded.size_bytes, published_date=excluded.published_date,
-                       origins=excluded.origins"""
-        else:
-            keys = frame[["sha256", "parser_id", "parser_version", "page_count"]].drop_duplicates()
-            if (len(keys) != 1 or len(frame) != keys.iloc[0]["page_count"]
-                    or not con.execute("SELECT 1 FROM report_original WHERE sha256=?",
-                                       (keys.iloc[0]["sha256"],)).fetchone()
-                    or sorted(frame["page_number"]) != list(range(1, len(frame) + 1))):
-                raise ValueError("写入研报页必须包含一个版本的完整页集合")
+        sql += """ ON CONFLICT (sha256) DO UPDATE SET relative_path=excluded.relative_path,
+                   size_bytes=excluded.size_bytes, published_date=excluded.published_date,
+                   origins=excluded.origins"""
         counts[table] = con.executemany(sql, frame[list(columns)].itertuples(index=False, name=None)).rowcount
     from datahub.core.metadata_maintenance import update_report_metadata
 

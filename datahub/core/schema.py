@@ -181,10 +181,8 @@ def migrate_data_tables(con: sqlite3.Connection, *, commit: bool = True) -> list
 INDEX_DDL = 'CREATE INDEX IF NOT EXISTS "idx_{name}_date" ON "{name}"(date);'
 
 
-_REPORT_VERSION_KEY = ("sha256", "parser_id", "parser_version")
 REPORT_COLUMNS = {
     "report_original": ("sha256", "relative_path", "size_bytes", "published_date", "origins"),
-    "report_page": (*_REPORT_VERSION_KEY, "page_number", "text", "status", "page_count"),
 }
 REPORT_TABLES = tuple(REPORT_COLUMNS)
 REPORT_FILE_DDL = (
@@ -194,13 +192,5 @@ REPORT_FILE_DDL = (
         origins TEXT NOT NULL,
         CHECK ((relative_path IS NULL AND size_bytes IS NULL)
             OR (relative_path IS NOT NULL AND size_bytes > 0))
-    )""",
-    """CREATE TABLE IF NOT EXISTS report_page (
-        sha256 TEXT NOT NULL REFERENCES report_original(sha256),
-        parser_id TEXT NOT NULL, parser_version TEXT NOT NULL,
-        page_number INTEGER NOT NULL CHECK (page_number > 0),
-        text TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('text','no_text')),
-        page_count INTEGER NOT NULL CHECK (page_count >= page_number),
-        PRIMARY KEY (sha256, parser_id, parser_version, page_number)
     )""",
 )

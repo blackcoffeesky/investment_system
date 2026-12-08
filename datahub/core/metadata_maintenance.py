@@ -137,8 +137,7 @@ def refresh_metadata(con: sqlite3.Connection, *, commit: bool = True) -> int:
     return n
 
 
-REPORT_KINDS = {"report_original": ("文档原件", "document", "PDF"),
-                "report_page": ("文档页面", "document_page", "页")}
+REPORT_KINDS = {"report_original": ("文档原件", "document", "PDF")}
 
 
 def update_report_metadata(con: sqlite3.Connection) -> None:
@@ -151,10 +150,8 @@ def update_report_metadata(con: sqlite3.Connection) -> None:
 
     con.execute(METADATA_DDL)
     for name, (display, kind, unit) in REPORT_KINDS.items():
-        relation = ("report_original o" if name == "report_original"
-                    else "report_page p LEFT JOIN report_original o USING(sha256)")
         first, last, count = con.execute(
-            f"SELECT MIN(o.published_date), MAX(o.published_date), COUNT(*) FROM {relation}"
+            "SELECT MIN(published_date), MAX(published_date), COUNT(*) FROM report_original"
         ).fetchone()
         con.execute("""
             INSERT INTO metadata(name, display, kind, freq, market, unit, columns, start_date, end_date, n_rows, note)

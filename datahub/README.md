@@ -50,27 +50,14 @@ table = port.read("vix", start="2026-01-01")
 series = port.series_map(["market_cap"], end="2026-06-30", codes=["sh600000"])
 ```
 
-## 研报导入、获取与查询
+## 研报原件
 
 ```powershell
 python -m datahub.intake research report.pdf --load
 python -m datahub.sync --only report_original
-python -m datahub.intake research --load --parse-pending 20
-python -m datahub.intake research --load --parse-hash "<SHA-256>"
-python -m datahub.sync --only report_original --start 2026-12-02 --end 2026-12-02 --param info_code=AP202612021832308713
 ```
 
-文件导入省略 `--load` 可预览。可用 `--source`、`--info-code` 等参数登记出处。
-`sync --only report_original` 请求当天窗口，`--dry-run` 获取并验证但不写库。补抓可传发布日期范围和报告 ID。某份下载失败时整批不登记，该请求留待重跑。
-同一原件和解析版本可重用，手工登记同一东方财富出处时用来源名 `东方财富` 和相同报告 ID。
-
-```python
-from datahub.port import DataPort
-
-report = DataPort().query_report("<SHA-256>", page=1)
-pages = DataPort().read("report_page", sha256="<SHA-256>", page=1)
-```
-
-也可按 `parser_id` 和 `parser_version` 筛选。用 `DataPort().report_original_status(sha256)`
-核对原件状态。PDF 默认保存于库旁 `data/<库名>-pdfs/`，可用 `DATAHUB_REPORT_DIR` 指定原件目录。
-解析失败保留原件，重跑可把已保存的 PDF 交回 `datahub.intake`。
+手工导入支持可选出处。默认以 `manual` 标记，缺少记录编号时使用 SHA-256。
+省略 `--load` 可预览。原件目录通过 `DATAHUB_REPORT_DIR` 配置。
+原件信息和校验后的文件通过 `DataPort.list_report_originals()` 和
+`DataPort.read_report_file()` 获取。解析与查询见 [Text Analysis](../text_analysis/README.md)。
