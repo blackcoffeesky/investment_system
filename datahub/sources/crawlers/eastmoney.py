@@ -102,11 +102,13 @@ def differences(con: sqlite3.Connection | None,
 
 
 DATASET = Dataset("research", (BUSINESS_TARGET,), REPORT_TABLES, validate=lambda frames: frames,
-                  differences=differences, write=write_reports, inputs=("raw", "standard"),
+                  differences=differences, write=write_reports, inputs=("raw",),
                   intake=IntakeOptions(("raw",)), daily_cutoff="none")
 
 
 def original_input(content):
+    from datahub.pipeline import PreparedInput
+
     request = content if isinstance(content, PdfInput) else PdfInput(content)
     data, digest, name = _original(request)
     source = request.source or ReportSource("manual", digest, "", "", "", "")
@@ -115,26 +117,17 @@ def original_input(content):
     frames = {"report_original": pd.DataFrame(
         [(digest, name, len(data), source.date or None, json.dumps([asdict(source)], ensure_ascii=False))],
         columns=REPORT_COLUMNS["report_original"])}
-    return data, name, frames
+
+    def publish(con: sqlite3.Connection) -> None:
+        path = next(row[2] for row in con.execute("PRAGMA database_list") if row[1] == "main")
+        if not path:
+            raise ValueError("PDF 原件登记需要文件数据库")
+        publish_pdf(original_directory(Path(path)), name, data)
+
+    return PreparedInput(frames, publish)
 
 
 PARSER = Parser("research_pdf", ("pdf",), DATASET.id, original_input)
-
-
-def execute_original(db: Path, content, *, parser: Parser, mode):
-    """Preview or register a PDF original without extracting text."""
-    from datahub import pipeline
-
-    try:
-        data, name, frames = parser.parse(content)
-    except (ValueError, OSError) as exc:
-        raise pipeline.IntakeError("parse", str(exc)) from exc
-    if mode == "commit":
-        try:
-            publish_pdf(original_directory(db), name, data)
-        except (ValueError, OSError) as exc:
-            raise pipeline.IntakeError("write", str(exc)) from exc
-    return pipeline.execute(DATASET, db, pipeline.Input("standard", frames), mode=mode)
 
 
 SOURCE_NAME = "东方财富"

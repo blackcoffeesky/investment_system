@@ -109,6 +109,12 @@ def test_research_daily_pagination_failure_replay_and_empty():
         assert published.stat().st_mtime_ns == before_retry
         report = port.list_report_originals(digest)
         assert len(report[0]["origins"]) == 2
+        mixed = intake.submit("research", "business", kind="raw", content=payload,
+                              format="pdf", mode="commit", registry=registry)
+        assert mixed.committed == {"report_original": 1}
+        original = port.list_report_originals(digest)[0]
+        assert {origin["source"] for origin in original["origins"]} == {"东方财富", "manual"}
+        assert len(original["origins"]) == 3 and port.read_report_file(digest) == payload
         with closing(sqlite3.connect(db)) as con, con:
             assert con.execute("SELECT name,last_at FROM sync_log").fetchall() == []
             con.execute("DROP TRIGGER reject_scan")

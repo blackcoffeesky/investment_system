@@ -71,3 +71,82 @@ def test_parse_failure_preserves_original():
         else:
             raise AssertionError("expected invalid PDF")
         assert port.read_report_file(digest) == data and not pages.db.exists()
+
+def test_pdf_intake_cli_registry_and_failed_commit():
+    from dataclasses import replace
+    from os import environ
+    import subprocess
+    import sys
+    from unittest.mock import patch
+
+    from datahub import pipeline
+    from datahub.sources.crawlers import eastmoney
+
+    class RejectCommit(sqlite3.Connection):
+        rejected = False
+
+        def commit(self):
+            assert self.execute("SELECT COUNT(*) FROM report_original").fetchone()[0] == 1
+            self.rejected = True
+            raise sqlite3.OperationalError("fixture final commit rejected")
+
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        db = root / "originals.sqlite"
+        pdf = root / "input.pdf"
+        pdf.write_bytes(_fixture())
+        digest = sha256(pdf.read_bytes()).hexdigest()
+        store = root / "pdfs"
+        published = store / f"{digest}.pdf"
+        env = {**environ, "DATAHUB_TEST": "1", "DATAHUB_REPORT_DIR": str(store), "PYTHONUTF8": "1"}
+        command = [sys.executable, "-m", "datahub.intake", "research", str(pdf), "--db", str(db)]
+
+        def cli(*args):
+            result = subprocess.run([*command, *args], env=env, capture_output=True, encoding="utf8")
+            assert result.returncode == 0, result.stderr
+            return result.stdout
+
+        assert "未入库" in cli("--title", "示例")
+        assert not db.exists() and not store.exists()
+
+        registry = registration.load_registry(targets={"business": db})
+        rebuilt = replace(registry.datasets["research"])
+        registry = replace(registry, datasets={**registry.datasets, "research": rebuilt})
+
+        def register():
+            return intake.submit_file("research", pdf, registry=registry, load=True)
+
+        with patch.dict(environ, {"DATAHUB_REPORT_DIR": str(store)}):
+            with patch.object(eastmoney, "publish_pdf", side_effect=OSError("fixture publication rejected")):
+                try:
+                    register()
+                except pipeline.IntakeError as exc:
+                    assert exc.stage == "write" and "fixture publication rejected" in str(exc)
+                else:
+                    raise AssertionError("publication must fail")
+            assert not DataPort(db).list_report_originals() and not store.exists()
+            rejected = sqlite3.connect(db, factory=RejectCommit)
+            with patch.object(pipeline, "connect", return_value=rejected):
+                try:
+                    register()
+                except pipeline.IntakeError as exc:
+                    assert exc.stage == "write" and "fixture final commit rejected" in str(exc)
+                else:
+                    raise AssertionError("final commit must fail")
+            assert rejected.rejected and not DataPort(db).list_report_originals()
+            assert published.read_bytes() == pdf.read_bytes()
+            mtime = published.stat().st_mtime_ns
+            assert register().written_rows == 1
+            assert published.stat().st_mtime_ns == mtime
+
+        assert "1 行" in cli("--load", "--title", "示例")
+        assert "已写入数据库（0 行）" in cli("--load", "--title", "示例")
+        assert DataPort(db).list_report_originals(digest)[0]["origins"][0]["title"] == "示例"
+        published.unlink()
+        assert "已写入数据库（0 行）" in cli("--load", "--title", "示例")
+        assert published.read_bytes() == pdf.read_bytes()
+
+        parsed_db = root / "pages.sqlite"
+        subprocess.run([sys.executable, "-m", "text_analysis", "--original-db", str(db),
+                        "--db", str(parsed_db), "parse", digest], env=env, check=True, capture_output=True)
+        assert len(ReportPages(DataPort(db), parsed_db).query(digest)[0]["pages"]) == 3
