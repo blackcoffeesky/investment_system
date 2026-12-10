@@ -41,11 +41,19 @@ class FetchState(BaseState):
         report = ctx.data.run_update(start=request["start"], end=end)
         if ctx.store is not None:
             ctx.store.record_fetch(request, report.window_complete)
+        warnings = [message for detail in report.details
+                    if isinstance(detail.get("warnings"), list)
+                    for message in detail["warnings"]]
         if report.success:
+            if warnings:
+                return StateResult.warn(f"{report.summary()}。跳过项：{'；'.join(warnings)}",
+                                        self.name, key="fetch_skipped", blocking=False)
             return StateResult.ok(report.summary(), self.name)
 
         failed = [d for d in report.details if d.get("status") == "失败"]
         names = "；".join(f"{d['table']}: {str(d.get('msg', ''))[:60]}" for d in failed[:3])
+        if warnings:
+            names += f"。跳过项：{'；'.join(warnings)}"
         # 只关心**自动源覆盖**的表：手工/按需表由 validate 报，冻结表不计入。
         stale = [h["table"] for h in ctx.data.data_health()
                  if h["category"] == "auto" and h["level"] == "alarm"]

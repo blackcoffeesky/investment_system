@@ -87,3 +87,64 @@ def test_first_failed_fetch_restarts_from_next_business_date():
         assert second["start"] == second["end"] == "2026-12-07"
         store.record_fetch(second, True)
         assert store.fetch_progress()["confirmed_end"] == "2026-12-07"
+
+
+def test_oversized_research_is_nonblocking_but_network_failure_is_incomplete():
+    import requests
+
+    from datahub.sources.crawlers import eastmoney
+    from tests.datahub.test_research_fetch import FIRST, SECOND, _item, _response
+    from tests.datahub.test_pdf_text import _fixture
+
+    third = "AP202612021832307211"
+    codes = [FIRST, SECOND, third]
+    body = _fixture()
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        db = root / "data.sqlite"
+        registry = registration.load_registry(targets={"business": db})
+        registry = replace(registry, plans={"eastmoney_research": registry.plans["eastmoney_research"]})
+        port = DataPort(db)
+        manager = Manager([FetchState()], ServiceBag({"datahub": port}), db_path=root / "ops.sqlite")
+        mode = "mixed"
+        attempted = []
+
+        def request(url, **kwargs):
+            if "reportapi" in url:
+                day = kwargs["params"]["endTime"]
+                return _response([_item(code, day) for code in codes], TotalPage=1)
+            code = next(code for code in codes if code in url)
+            attempted.append(code)
+            if mode == "network" and code == SECOND:
+                raise requests.Timeout("fixture download timeout")
+            if mode == "all" or code == SECOND:
+                return _response(body=b"%PDF-" + bytes(len(body)))
+            return _response(body=body if code == FIRST else body + b"\n")
+
+        def execute(day):
+            manager.store.set_status("fetch", "pending")
+            attempted.clear()
+            with patch("service.ops.states.data._business_date", return_value=day):
+                return manager.run()["fetch"]
+
+        with (patch("datahub.registration.load_registry", return_value=registry),
+              patch.object(eastmoney.requests, "get", side_effect=request),
+              patch.object(eastmoney, "MAX_PDF_BYTES", len(body) + 1),
+              patch.object(sync, "MISSING_DIR", root / "logs"),
+              patch.object(port, "data_health", return_value=[])):
+            result = execute("2026-12-03")
+            assert result["status"] == "warned" and SECOND in result["text"]
+            assert attempted == codes and len(port.list_report_originals()) == 2
+            assert manager.store.fetch_progress()["confirmed_end"] == "2026-12-03"
+            mode = "all"
+            result = execute("2026-12-04")
+            assert result["status"] == "warned" and all(code in result["text"] for code in codes)
+            assert attempted == codes and len(port.list_report_originals()) == 2
+            assert manager.store.fetch_progress()["confirmed_end"] == "2026-12-04"
+            mode = "network"
+            result = execute("2026-12-05")
+            assert result["status"] == "warned" and SECOND in result["text"]
+            assert attempted == codes[:2]
+            progress = manager.store.fetch_progress()
+            assert progress["confirmed_end"] == "2026-12-04"
+            assert progress["request"]["completed"] is False

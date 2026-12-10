@@ -14,7 +14,7 @@ from datahub.core.conn import bind_database, connect
 from datahub.core.schema import DATA_DDL
 from datahub.core import write
 from datahub.core.metadata_maintenance import ensure_metadata, refresh_metadata
-from datahub.registration import BUSINESS_TARGET, Registry, SyncPlan, Source, load_registry
+from datahub.registration import BUSINESS_TARGET, FetchResult, Registry, SyncPlan, Source, load_registry
 from datahub.sources.api.ashare import QuotaExhausted
 
 MISSING_DIR = ROOT / "data" / "missing"
@@ -267,6 +267,7 @@ def run(start: str | None = None, end: str | None = None,
         # 失败时如实报"卡在哪一步"：source（还没拿到数据）→ data（写入）→ sync（同步记录）
         committed: dict[str, int] = {}     # 本次**真正 commit 成功**的表 → 行数
         stage = "source"
+        notices = {}
         try:
             # transient 失败（网络抖动）**先重试 2 次**（1s/3s）再判失败
             from datahub.sources.retry import call_with_retry
@@ -277,6 +278,12 @@ def run(start: str | None = None, end: str | None = None,
                     lambda: source.fetch(start=start, end=end, table=tables[0], **_params),
                     on_retry=lambda n, exc: print(
                         f"  {tables[0]:22s} 第 {n} 次重试（{type(exc).__name__}）"))
+
+            if isinstance(obj, FetchResult):
+                notices = {"warnings": list(obj.warnings)}
+                for warning in obj.warnings:
+                    print(f"  [warn] {warning}")
+                obj = obj.data
 
             # 源合法地"今天没数据"会返回空表。
             #  **明确确认无新增**（`declares_unchanged`）→ `无新增` + 推进 sync_log；
@@ -296,22 +303,22 @@ def run(start: str | None = None, end: str | None = None,
                         except Exception:  # noqa: BLE001
                             pass
                         raise
-                    msg = "源确认无新增"
+                    msg = "窗口处理完成，所有篇目均已跳过" if notices else "源确认无新增"
                     print(f"  {tables[0]:22s} 无新增  {source.fetch.__name__}")
                     results.append({"table": table_group, "status": "无新增", "rows": 0,
                                     "msg": msg, "tables": tables,
                                     "triggered_by": triggered, "partial": [],
-                                    "_called": True})
+                                    "_called": True, **notices})
                 else:
                     msg = "本次返回空，原因未确认（下次仍会尝试）"
                     print(f"  {tables[0]:22s} 跳过  {msg}  {source.fetch.__name__}")
                     results.append({"table": table_group, "status": "跳过", "rows": 0, "msg": msg,
                                     "tables": tables, "triggered_by": triggered,
-                                    "partial": [], "_called": True})
+                                    "partial": [], "_called": True, **notices})
                 continue
 
             if dry_run:
-                results.append(_dry_report(source, schedule, tables, obj, triggered))
+                results.append({**_dry_report(source, schedule, tables, obj, triggered), **notices})
                 continue
 
             assert con is not None
@@ -343,6 +350,7 @@ def run(start: str | None = None, end: str | None = None,
             results.append({"table": table_group, "status": "ok", "rows": count,
                             "committed": committed, "msg": msg, "tables": tables,
                             "triggered_by": triggered, "partial": partial, "_called": True,
+                            **notices,
                             "window_complete": not partial and any(not frame.empty for frame in execution.changes.values())})
         except Exception as e:  # noqa: BLE001
             from datahub.sources.retry import classify_error
@@ -367,7 +375,7 @@ def run(start: str | None = None, end: str | None = None,
             results.append({"table": table_group, "status": "失败", "rows": done, "msg": msg,
                             "kind": classify_error(e), "stage": stage,
                             "committed": dict(committed), "tables": tables,
-                            "triggered_by": triggered, "partial": partial, "_called": True})
+                            "triggered_by": triggered, "partial": partial, "_called": True, **notices})
             print(f"  {table_group:22s} 失败  {msg}")
             if not dry_run:
                 MISSING_DIR.mkdir(parents=True, exist_ok=True)

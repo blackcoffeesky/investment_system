@@ -54,6 +54,12 @@ class SyncPlan:
 
 
 @dataclass(frozen=True)
+class FetchResult:
+    data: Any
+    warnings: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Source:
     id: str
     dataset: str

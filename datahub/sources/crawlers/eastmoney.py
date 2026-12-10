@@ -15,7 +15,7 @@ import requests
 
 from datahub.core.schema import REPORT_COLUMNS, REPORT_TABLES
 from datahub.core.write import write_reports
-from datahub.registration import BUSINESS_TARGET, Dataset, IntakeOptions, Parser, Source, SyncPlan
+from datahub.registration import BUSINESS_TARGET, Dataset, FetchResult, IntakeOptions, Parser, Source, SyncPlan
 
 
 @dataclass(frozen=True)
@@ -144,6 +144,10 @@ def report_source(info_code: str, *, title: str = "", org: str = "", date: str =
     return ReportSource(SOURCE_NAME, info_code, title, org, date, url)
 
 
+class PdfTooLarge(ValueError):
+    pass
+
+
 def _download(origin: ReportSource) -> PdfInput:
     url = f"https://pdf.dfcfw.com/pdf/H3_{origin.info_code}_1.pdf"
     headers = {"Referer": origin.url, "Accept": "application/pdf", "User-Agent": "Mozilla/5.0"}
@@ -152,17 +156,17 @@ def _download(origin: ReportSource) -> PdfInput:
         response.raise_for_status()
         for chunk in response.iter_content(chunk_size=65536):
             payload.extend(chunk)
-            if len(payload) > MAX_PDF_BYTES:
-                raise ValueError("研报 PDF 超过 30 MiB")
             if len(payload) >= 5 and not payload.startswith(b"%PDF-"):
                 raise ValueError("下载响应不是 PDF")
+            if len(payload) > MAX_PDF_BYTES:
+                raise PdfTooLarge("研报 PDF 超过 30 MiB")
     if not payload.startswith(b"%PDF-"):
         raise ValueError("下载响应不是 PDF")
     return PdfInput(bytes(payload), origin)
 
 
 def fetch(start: str, end: str, table: str, *, info_code: str | None = None,
-          max_pages: int | str = 30) -> pd.DataFrame:
+          max_pages: int | str = 30) -> pd.DataFrame | FetchResult:
     """Discover and download a complete inclusive publication window."""
     first, last = Date.fromisoformat(start), Date.fromisoformat(end)
     if first > last or table != DATASET.tables[0] or int(max_pages) < 1:
@@ -207,15 +211,20 @@ def fetch(start: str, end: str, table: str, *, info_code: str | None = None,
     if info_code is not None and not reports:
         raise ValueError(f"指定研报 {info_code} 未出现在 {start} 至 {end} 的清单")
     rows = []
+    warnings = []
     for code, origin in reports.items():
         try:
             request = _download(origin)
             data, digest, name = _original(request)
+        except PdfTooLarge as exc:
+            warnings.append(f"{code}（{origin.date}）：{exc}")
+            continue
         except Exception as exc:
             raise ValueError(f"研报 {code} 下载失败：{exc}") from exc
         rows.append((digest, name, len(data), origin.date or None,
                      json.dumps([asdict(origin)], ensure_ascii=False), data))
-    return pd.DataFrame(rows, columns=[*REPORT_COLUMNS["report_original"], "_pdf"])
+    batch = pd.DataFrame(rows, columns=[*REPORT_COLUMNS["report_original"], "_pdf"])
+    return FetchResult(batch, tuple(warnings)) if warnings else batch
 
 
 def _publish_batch(batch: pd.DataFrame, db: Path) -> pd.DataFrame:
