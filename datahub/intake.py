@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import sys
 from pathlib import Path
 from typing import Any, Literal
@@ -37,7 +38,11 @@ def submit(dataset_id: str, target_id: str, *, kind: str, content: Any,
             raise ValueError("标准输入无需解析器")
     except ValueError as exc:
         raise IntakeError("parse", str(exc)) from exc
-    return pipeline.execute(dataset, registry.targets[target_id],
+    target = registry.targets[target_id]
+    if mode == "commit" and parser is not None and parser.parse_for_commit is not None:
+        parse_for_commit = parser.parse_for_commit
+        parser = replace(parser, parse=lambda value: parse_for_commit(value, target))
+    return pipeline.execute(dataset, target,
                             pipeline.Input(kind, content, input_format, parser), mode=mode)
 
 

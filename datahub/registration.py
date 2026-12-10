@@ -63,6 +63,7 @@ class Source:
     fetch: Callable[..., Any]
     parser_id: str | None = None
     params: Mapping[str, Any] = field(default_factory=dict)
+    adapt: Callable[[Any, Path], Any] | None = None
 
 
 def provider_source(source_id: str, tables: tuple[str, ...], fetch: Callable[..., Any], *,
@@ -89,6 +90,7 @@ class Parser:
     formats: tuple[str, ...]
     dataset: str
     parse: Callable[[Any], Any]
+    parse_for_commit: Callable[[Any, Path], Any] | None = None
 
 
 @dataclass(frozen=True)

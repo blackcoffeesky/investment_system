@@ -319,6 +319,8 @@ def run(start: str | None = None, end: str | None = None,
             try:
                 parser = (active_registry.resolve_parser(dataset.id, None, source.parser_id)
                           if source.output == "raw" else None)
+                if source.adapt is not None:
+                    obj = source.adapt(obj, path)
                 with bind_database(path):
                     execution = pipeline.execute(dataset, con, pipeline.Input(source.output, obj, parser=parser),
                                                  mode="daily", end=end)

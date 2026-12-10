@@ -248,3 +248,19 @@ def test_research_scans_every_segment_and_preserves_existing_sync_log():
                 assert len(con.execute("PRAGMA table_info(sync_log)").fetchall()) == (4 if legacy_columns else 2)
                 if legacy_columns:
                     assert con.execute("SELECT scanned_through FROM sync_log WHERE name='report_original'").fetchone() == ("retired-value",)
+
+
+def test_research_same_filename_different_content():
+    with TemporaryDirectory() as folder:
+        root = Path(folder)
+        db = root / "business.sqlite"
+        registry = registration.load_registry(targets={"business": db})
+        pdf = root / "same.pdf"
+        original = _fixture()
+        for payload in (original, original + b"\n"):
+            pdf.write_bytes(payload)
+            result = intake.submit_file("research", pdf, load=True, registry=registry)
+            assert result.written_rows == 1
+            digest = sha256(payload).hexdigest()
+            assert (eastmoney.original_directory(db) / f"{digest}.pdf").read_bytes() == payload
+        assert len(DataPort(db).list_report_originals()) == 2

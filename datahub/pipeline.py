@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 import sqlite3
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 
 import pandas as pd
 
@@ -25,14 +25,6 @@ class Input:
     content: Any
     format: str | None = None
     parser: Parser | None = None
-
-
-@dataclass(frozen=True)
-class PreparedInput:
-    """Parser output with an optional intake-only artifact publication step."""
-
-    content: Any
-    before_write: Callable[[sqlite3.Connection], None]
 
 
 @dataclass(frozen=True)
@@ -72,21 +64,17 @@ def _parse(request: Input) -> Any:
     return request.parser.parse(content)
 
 
-def _prepare(dataset: Dataset, request: Input) -> tuple[
+def prepare(dataset: Dataset, request: Input) -> tuple[
     pd.DataFrame | dict[str, pd.DataFrame], dict[str, pd.DataFrame],
-    Callable[[sqlite3.Connection], None] | None,
 ]:
     try:
         if request.kind not in dataset.inputs:
             raise ValueError(f"数据集 {dataset.id} 不接受 {request.kind} 输入")
         parsed = _parse(request)
+    except IntakeError:
+        raise
     except Exception as exc:
         raise IntakeError("parse", str(exc)) from exc
-
-    before_write = None
-    if isinstance(parsed, PreparedInput):
-        before_write = parsed.before_write
-        parsed = parsed.content
 
     validate = dataset.validate
     try:
@@ -98,14 +86,6 @@ def _prepare(dataset: Dataset, request: Input) -> tuple[
             raise ValueError("标准数据与目标表声明不一致")
     except Exception as exc:
         raise IntakeError("validate", str(exc)) from exc
-    return data, frames, before_write
-
-
-def prepare(dataset: Dataset, request: Input) -> tuple[
-    pd.DataFrame | dict[str, pd.DataFrame], dict[str, pd.DataFrame]
-]:
-    """Parse and validate without opening a write transaction."""
-    data, frames, _ = _prepare(dataset, request)
     return data, frames
 
 
@@ -142,9 +122,7 @@ def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input,
         or (writer is None and dataset.write is None)
     ):
         raise IntakeError("validate", "缺少独立提交写入规则")
-    data, frames, before_write = _prepare(dataset, request)
-    if mode == "daily" and before_write is not None:
-        raise IntakeError("validate", "日更不接受独立导入的文件发布回调")
+    data, frames = prepare(dataset, request)
     changes = frames
     if cutoff is not None:
         try:
@@ -182,8 +160,6 @@ def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input,
             con.execute("BEGIN IMMEDIATE")
             try:
                 changes = differences(con, frames)
-                if before_write is not None:
-                    before_write(con)
                 counts: dict[str, int] = {}
                 if any(not rows.empty for rows in changes.values()):
                     if writer is not None:

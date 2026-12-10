@@ -74,6 +74,15 @@ def publish_pdf(directory: Path, filename: str, data: bytes) -> Path:
     return path
 
 
+def _publish_original(db: Path, name: str, data: bytes) -> None:
+    from datahub.pipeline import IntakeError
+
+    try:
+        publish_pdf(original_directory(db.resolve()), name, data)
+    except (OSError, ValueError) as exc:
+        raise IntakeError("write", str(exc)) from exc
+
+
 def differences(con: sqlite3.Connection | None,
                 frames: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
     if con is None:
@@ -106,9 +115,7 @@ DATASET = Dataset("research", (BUSINESS_TARGET,), REPORT_TABLES, validate=lambda
                   intake=IntakeOptions(("raw",)), daily_cutoff="none")
 
 
-def original_input(content):
-    from datahub.pipeline import PreparedInput
-
+def original_input(content, db: Path | None = None):
     request = content if isinstance(content, PdfInput) else PdfInput(content)
     data, digest, name = _original(request)
     source = request.source or ReportSource("manual", digest, "", "", "", "")
@@ -118,16 +125,12 @@ def original_input(content):
         [(digest, name, len(data), source.date or None, json.dumps([asdict(source)], ensure_ascii=False))],
         columns=REPORT_COLUMNS["report_original"])}
 
-    def publish(con: sqlite3.Connection) -> None:
-        path = next(row[2] for row in con.execute("PRAGMA database_list") if row[1] == "main")
-        if not path:
-            raise ValueError("PDF 原件登记需要文件数据库")
-        publish_pdf(original_directory(Path(path)), name, data)
-
-    return PreparedInput(frames, publish)
+    if db is not None:
+        _publish_original(db, name, data)
+    return frames
 
 
-PARSER = Parser("research_pdf", ("pdf",), DATASET.id, original_input)
+PARSER = Parser("research_pdf", ("pdf",), DATASET.id, original_input, original_input)
 
 
 SOURCE_NAME = "东方财富"
@@ -215,14 +218,16 @@ def fetch(start: str, end: str, table: str, *, info_code: str | None = None,
     return pd.DataFrame(rows, columns=[*REPORT_COLUMNS["report_original"], "_pdf"])
 
 
-def _write_original_batch(con: sqlite3.Connection, table: str, batch: pd.DataFrame) -> int:
-    from datahub.core.conn import database_path
+def _publish_batch(batch: pd.DataFrame, db: Path) -> pd.DataFrame:
+    for name, data in batch[["relative_path", "_pdf"]].itertuples(index=False, name=None):
+        _publish_original(db, name, data)
+    return batch.drop(columns="_pdf")
 
+
+def _write_original_batch(con: sqlite3.Connection, table: str, batch: pd.DataFrame) -> int:
     count = 0
-    store = original_directory(database_path())
     merged = {}
-    for digest, name, size, day, origins, data in batch.itertuples(index=False, name=None):
-        publish_pdf(store, name, data)
+    for digest, name, size, day, origins in batch.itertuples(index=False, name=None):
         entries = json.loads(merged[digest][4]) if digest in merged else []
         entries.extend(json.loads(origins))
         entries.sort(key=lambda entry: (entry["source"], entry["info_code"]))
@@ -246,5 +251,5 @@ ORIGINAL_DATASET = Dataset("report_original", (BUSINESS_TARGET,), ("report_origi
 
 
 DECLARATIONS = ((ORIGINAL_DATASET, Source("eastmoney_research", ORIGINAL_DATASET.id, "web",
-                                          "standard", fetch)),)
+                                          "standard", fetch, adapt=_publish_batch)),)
 PLANS = (SyncPlan("eastmoney_research", "documents", declares_unchanged=True, min_interval_days=0),)
