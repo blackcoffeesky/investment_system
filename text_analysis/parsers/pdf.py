@@ -1,0 +1,101 @@
+"""PDF geometry and rendering. All public boxes use displayed page points."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from PIL.Image import Image
+
+from math import ceil, floor
+
+
+def pixels(box, width, height, size):
+    """Round outwards within the rendered image, including fractional page edges."""
+    w, h = size
+    x, y, right, bottom = box
+    return (
+        max(0, floor(x * w / width)),
+        max(0, floor(y * h / height)),
+        min(w, ceil(right * w / width)),
+        min(h, ceil(bottom * h / height)),
+    )
+
+
+def points(box, width, height, size):
+    w, h = size
+    return [
+        round(v * (width / w if i % 2 == 0 else height / h), 3)
+        for i, v in enumerate(box)
+    ]
+
+
+def _lines(page, fitz):
+    # Keep span boundaries across gutters even when the PDF encodes one line.
+    for block in page.get_text("dict", flags=0)["blocks"]:
+        for line in block["lines"]:
+            current: dict | None = None
+            for span in line["spans"]:
+                rect = fitz.Rect(span["bbox"]) * page.rotation_matrix
+                size = span["size"]
+                if not span["text"].strip() and not current:
+                    continue
+                if (
+                    current
+                    and rect.x0 - current["bbox"][2] > max(size, current["size"]) * 1.6
+                ):
+                    yield current
+                    current = None
+                if current is None:
+                    current = {
+                        "text": "",
+                        "bbox": list(rect),
+                        "size": size,
+                        "method": "native",
+                    }
+                current["text"] += span["text"]
+                current["size"] = max(size, current["size"])
+                current["bbox"] = list(fitz.Rect(current["bbox"]) | rect)
+            if current:
+                yield current
+
+
+def render(page, long_edge=1200):
+    import pymupdf as fitz
+    from PIL import Image
+
+    rect = page.rect
+    scale = long_edge / max(rect.width, rect.height)
+    pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+    return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+
+
+def read_pages(data: bytes) -> Iterator[tuple[dict, list, Image | None]]:
+    import pymupdf as fitz
+
+    with fitz.open(stream=data, filetype="pdf") as doc:
+        for number in range(len(doc)):
+            try:
+                page = doc[number]
+                info: dict = {
+                    "page_number": number + 1,
+                    "width": page.rect.width,
+                    "height": page.rect.height,
+                    "rotation": page.rotation,
+                }
+            except Exception as exc:  # noqa: BLE001 - retain the page and record backend failures
+                yield {"page_number": number + 1, "errors": [repr(exc)]}, [], None
+                continue
+            info["errors"] = []
+            try:
+                lines = list(_lines(page, fitz))
+            except Exception as exc:  # noqa: BLE001 - retain the page and record backend failures
+                lines = []
+                info["errors"].append("native: " + repr(exc))
+            try:
+                image = render(page)
+            except Exception as exc:  # noqa: BLE001 - retain the page and record backend failures
+                image = None
+                info["errors"].append("render: " + repr(exc))
+            yield info, lines, image

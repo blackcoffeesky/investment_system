@@ -14,3 +14,28 @@ python -m text_analysis --original-db "<原件库副本>" migrate
 源库删除在独立目标库提交后发生，可以安全重跑。已有版本内容冲突会报错。
 解析器沿用原 ID 和版本规则。物理页码从 1 开始，no_text 页保留。解析失败不进入写事务，
 完整版本一次提交，查询只返回完整版本。
+
+## 结构化阅读实验
+
+使用独立 Python 3.12 环境，在仓库根目录安装可选依赖。PyMuPDF 使用 AGPL 或商业许可，
+对外分发前需确认授权。现有页库命令无需安装这组依赖。
+
+~~~powershell
+python -m pip install pymupdf==2.2 rapid-layout==1.2.1 rapidocr-onnxruntime==1.4.4 onnxruntime==1.32.0 numpy==2.5.5 pillow==13.0.0
+~~~
+
+~~~python
+from pathlib import Path
+from text_analysis.parsers.layout import parse_layout, reading_text
+
+doc = parse_layout(Path("report.pdf").read_bytes())
+for page in doc["pages"]:
+    print(page["page_number"], page["status"], page["errors"])
+    print(reading_text(page))
+~~~
+
+也可直接传 DataPort.read_report_file 返回的字节。检查 blocks 和 regions 可查看正文之外的
+侧栏、图表等区域。开发版结果只返回内存，不改变现有解析版本及图片证据。
+
+reading_text 含待复核行。核对原文时查看 page["blocks"] 中 status 为 review 的行和媒体子行，
+结合 bbox、alternatives 和原 PDF 检查候选差异。
