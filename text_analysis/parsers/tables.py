@@ -259,6 +259,7 @@ def recover(page):
                     r"\s*(资料来源|数据来源|来源|注[:：]|单位[:：])", t["text"]
                 )
             ]
+            audit_grid(tab, nearby)
             found.append(tab)
     for region in regions:
         if region["type"] != "table":
@@ -313,10 +314,157 @@ def link_pages(pages):
             if not prev.get("headers") or prev["bbox"][3] < a["height"] * 0.75:
                 continue
             for cur in b["blocks"]:
-                if (
-                    cur.get("headers") == prev["headers"]
-                    and cur["bbox"][1] < b["height"] * 0.25
-                ):
+                if not cur.get("headers") or cur["bbox"][1] >= b["height"] * 0.25:
+                    continue
+                repeated = cur["headers"] == prev["headers"]
+                if not repeated and "possible data in first row" in cur["reasons"]:
+                    last = max(c["row"] for c in prev["cells"])
+                    old = [
+                        c["bbox"][0] / a["width"]
+                        for c in prev["cells"]
+                        if c["row"] == last
+                    ]
+                    new = [
+                        c["bbox"][0] / b["width"] for c in cur["cells"] if c["row"] == 0
+                    ]
+                    if len(old) == len(new) == len(prev["headers"]) and all(
+                        abs(x - y) < 0.015 for x, y in zip(old, new)
+                    ):
+                        cur["candidate_headers"] = prev["headers"]
+                        cur["header_rows"] = 0
+                        cur["headers"] = [[] for _ in new]
+                if repeated or "candidate_headers" in cur:
                     cur["possible_previous"] = [a["page_number"], prev["order"]]
                     cur["status"] = "review"
                     cur["reasons"].append("check continuation")
+
+
+# Cell values remain source strings. Matching evidence does not validate an issuer's claims.
+VALUE = re.compile(
+    r"(?:[+−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?|\((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?\))$"
+)
+UNIT = re.compile(
+    r"(?:万亿|亿|百万|千|万)?(?:美元|港元|元|吨)|(?:万|亿)股|[%％]|倍|USD m"
+)
+
+
+def _review(cell, reason):
+    cell["status"] = "review"
+    cell.setdefault("reasons", []).append(reason)
+
+
+def inspect_cell(cell, header, lines):
+    """Use spatially matched alternatives only as evidence. Never infer missing signs."""
+    raw = cell["text"].strip()
+    if raw in ("", "—", "--", "-", "N/A", "NA", "–"):
+        cell["kind"] = "missing"
+    elif YEAR.fullmatch(raw) and (
+        raw[-1].isalpha() or header == raw or "年份" in header
+    ):
+        cell["kind"] = "year"
+    elif re.fullmatch(r"\d{5,6}\.[A-Za-z]{1,5}", raw) or re.search(
+        r"代码|ticker|code", header, re.IGNORECASE
+    ):
+        cell["kind"] = "code"
+    elif VALUE.fullmatch(raw):
+        cell["kind"] = "number"
+    else:
+        cell["kind"] = "text"
+        if re.fullmatch(r"[+−%()\d.,\s-]+", raw):
+            _review(cell, "ambiguous numeric token")
+    if "\n" in raw and re.search(r"\d\s*\n\s*[-+\d(]", raw):
+        _review(cell, "multiple values")
+    box = cell["bbox"]
+    for line in lines:
+        for alt in ([line] if line["method"] == "ocr" else []) + line.get(
+            "alternatives", []
+        ):
+            if overlap(alt["bbox"], box) < 0.5 * area(alt["bbox"]):
+                continue
+            if raw and alt["text"].strip() == raw:
+                continue
+            cell.setdefault("alternatives", []).append(
+                {k: alt[k] for k in ("text", "bbox", "confidence")}
+            )
+            _review(cell, "OCR conflict" if raw else "OCR only")
+    if cell["method"] == "ocr":
+        _review(cell, "OCR only")
+
+
+def audit_grid(grid, lines):
+    from .pdf import broken
+
+    headers = grid["headers"]
+    paths = [tuple(h) for h in headers if h]
+    if len(set(paths)) < len(paths):
+        grid["reasons"].append("duplicate header paths")
+        grid["status"] = "review"
+    if (
+        sum(
+            bool(VALUE.fullmatch(h[0])) and not YEAR.fullmatch(h[0])
+            for h in headers
+            if h
+        )
+        >= 2
+    ):
+        grid["reasons"].append("possible data in first row")
+        grid["status"] = "review"
+    for c in grid["cells"]:
+        header = " ".join(headers[c["column"]])
+        inspect_cell(c, header, lines)
+        if (
+            c["row"] >= grid["header_rows"]
+            and c["text"]
+            and not any(
+                t["method"] == "native" and overlap(c["bbox"], t["bbox"]) > 0
+                for t in lines
+            )
+        ):
+            _review(c, "no matching native line")
+        if broken(c["text"]):
+            _review(c, "invalid glyphs")
+        if c["row"] >= grid["header_rows"]:
+            if c["colspan"] > 1 and re.search(r"\d", c["text"]):
+                _review(c, "merged body values")
+            if (
+                c["kind"] == "missing"
+                and not c["text"]
+                and any(
+                    line["method"] == "native"
+                    and line["text"].strip()
+                    and overlap(line["bbox"], c["bbox"]) > 0.65 * area(line["bbox"])
+                    for line in lines
+                )
+            ):
+                _review(c, "empty cell over native content")
+            if c["kind"] == "number":
+                row_label = next(
+                    (
+                        x["text"]
+                        for x in grid["cells"]
+                        if x["row"] == c["row"] and x["column"] == 0
+                    ),
+                    "",
+                )
+                c["unit_candidates"] = sorted(
+                    set(
+                        UNIT.findall(header)
+                        + UNIT.findall(row_label)
+                        + UNIT.findall(c["text"])
+                    )
+                )
+                if len(c["unit_candidates"]) > 1:
+                    _review(c, "conflicting unit hints")
+        if c["status"] == "review":
+            grid["status"] = "review"
+            if "review cells" not in grid["reasons"]:
+                grid["reasons"].append("review cells")
+    if len(headers) == 2 and any(re.search(r"\d", x) for x in headers[1]):
+        grid["status"] = "review"
+        grid["reasons"].append("possible key-value block")
+    grid["unit_sources"] = [
+        {"text": c["text"], "bbox": c["bbox"]}
+        for c in grid["cells"]
+        if (c["row"] < grid["header_rows"] or c["column"] == 0)
+        and UNIT.search(c["text"])
+    ]

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from PIL.Image import Image
 
+import re
 from math import ceil, floor
 from time import perf_counter
 
@@ -128,3 +129,12 @@ def overlap(a, b):
 
 def area(a):
     return max(0.001, (a[2] - a[0]) * (a[3] - a[1]))
+
+
+def broken(s):
+    return bool(
+        re.search(
+            r"[\x00-\x08\x0e-\x1f\ufffd\ue000-\uf8ff]|/[a-z]+\.tab|[\u0c00-\u1bff]{2,}",
+            s,
+        )
+    )

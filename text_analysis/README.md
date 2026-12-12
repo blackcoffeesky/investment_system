@@ -42,3 +42,6 @@ reading_text 含待复核行。核对原文时查看 page["blocks"] 中 status �
 
 结构化结果中按 b["type"] == "table" 选择表格块，读取 headers、cells、notes 和 reasons。
 候选排除理由见 page["table_candidates"]。failed 块只供定位，review 块须对照原页。
+
+核对金融数字时保留单元格 text，联合检查表格及单元格 status、reasons、alternatives 和
+unit_candidates。候选单位为空时须回看原页，不自动补全。

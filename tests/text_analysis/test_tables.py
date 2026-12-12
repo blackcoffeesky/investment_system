@@ -84,3 +84,77 @@ def test_borderless_and_continuation():
     for line in lines:
         line["text"] = "plain paragraph"
     assert not run([], lines)["regions"]
+
+
+def test_lossless_financial_strings():
+    from text_analysis.parsers.tables import inspect_cell
+
+    for text, kind in [
+        ("002436.SZ", "code"),
+        ("-12.50%", "number"),
+        ("(3.25)", "number"),
+        ("1,250.80", "number"),
+        ("2026E", "year"),
+        ("—", "missing"),
+        ("N/A", "missing"),
+        ("", "missing"),
+    ]:
+        cell = {
+            "text": text,
+            "method": "native",
+            "status": "ok",
+            "bbox": [0, 0, 30, 10],
+        }
+        inspect_cell(cell, "", [])
+        assert cell["kind"] == kind and cell["text"] == text
+
+
+def test_ocr_sign_conflict_and_missing():
+    from text_analysis.parsers.tables import inspect_cell
+
+    alt = {"text": "100%", "confidence": 0.98, "bbox": [1, 1, 29, 9], "method": "ocr"}
+    for text in ("-100%", ""):
+        c = {"text": text, "method": "native", "status": "ok", "bbox": [0, 0, 30, 10]}
+        inspect_cell(c, "YoY", [alt])
+        assert (
+            c["status"] == "review"
+            and c["text"] == text
+            and c["alternatives"][0]["text"] == "100%"
+        )
+
+
+def test_frame_figure_and_directory_rejection():
+    frame = make([["header", "body"], ["page", "1"]])
+    frame["bbox"] = [0, 0, 200, 200]
+    assert run([frame])["table_candidates"][0]["reason"] == "page frame"
+    grid = make([["item", "value"], ["a", "1"]])
+    p = {
+        "width": 200,
+        "height": 200,
+        "lines": [],
+        "regions": [{"type": "figure", "bbox": grid["bbox"]}],
+        "grids": [grid],
+        "timings": {},
+    }
+    recover(p)
+    assert p["table_candidates"][0]["reason"] == "figure overlap"
+    assert (
+        run([make([["a.....", "3"], ["b.....", "4"]])])["table_candidates"][0]["reason"]
+        == "directory"
+    )
+
+
+def test_incomplete_header_and_headless_continuation():
+    p = run([make([["Item", "2025A", "2025A"], ["X", "3", "4"]])])
+    assert "duplicate header paths" in p["regions"][0]["grid"]["reasons"]
+    a = run([make([["Name", "EPS", "PE"], ["A", "1", "2"]])])["regions"][0]["grid"]
+    b = run([make([["B", "3", "4"], ["C", "5", "6"]])])["regions"][0]["grid"]
+    a.update(order=1)
+    link_pages(
+        [
+            {"blocks": [a], "height": 25, "width": 100, "page_number": 1},
+            {"blocks": [b], "width": 100, "height": 100},
+        ]
+    )
+    assert b["header_rows"] == 0 and b["candidate_headers"] == a["headers"]
+    assert b["status"] == "review" and b["cells"][0]["text"] == "B"
