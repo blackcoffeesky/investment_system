@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from PIL.Image import Image
 
 from math import ceil, floor
+from time import perf_counter
 
 
 def pixels(box, width, height, size):
@@ -98,4 +99,32 @@ def read_pages(data: bytes) -> Iterator[tuple[dict, list, Image | None]]:
             except Exception as exc:  # noqa: BLE001 - retain the page and record backend failures
                 image = None
                 info["errors"].append("render: " + repr(exc))
+            started = perf_counter()
+            grids = info["grids"] = []
+            try:
+                for table in page.find_tables().tables:
+                    grids.append(
+                        {
+                            "bbox": list(table.bbox),
+                            "method": "ruled",
+                            "rows": table.extract(),
+                            "boxes": [
+                                [list(c) if c else None for c in row.cells]
+                                for row in table.rows
+                            ],
+                        }
+                    )
+            except Exception as exc:  # noqa: BLE001 - keep native text when detection fails
+                info["errors"].append("grid: " + repr(exc))
+            info["timings"] = {"detect": perf_counter() - started}
             yield info, lines, image
+
+
+def overlap(a, b):
+    return max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(
+        0, min(a[3], b[3]) - max(a[1], b[1])
+    )
+
+
+def area(a):
+    return max(0.001, (a[2] - a[0]) * (a[3] - a[1]))

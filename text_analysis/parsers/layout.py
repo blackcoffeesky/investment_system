@@ -6,8 +6,10 @@ import re
 from functools import lru_cache
 from hashlib import sha256
 from statistics import median
+from time import perf_counter
 
-from .pdf import pixels, points, read_pages
+from . import tables
+from .pdf import area, overlap, pixels, points, read_pages
 
 LABELS = {
     "text": "paragraph",
@@ -21,16 +23,6 @@ LABELS = {
     "reference": "reference",
 }
 MEDIA = {"figure", "table"}
-
-
-def overlap(a, b):
-    return max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(
-        0, min(a[3], b[3]) - max(a[1], b[1])
-    )
-
-
-def area(a):
-    return max(0.001, (a[2] - a[0]) * (a[3] - a[1]))
 
 
 def compact(s):
@@ -180,19 +172,23 @@ def parse_layout(data: bytes):
                 regions = detect(image, w, h)
             except Exception as exc:  # noqa: BLE001 - retain the page and record backend failures
                 errors.append("layout: " + repr(exc))
+            started = perf_counter()
             attempts = supplement(image, lines, regions, w, h)
+            info["timings"]["ocr"] = perf_counter() - started
             errors.extend(a["error"] for a in attempts if "error" in a)
         pages.append(dict(**info, regions=regions, ocr=attempts, lines=lines))
     for page in pages:
         if "width" in page:
+            tables.recover(page)
             organize(page)
         else:
             page["blocks"] = []
             page["status"] = "failed"
+    tables.link_pages(pages)
     return {
         "sha256": sha256(data).hexdigest(),
         "parser_id": "text_analysis.layout",
-        "parser_version": "1-dev",
+        "parser_version": "2-dev",
         "pages": pages,
     }
 
@@ -272,10 +268,22 @@ def reading_order(items, w):
 def _classify(line, regions, h, normal):
     box = line["bbox"]
     s = compact(line["text"])
-    matches = [r for r in regions if overlap(box, r["bbox"]) > 0.48 * area(box)]
-    matches.sort(key=lambda r: (area(r["bbox"]), -r["confidence"]))
+    matches = [
+        r
+        for r in regions
+        if not r.get("inactive") and overlap(box, r["bbox"]) > 0.48 * area(box)
+    ]
+    matches.sort(
+        key=lambda r: (
+            not bool(r.get("grid", {}).get("cells")),
+            area(r["bbox"]),
+            -(r["confidence"] or 0),
+        )
+    )
     line["regions"] = [r["id"] for r in matches]
     kind = matches[0]["type"] if matches else "paragraph"
+    if matches and matches[0].get("grid", {}).get("cells"):
+        return "table"
     if kind == "header" and line["method"] == "ocr" and len(s) <= 9:
         return "header"
     large = line["size"] >= normal * 1.24 or line["size"] > 0.041 * h
@@ -352,6 +360,8 @@ def _sidebar(lines, w):
         if len(col) < 3:
             continue
         for t in col:
+            if t["type"] in MEDIA:
+                continue
             t["role"] = "sidebar"
             t["subtype"] = t["type"]
             t["type"] = "sidebar"
@@ -416,13 +426,17 @@ def organize(page):
     for r in regions:
         if r["type"] == "unknown":
             r["status"] = "review"
-        if r["type"] not in MEDIA:
+        if r.get("inactive") or r["type"] not in MEDIA:
             continue
         members = [
             t for t in lines if t["type"] == r["type"] and t["regions"][0] == r["id"]
         ]
-        if not members and any(
-            overlap(r["bbox"], b["bbox"]) > 0.9 * area(r["bbox"]) for b in blocks
+        if (
+            not members
+            and not r.get("grid")
+            and any(
+                overlap(r["bbox"], b["bbox"]) > 0.9 * area(r["bbox"]) for b in blocks
+            )
         ):
             r["status"] = "overlap"
             continue
@@ -440,6 +454,8 @@ def organize(page):
                 "lines": members,
             }
         )
+        if "grid" in r:
+            blocks[-1].update(r.pop("grid"))
     blocks.extend(t for t in lines if t["type"] not in MEDIA)
     media = [t for t in blocks if t["type"] in MEDIA]
     for t in blocks:

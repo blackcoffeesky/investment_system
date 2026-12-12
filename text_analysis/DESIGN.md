@@ -58,3 +58,13 @@ review 表示有乱码、候选冲突或数字等需复核的风险。OCR 补充
 （原生行优先），另存 alternatives 的候选文本、坐标和分数。人工检查请打开对应物理页，
 按 bbox 回看。下游应读取 blocks、嵌套 lines、status、method、alternatives 及页面 errors，
 勿仅从纯文本推断可信度。ok 仅表示未触发当前检查。
+
+## 表格恢复
+
+parsers/pdf.py 在当前页读取一次原生网格及单元格框。parsers/tables.py 在阅读排序前
+合并网格、文字对齐和版面候选。table_candidates 记录接受、排除或恢复失败的理由。
+重复年度序列和独立指标列可拆成两张并排表。原生单元格按左上锚点保存，row 和 column 从零开始，
+rowspan 和 colspan 含锚点自身。headers 按列保存父子路径，原始表头仍在 cells 中。
+table 块带有页码、顺序、表题和来源候选，reading_text 不展开网格。
+无边框推断、表头缺损、稀疏网格或多行歧义标记 review。相邻页边界重复表头只给出
+possible_previous 候选，保留各自的页码、行列和坐标，不自动拼接。

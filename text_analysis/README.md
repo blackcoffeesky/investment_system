@@ -39,3 +39,6 @@ for page in doc["pages"]:
 
 reading_text 含待复核行。核对原文时查看 page["blocks"] 中 status 为 review 的行和媒体子行，
 结合 bbox、alternatives 和原 PDF 检查候选差异。
+
+结构化结果中按 b["type"] == "table" 选择表格块，读取 headers、cells、notes 和 reasons。
+候选排除理由见 page["table_candidates"]。failed 块只供定位，review 块须对照原页。
