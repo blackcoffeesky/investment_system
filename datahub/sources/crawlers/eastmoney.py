@@ -13,6 +13,7 @@ import sqlite3
 import pandas as pd
 import requests
 
+from datahub.core.conn import database_path
 from datahub.core.schema import REPORT_COLUMNS, REPORT_TABLES
 from datahub.core.write import write_reports
 from datahub.registration import BUSINESS_TARGET, Dataset, FetchResult, IntakeOptions, Parser, Source, SyncPlan
@@ -166,7 +167,7 @@ def _download(origin: ReportSource) -> PdfInput:
 
 
 def fetch(start: str, end: str, table: str, *, info_code: str | None = None,
-          max_pages: int | str = 30) -> pd.DataFrame | FetchResult:
+          max_pages: int | str = 30, dry_run: bool = False) -> pd.DataFrame | FetchResult:
     """Discover and download a complete inclusive publication window."""
     first, last = Date.fromisoformat(start), Date.fromisoformat(end)
     if first > last or table != DATASET.tables[0] or int(max_pages) < 1:
@@ -211,6 +212,7 @@ def fetch(start: str, end: str, table: str, *, info_code: str | None = None,
     if info_code is not None and not reports:
         raise ValueError(f"指定研报 {info_code} 未出现在 {start} 至 {end} 的清单")
     rows = []
+    originals: dict[str, bytes] = {}
     warnings = []
     for code, origin in reports.items():
         try:
@@ -222,15 +224,14 @@ def fetch(start: str, end: str, table: str, *, info_code: str | None = None,
         except Exception as exc:
             raise ValueError(f"研报 {code} 下载失败：{exc}") from exc
         rows.append((digest, name, len(data), origin.date or None,
-                     json.dumps([asdict(origin)], ensure_ascii=False), data))
-    batch = pd.DataFrame(rows, columns=[*REPORT_COLUMNS["report_original"], "_pdf"])
-    return FetchResult(batch, tuple(warnings)) if warnings else batch
-
-
-def _publish_batch(batch: pd.DataFrame, db: Path) -> pd.DataFrame:
-    for name, data in batch[["relative_path", "_pdf"]].itertuples(index=False, name=None):
+                     json.dumps([asdict(origin)], ensure_ascii=False)))
+        if not dry_run:
+            originals.setdefault(name, data)
+    db = database_path()
+    for name, data in originals.items():
         _publish_original(db, name, data)
-    return batch.drop(columns="_pdf")
+    batch = pd.DataFrame(rows, columns=REPORT_COLUMNS["report_original"])
+    return FetchResult(batch, tuple(warnings)) if warnings else batch
 
 
 def _write_original_batch(con: sqlite3.Connection, table: str, batch: pd.DataFrame) -> int:
@@ -260,5 +261,5 @@ ORIGINAL_DATASET = Dataset("report_original", (BUSINESS_TARGET,), ("report_origi
 
 
 DECLARATIONS = ((ORIGINAL_DATASET, Source("eastmoney_research", ORIGINAL_DATASET.id, "web",
-                                          "standard", fetch, adapt=_publish_batch)),)
+                                          "standard", fetch, accepts_dry_run=True)),)
 PLANS = (SyncPlan("eastmoney_research", "documents", declares_unchanged=True, min_interval_days=0),)

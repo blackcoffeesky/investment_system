@@ -214,6 +214,8 @@ def run(start: str | None = None, end: str | None = None,
     用途是限量验证：`--only shares_history --param max_codes=20` 只抓 20 只跑通链路，
     不改注册值。
     """
+    if param_override and "dry_run" in param_override:
+        raise ValueError("dry_run 是执行模式，请使用 --dry-run")
     start, end = request_window(start, end, today=today)
     active_registry = registry if registry is not None else load_registry()
     schedules = list(active_registry.scheduled_sources())
@@ -273,6 +275,9 @@ def run(start: str | None = None, end: str | None = None,
             from datahub.sources.retry import call_with_retry
 
             _params = {**source.params, **(param_override or {})}
+            _params.pop("dry_run", None)
+            if source.accepts_dry_run:
+                _params["dry_run"] = dry_run
             with bind_database(path):
                 obj = call_with_retry(
                     lambda: source.fetch(start=start, end=end, table=tables[0], **_params),
@@ -326,8 +331,6 @@ def run(start: str | None = None, end: str | None = None,
             try:
                 parser = (active_registry.resolve_parser(dataset.id, None, source.parser_id)
                           if source.output == "raw" else None)
-                if source.adapt is not None:
-                    obj = source.adapt(obj, path)
                 with bind_database(path):
                     execution = pipeline.execute(dataset, con, pipeline.Input(source.output, obj, parser=parser),
                                                  mode="daily", end=end)

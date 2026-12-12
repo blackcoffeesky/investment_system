@@ -80,9 +80,16 @@ def test_research_daily_pagination_failure_replay_and_empty():
             con.execute("""CREATE TRIGGER reject_scan BEFORE INSERT ON sync_log
                            BEGIN SELECT RAISE(ABORT, 'fixture cursor refused'); END""")
         fail = False
-        detail, _ = execute(NEXT, start=DAY, end=NEXT, dry_run=True)
-        assert detail["status"] == "dry"
+        before_preview = db.read_bytes()
+        detail, downloads = execute(NEXT, start=DAY, end=NEXT, dry_run=True)
+        assert detail["status"] == "dry" and len(downloads) == 2
+        assert db.read_bytes() == before_preview
         assert not port.list_report_originals(digest) and not eastmoney.original_directory(db).exists()
+
+        with patch.object(eastmoney, "publish_pdf", side_effect=OSError("fixture publication refused")):
+            detail, _ = execute(NEXT, start=DAY, end=NEXT)
+        assert detail["stage"] == "source" and "fixture publication refused" in detail["msg"]
+        assert not port.list_report_originals(digest)
 
         class RejectOriginalCommit(sqlite3.Connection):
             rejected = False
@@ -149,6 +156,7 @@ def test_research_and_financial_sync_share_bound_db_without_metadata_crossing():
         calls = []
 
         def vix(**kwargs):
+            assert "dry_run" not in kwargs
             with connection(readonly=True) as con:
                 calls.append(con.execute("PRAGMA database_list").fetchone()[2])
             return pd.Series([12.0], index=pd.to_datetime([DAY]))
@@ -157,6 +165,8 @@ def test_research_and_financial_sync_share_bound_db_without_metadata_crossing():
         registry = replace(registry, sources={**registry.sources, "vix": replace(registry.sources["vix"], fetch=vix)})
         assert sync.run(only=["vix"], registry=registry, today=DAY, force=True).iloc[0]["rows"] == 1
         assert Path(calls[0]).resolve() == db.resolve()
+        preview = sync.run(only=["vix"], registry=registry, today=DAY, force=True, dry_run=True)
+        assert preview.iloc[0]["status"] == "dry" and len(calls) == 2
         port = DataPort(db)
         with closing(sqlite3.connect(db)) as con, con:
             before = con.execute("SELECT * FROM sync_log").fetchall()
@@ -264,3 +274,35 @@ def test_research_same_filename_different_content():
             digest = sha256(payload).hexdigest()
             assert (eastmoney.original_directory(db) / f"{digest}.pdf").read_bytes() == payload
         assert len(DataPort(db).list_report_originals()) == 2
+
+
+def test_research_sync_honors_report_dir_and_reserves_dry_run():
+    with TemporaryDirectory() as folder:
+        root = Path(folder)
+        db = root / "custom.sqlite"
+        store = root / "pdf-override"
+        registry = registration.load_registry(targets={"business": db})
+        payload = _fixture()
+
+        def request(url, **kwargs):
+            return (_response([_item(FIRST)], TotalPage=1) if "reportapi" in url
+                    else _response(body=payload))
+
+        with (patch.dict("os.environ", {"DATAHUB_REPORT_DIR": str(store)}),
+              patch.object(eastmoney.requests, "get", side_effect=request) as get):
+            options = dict(only=["report_original"], today=DAY, registry=registry)
+            try:
+                sync.run(**options, param_override={"dry_run": "false"})
+            except ValueError as exc:
+                assert "--dry-run" in str(exc)
+            else:
+                raise AssertionError("mode override should be rejected")
+            get.assert_not_called()
+            detail = sync.run(**options, dry_run=True).iloc[0]
+            assert detail["status"] == "dry" and detail["rows"] == 1
+            assert not db.exists() and not store.exists()
+            detail = sync.run(**options).iloc[0]
+            assert detail["committed"] == {"report_original": 1}
+            digest = sha256(payload).hexdigest()
+            assert (store / f"{digest}.pdf").read_bytes() == payload
+            assert DataPort(db).read_report_file(digest) == payload

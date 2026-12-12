@@ -69,7 +69,7 @@ class Source:
     fetch: Callable[..., Any]
     parser_id: str | None = None
     params: Mapping[str, Any] = field(default_factory=dict)
-    adapt: Callable[[Any, Path], Any] | None = None
+    accepts_dry_run: bool = False  # Fetch accepts the execution mode as a keyword.
 
 
 def provider_source(source_id: str, tables: tuple[str, ...], fetch: Callable[..., Any], *,
