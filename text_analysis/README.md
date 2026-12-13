@@ -15,13 +15,31 @@ python -m text_analysis --original-db "<原件库副本>" migrate
 解析器沿用原 ID 和版本规则。物理页码从 1 开始，no_text 页保留。解析失败不进入写事务，
 完整版本一次提交，查询只返回完整版本。
 
+## 正式结构化解析
+
+在 Python 3.12 项目环境中安装根依赖和 text_analysis/requirements-structured.txt。准备 CDLA 模型时可先运行 layout._layout()，由 RapidLayout 的模型下载器写入包的 models 目录。离线部署可预置同一个 layout_cdla.onnx，启动解析会核对文件及 OCR 包内权重的 SHA-256。依赖和哈希见 structured.py。
+
+~~~powershell
+python -m pip install -r text_analysis/requirements-structured.txt
+python -c "from text_analysis.parsers.layout import _layout; _layout()"
+python -m text_analysis structured pending --limit 10
+python -m text_analysis structured batch --limit 10
+python -m text_analysis structured parse "<SHA-256>"
+python -m text_analysis structured versions "<SHA-256>"
+python -m text_analysis structured query "<SHA-256>" --version 1 --page 7 --block 3
+python -m text_analysis structured image "<证据 ID>" --output evidence.png
+python -m text_analysis structured failures "<SHA-256>"
+~~~
+
+全篇查询省略 --page 和 --block，partial 需要确切版本及 --diagnostic。库路径选项 --db 和 --original-db 放在 structured 之前。旧 parse、pending、query 仍服务 pypdf 页文本。图片默认只返回证据字段，需要之时单独导出。
+
 ## 结构化阅读实验
 
 使用独立 Python 3.12 环境，在仓库根目录安装可选依赖。PyMuPDF 使用 AGPL 或商业许可，
 对外分发前需确认授权。现有页库命令无需安装这组依赖。
 
 ~~~powershell
-python -m pip install pymupdf==2.2 rapid-layout==1.2.1 rapidocr-onnxruntime==1.4.4 onnxruntime==1.32.0 numpy==2.5.5 pillow==13.0.0
+python -m pip install -r text_analysis/requirements-structured.txt
 ~~~
 
 ~~~python
@@ -55,10 +73,6 @@ for item in doc["images"]:
 打开 reading.md 阅读，document.json 核对页码、框、表格和图题引用。images/ 随目录移动。
 table_review 是网格失败或图表归属冲突的复核截图，不计入正式插图。检查各页 errors 和块状态，修复失败后用相同输入重跑。
 仅需坐标时调用 parse_layout，不创建产物。以上流程无需页库或人工裁剪配置。
-
-### 结构化页快照接口
-
-应用可调用 document_store.DocumentStore(db) 并用 query(digest, parser_id=..., parser_version=..., page=...) 查确切版本。快照保存到显式传入的 SQLite。保存需提供已冻结的解析身份与配置；当前实验解析器标识为 4.1-dev。图像字节的正式登记入口随图文原子写入交付。本接口与现有 pypdf CLI 页库查询并存。
 
 reading_text 含待复核行。核对原文时查看 page["blocks"] 中 status 为 review 的行和媒体子行，
 结合 bbox、alternatives 和原 PDF 检查候选差异。
