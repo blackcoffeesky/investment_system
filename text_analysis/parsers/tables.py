@@ -614,3 +614,36 @@ def audit_grid(grid, lines):
         if (c["row"] < grid["header_rows"] or c["column"] == 0)
         and UNIT.search(c["text"])
     ]
+
+
+def evidence_status(page, table, cell):
+    """Compute citation eligibility without promoting local text confidence."""
+    structure = table["status"]
+    header = table.get("header_state", "unknown")
+    units = cell.get("unit_candidates", [])
+    numeric = cell.get("kind") == "number"
+    native = cell.get("method") == "native"
+    if "failed" in (page["status"], structure, cell["status"]):
+        status = "failed"
+    elif (
+        page["status"] != "text"
+        or structure != "ok"
+        or header != "present"
+        or cell["status"] != "ok"
+        or not native
+        or (numeric and len(units) != 1)
+    ):
+        status = "review"
+    else:
+        status = "ok"
+    return dict(
+        status=status,
+        structure=structure,
+        header=header,
+        text=cell["status"],
+        method=cell.get("method"),
+        unit="missing" if not units else "single" if len(units) == 1 else "ambiguous",
+        numeric_evidence=status == "ok"
+        and numeric
+        and cell["row"] >= table["header_rows"],
+    )

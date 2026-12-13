@@ -83,3 +83,11 @@ possible_previous 候选，保留各自的页码、行列和坐标，不自动�
 
 若表头路径重复或首行含多个疑似数据值，表格整体需复核。无表头的续表在前页底部与本页顶部
 列边界相符时保留首行数据，header_rows 为 0，candidate_headers 只供回看，不能视为已确认绑定。
+
+### 表格引用与复核
+
+物理页上的表格和单元格各自保留。link_pages 只在相邻物理页之间按列数、归一化列边界、表头和标题编号筛选，continuation_candidates 保存候选页码及块序号。唯一候选才有 possible_previous，多解留待复核。上页候选表头 candidate_headers 不能替换正式表头。页底、页顶仅是必要位置条件，列位置相近也无法证明业务连续。
+
+header_state 分 present、suspect、missing、candidate。original_headers 保留初始识别，重复年份序列和居中父标题的框及列区间保存在 header_evidence，区间左闭右开。缺表头或只有候选时，展示用 display_headers 生成临时列名，按 header_rows 取正文，零表示从第一行开始。表下注释须有标记、横向重合且在页高 7.5% 内，其他图表、标题可截断归属。unassigned_notes 保留不能确认的候选。
+
+引用时调用 tables.evidence_status(page, table, cell)，不把上层状态复制到每格。表块同时承载网格结构状态。页、表或格 failed 时不生成结构化事实。页面不完整、表或格 review、表头未确定、非原生文字、数值缺单位或单位冲突均需复核。表 review 且格 ok 可以回看文字，字段归属仍需检查。表 ok 且格 review 必须回查区域。两者均 review 只作候选。method 指原始文字来源，OCR 异读见 alternatives。numeric_evidence 只允许完整页、可靠表头下通过上述检查的原生正文数值，引用仍需附文档哈希、解析版本、物理页和单元格框。ok 仅表示未发现已知解析风险，不保证原文真实或经过人工核准。

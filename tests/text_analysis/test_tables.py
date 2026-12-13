@@ -233,3 +233,52 @@ def test_different_numbered_tables_and_missing_header():
         "列2",
         "列3",
     ]
+
+
+def test_evidence_inherits_risks_without_changing_cells():
+    from text_analysis.parsers.tables import evidence_status
+
+    page = dict(status="text")
+    table = dict(status="ok", header_state="present", header_rows=1)
+    cell = dict(
+        status="ok", method="native", row=1, kind="number", unit_candidates=["%"]
+    )
+    assert evidence_status(page, table, cell)["numeric_evidence"]
+    for field in (
+        dict(status="review"),
+        dict(header_state="candidate"),
+        dict(header_state="missing"),
+    ):
+        result = evidence_status(page, {**table, **field}, cell)
+        assert (
+            result["status"] == "review"
+            and result["text"] == "ok"
+            and not result["numeric_evidence"]
+        )
+    for field in (
+        dict(status="review"),
+        dict(method="ocr"),
+        dict(unit_candidates=[]),
+        dict(unit_candidates=["%", "USD"]),
+    ):
+        assert not evidence_status(page, table, {**cell, **field})["numeric_evidence"]
+    assert evidence_status(page, dict(status="failed"), cell)["status"] == "failed"
+    assert not evidence_status(dict(status="partial"), table, cell)["numeric_evidence"]
+    assert cell["status"] == "ok"
+
+
+def test_centered_parents_and_note_barrier():
+    heads = ["Name", "2024A", "X\n2025E", "2026E", "2024A", "Y\n2025E", "2026E"]
+    t = run([make([heads, ["A", "1", "2", "3", "4", "5", "6"]])])["regions"][0]["grid"]
+    t["lines"] = [
+        dict(text="X", bbox=[45, 0, 55, 5]),
+        dict(text="Y", bbox=[105, 0, 115, 5]),
+    ]
+    note = dict(text="来源", bbox=[1, 21, 50, 23])
+    later = dict(text="来源", bbox=[1, 30, 50, 32])
+    t["notes"] = [note, later]
+    link_pages(
+        [dict(height=200, blocks=[t, dict(type="figure", bbox=[0, 24, 100, 29])])]
+    )
+    assert t["headers"][1] == ["X", "2024A"] and t["headers"][6] == ["Y", "2026E"]
+    assert t["notes"] == [note] and t["unassigned_notes"] == [later]
