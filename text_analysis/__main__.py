@@ -22,9 +22,27 @@ def main():
     query.add_argument("--parser-version")
     query.add_argument("--page", type=int)
     commands.add_parser("migrate").add_argument("--drop", action="store_true")
+    structured = commands.add_parser("structured")
+    actions = structured.add_subparsers(dest="action", required=True)
+    actions.add_parser("parse").add_argument("hash")
+    for name in ("pending", "batch"):
+        actions.add_parser(name).add_argument("--limit", type=int, default=20)
+    actions.add_parser("versions").add_argument("hash")
+    actions.add_parser("failures").add_argument("hash", nargs="?")
+    view = actions.add_parser("query")
+    view.add_argument("hash")
+    view.add_argument("--version", required=True)
+    view.add_argument("--page", type=int)
+    view.add_argument("--block", type=int)
+    view.add_argument("--diagnostic", action="store_true")
+    image = actions.add_parser("image")
+    image.add_argument("evidence_id")
+    image.add_argument("--output", type=Path)
     args = parser.parse_args()
     try:
         pages = ReportPages(DataPort(args.original_db), args.db)
+        if args.command == "structured":
+            return _structured(args, pages)
         if args.command == "query":
             print(json.dumps(pages.query(args.hash, parser_id=args.parser_id,
                                          parser_version=args.parser_version, page=args.page), ensure_ascii=False))
@@ -43,6 +61,47 @@ def main():
         print(exc, file=sys.stderr)
         return 1
     return 0
+
+
+def _structured(args, pages):
+    from text_analysis.document_store import DocumentStore
+    from text_analysis.ingestion import ReportIngestion
+    from text_analysis.structured import PARSER_ID
+
+    store = DocumentStore(pages.db)
+    runner = ReportIngestion(pages.originals, store)
+    code = 0
+    if args.action == "parse":
+        result = runner.run_one(args.hash)
+        code = int(result["state"] in {"partial", "failed"})
+    elif args.action in {"pending", "batch"}:
+        result = runner.pending(args.limit)
+        if args.action == "batch":
+            result = [runner.run_one(digest) for digest in result]
+            code = int(any(row["state"] in {"partial", "failed"} for row in result))
+    elif args.action == "versions":
+        result = store.versions(args.hash)
+    elif args.action == "failures":
+        result = runner.failures(args.hash)
+    elif args.action == "image":
+        result = store.image(args.evidence_id, content=args.output is not None)
+        if result and args.output is not None:
+            args.output.write_bytes(result.pop("content"))
+    else:
+        if args.block is not None and (args.page is None or args.block < 1):
+            raise ValueError("--block requires a physical page and positive block order")
+        result = store.query(args.hash, parser_id=PARSER_ID, parser_version=args.version,
+                             page=args.page, diagnostic=args.diagnostic)
+        if result and args.block is not None:
+            blocks = result["pages"][0]["blocks"]
+            block = next((b for b in blocks if b["order"] == args.block), None)
+            result = None if block is None else {
+                "sha256": result["sha256"], "parser_id": result["parser_id"],
+                "parser_version": result["parser_version"], "page_number": args.page,
+                "block": block,
+            }
+    print(json.dumps(result, ensure_ascii=False))
+    return 1 if result is None else code
 
 
 if __name__ == "__main__":
