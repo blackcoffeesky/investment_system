@@ -51,6 +51,18 @@ def _page(p, counts):
         b for b in blocks if b["type"] in ("heading", "paragraph", "caption", "list")
     ]
     candidates = []
+    codes = []
+    for item in p.get("art", []):
+        if item["method"] != "bitmap":
+            continue
+        x, y, r, b = item["bbox"]
+        if 0.85 * (r - x) <= b - y <= 1.15 * (r - x) and any(
+            re.search("扫码|二维码|小程序|公众号", label.get("text", ""))
+            and 0 <= label["bbox"][1] - b < 0.05 * h
+            and x <= label["bbox"][0] <= r
+            for label in labels
+        ):
+            codes.append(item["bbox"])
 
     def consider(box, method, reason=""):
         x, y, r, b = box
@@ -75,6 +87,12 @@ def _page(p, counts):
         ]
         if len(prose) >= 5 and sum(area(b["bbox"]) for b in prose) > 0.12 * area(box):
             reason = "dense text"
+        if any(_inside(q, box) > 0.8 and area(q) > 0.18 * area(box) for q in codes):
+            reason = "scan code"
+        if min((r - x) / w, (b - y) / h) < 0.015 and max(r - x, b - y) > 12 * min(
+            r - x, b - y
+        ):
+            reason = "narrow decoration"
         candidates.append(dict(bbox=box, method=method, rejected=reason))
 
     for b in blocks:
@@ -317,6 +335,26 @@ def assemble(page):
 
 def integrate(pages):
     # Table linkage uses the old order. Rebase references after inserting panels.
+    for page in pages:
+        # Dense prose can be swallowed by a layout figure. Preserve every line.
+        blocks = []
+        for block in page["blocks"]:
+            lines = block.get("lines", [])
+            if (
+                block["type"] == "figure"
+                and sum(
+                    len(l["text"]) >= 24 and bool(re.search("[。，；]", l["text"]))
+                    for l in lines
+                )
+                >= 4
+            ):
+                page.setdefault("text_regions", []).append(block)
+                blocks.extend(
+                    dict(line, type="paragraph", status="review") for line in lines
+                )
+            else:
+                blocks.append(block)
+        page["blocks"] = blocks
     discover(pages)
     refs = {}
     for page in pages:

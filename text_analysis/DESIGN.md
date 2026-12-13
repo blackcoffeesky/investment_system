@@ -18,6 +18,9 @@
 |---|---|---|
 | parsers/pdf.py | 用 PyMuPDF 读取物理页，拆原生行内有明显间隔的 span，转换旋转坐标，渲染 RGB | 页面属性、原生行、渲染图 |
 | parsers/layout.py | RapidLayout CDLA 检测，局部 RapidOCR 补充，区域匹配与分栏排序 | 文档、页面、内容块和正文投影 |
+| parsers/tables.py | 原生网格和对齐文字、风险校验及续表候选 | 表块、原始单元格和复核依据 |
+| parsers/figures.py | 融合版面、旋转后的位图和矢量簇，判定图组、去重、关联文字、调整裁剪框 | visual_candidates 与按阅读顺序插入的 figure |
+| images.py | export_document 在一次打开的 PDF 上解析并按区域渲染，显式发布文件 | document.json、reading.md 和相对路径 PNG |
 
 ### 页面与证据定位
 
@@ -34,6 +37,14 @@ sidebar、header、footer、reference、caption 和 unknown 可独立读取。ta
 作为整体参与排序，lines 保留归属的原生或 OCR 子行，caption.related_regions 提供候选关联。
 原始区域可能重叠或没有匹配行，不能以候选框数推断实际表格数。pending 表示结构尚未恢复，
 review 表示需复核。内容块编号只在该次解析的页内有意义。
+
+### 自动视觉块与文件证据
+
+parse_layout 只生成内存文档。表格先恢复，图表候选与表格或主要文字重叠时记录排除原因。长句密集的误判图框按待核正文保留，扫码标记与相邻方形位图用于排除二维码。表格 failed 仅附 review_image，purpose 为 table_review。图片与被排除的有线网格大幅重叠也按 table_review 发布，不应作为独立图表。原生位图摘要用于判断重复装饰，不代替页面渲染。面积、边缘位置、题注和跨页重复共同参与筛选。相邻独立面板占据大部分父框且没有框外共享文字时允许拆分，否则保留整组。figure_regions 保留原模型块供诊断，正式输出只读 blocks。figure_type 默认 figure，未识别具体统计语义。候选框可能漏检或误收水印，不作为内容真实性判定。
+
+labels 和 group_labels 按用途引用同页 order。图题和来源考虑横向重合、纵向距离及中间正文、标题或媒体屏障；并列候选记 label_candidates 和 review。组级来源可以和候选同时存在。插图不改变已有正文的相对顺序，续表引用在重新编号后同步更新。原框 bbox 与局部渲染框 crop_bbox 分开，后者保留邻近图注并限制来源行，不能保证所有无边框图均完整。
+
+文件导出为每份文档使用独立目录。解析版本 4-dev，原页长边 1200 像素供检测，局部按显示坐标 3 px/pt 重新渲染原 PDF，OCR 不参与绘制。images 清单保存尺寸、物理页、块号和渲染版本。evidence_id 绑定原件哈希、解析器及版本、物理页、0.1 pt 量化框和含引擎版本的渲染规则。跨量化边界会产生新编号。改变渲染算法应升级版本并另存目录。image_sha256 标识 PNG 字节，在目录内复用。临时文件写完后硬链接发布，已有文件必须校验哈希，损坏不覆盖。resolve_image 按文档身份、几何和校验和复核。单图错误在对应块和页面 errors 中记录，保留其他内容；目录或清单写失败向调用方抛错。JSON 是引用清单，Markdown 是阅读投影，两文件分别原子替换，不保证跨文件事务。
 
 ### 阅读顺序与恢复
 

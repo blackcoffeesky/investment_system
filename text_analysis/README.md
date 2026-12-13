@@ -37,6 +37,25 @@ for page in doc["pages"]:
 也可直接传 DataPort.read_report_file 返回的字节。检查 blocks 和 regions 可查看正文之外的
 侧栏、图表等区域。开发版结果只返回内存，不改变现有解析版本及图片证据。
 
+### 导出带图文档
+
+使用上述独立环境，输出目录需支持硬链接。每份 PDF、解析和渲染版本使用独立目录。
+
+~~~python
+from pathlib import Path
+from text_analysis.images import export_document, resolve_image
+
+root = Path("review/report-01")
+doc = export_document(Path("report.pdf").read_bytes(), root)
+for item in doc["images"]:
+    ref = resolve_image(doc, root, item["evidence_id"])
+    print(ref["page_number"], ref["purpose"], root / ref["image_path"])
+~~~
+
+打开 reading.md 阅读，document.json 核对页码、框、表格和图题引用。images/ 随目录移动。
+table_review 是网格失败或图表归属冲突的复核截图，不计入正式插图。检查各页 errors 和块状态，修复失败后用相同输入重跑。
+仅需坐标时调用 parse_layout，不创建产物。以上流程无需页库或人工裁剪配置。
+
 reading_text 含待复核行。核对原文时查看 page["blocks"] 中 status 为 review 的行和媒体子行，
 结合 bbox、alternatives 和原 PDF 检查候选差异。
 
