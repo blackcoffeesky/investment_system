@@ -10,7 +10,7 @@ from unittest.mock import patch
 from text_analysis import __main__ as cli
 from text_analysis.document_store import DocumentStore
 from text_analysis.ingestion import ReportIngestion
-from text_analysis.structured import PARSER_ID, PARSER_VERSION
+from text_analysis.parsers.engine import PARSER_ID, PARSER_VERSION
 
 
 class Originals:

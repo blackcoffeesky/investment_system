@@ -31,7 +31,8 @@ CLI 直接注入公开原件端口，金融面板 adapter 保持独立。页库�
 | 文件 | 输入与职责 | 输出 |
 |---|---|---|
 | parsers/pdf.py | 用 PyMuPDF 读取物理页，拆原生行内有明显间隔的 span，转换旋转坐标，渲染 RGB | 页面属性、原生行、渲染图 |
-| parsers/layout.py | RapidLayout CDLA 检测，局部 RapidOCR 补充，区域匹配与分栏排序 | 文档、页面、内容块和正文投影 |
+| parsers/layout.py | RapidLayout CDLA 检测，区域匹配与分栏排序 | 文档、页面、内容块和正文投影 |
+| parsers/ocr.py | 区域选择、OCR 及原生文字冲突判定 | 候选文字、坐标及复核信息 |
 | parsers/tables.py | 原生网格和对齐文字、风险校验及续表候选 | 表块、原始单元格和复核依据 |
 | parsers/figures.py | 融合版面、旋转后的位图和矢量簇，判定图组、去重、关联文字、调整裁剪框 | visual_candidates 与按阅读顺序插入的 figure |
 | images.py | export_document 在一次打开的 PDF 上解析并按区域渲染，显式发布文件 | document.json、reading.md 和相对路径 PNG |
@@ -50,7 +51,7 @@ CLI 直接注入公开原件端口，金融面板 adapter 保持独立。页库�
 
 DocumentStore.save 在 BEGIN IMMEDIATE 后检查身份与配置，文档、页、BLOB 和证据一次提交。已存在的图片字节须相同，完整版本只接受相同结果。相同配置的 partial 可以被完整结果替代，级联删除旧证据，保留共享图片内容。故障回滚保留旧状态。摘要不含执行计时和导出路径。原生文字在 OCR 前采集，正文缓存由 layout.reading_text 生成。
 
-正式身份为 text_analysis.layout / 1。影响解析内容的规则、模型或配置更改需要新解析版本；JSON 编排变更使用 format_version；裁剪或 PNG 编码规则变更需要新 extraction_version，证据变化也需新解析版本。资产摘要及关键依赖见 structured.py。正式查询使用明确的版本。partial 只在显式诊断读取中可见，review 可用于完整报告。正文查询按物理页和块序且不加载图像字节，图片按证据 ID 单独读取并校验。未来模型输入使用完整版本的 reading_text、页块与 image 接口，引用固定解析身份及物理位置。
+正式身份为 text_analysis.layout / 1。影响解析内容的规则、模型或配置更改需要新解析版本；JSON 编排变更使用 format_version；裁剪或 PNG 编码规则变更需要新 extraction_version，证据变化也需新解析版本。资产摘要及关键依赖见 parsers/engine.py。正式查询使用明确的版本。partial 只在显式诊断读取中可见，review 可用于完整报告。正文查询按物理页和块序且不加载图像字节，图片按证据 ID 单独读取并校验。未来模型输入使用完整版本的 reading_text、页块与 image 接口，引用固定解析身份及物理位置。
 
 增量集合为已登记原件减去目标配置的完整结果。未失败候选优先，失败候选按最早尝试顺序轮转，单篇失败后继续。失败表仅展示未解决项，完整提交会清除该版本的失败。相同身份的完整结果复用。旧 report_page 仍通过原命令访问；退役前核对全版本页数、顺序、文本和状态，并先切换旧命令和评测消费者，单独完成备份与恢复验证。
 

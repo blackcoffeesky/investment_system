@@ -1,4 +1,5 @@
 """Parse, query, and migrate research PDF pages."""
+
 import argparse
 import json
 from pathlib import Path
@@ -43,15 +44,27 @@ def main():
         if args.command == "structured":
             return _structured(args, originals)
         from text_analysis.pages import ReportPages
+
         pages = ReportPages(originals, args.db)
         if args.command == "query":
-            print(json.dumps(pages.query(args.hash, parser_id=args.parser_id,
-                                         parser_version=args.parser_version, page=args.page), ensure_ascii=False))
+            print(
+                json.dumps(
+                    pages.query(
+                        args.hash,
+                        parser_id=args.parser_id,
+                        parser_version=args.parser_version,
+                        page=args.page,
+                    ),
+                    ensure_ascii=False,
+                )
+            )
         elif args.command == "migrate":
             print(pages.migrate_legacy(drop=args.drop))
         else:
             failed = False
-            for digest in [args.hash] if args.command == "parse" else pages.pending(args.limit):
+            for digest in (
+                [args.hash] if args.command == "parse" else pages.pending(args.limit)
+            ):
                 try:
                     print(f"{digest} {pages.parse(digest)}")
                 except (ValueError, OSError, sqlite3.Error) as exc:
@@ -67,7 +80,7 @@ def main():
 def _structured(args, originals):
     from text_analysis.document_store import DocumentStore, database_path
     from text_analysis.ingestion import ReportIngestion
-    from text_analysis.structured import PARSER_ID
+    from text_analysis.parsers.engine import PARSER_ID
 
     store = DocumentStore(database_path(args.db, originals.db_path))
     runner = ReportIngestion(originals, store)
@@ -93,17 +106,26 @@ def _structured(args, originals):
             args.output.write_bytes(result.pop("content"))
     else:
         if args.block is not None and (args.page is None or args.block < 1):
-            raise ValueError("--block requires a physical page and positive block order")
-        result = store.query(args.hash, parser_id=PARSER_ID, parser_version=args.version,
-                             page=args.page, diagnostic=args.diagnostic)
-        if result and args.block is not None:
-            blocks = result["pages"][0]["blocks"]
-            block = next((b for b in blocks if b["order"] == args.block), None)
-            result = None if block is None else {
-                "sha256": result["sha256"], "parser_id": result["parser_id"],
-                "parser_version": result["parser_version"], "page_number": args.page,
-                "block": block,
-            }
+            raise ValueError(
+                "--block requires a physical page and positive block order"
+            )
+        if args.block is None:
+            result = store.query(
+                args.hash,
+                parser_id=PARSER_ID,
+                parser_version=args.version,
+                page=args.page,
+                diagnostic=args.diagnostic,
+            )
+        else:
+            result = store.block(
+                args.hash,
+                parser_id=PARSER_ID,
+                parser_version=args.version,
+                page=args.page,
+                order=args.block,
+                diagnostic=args.diagnostic,
+            )
     print(json.dumps(result, ensure_ascii=False))
     return 1 if result is None else code
 

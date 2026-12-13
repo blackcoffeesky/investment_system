@@ -1,7 +1,7 @@
 """Incremental structured extraction against the public original-file port."""
 
 from .document_store import DocumentStore
-from .structured import PARSER_ID, PARSER_VERSION, config, parse
+from .parsers.engine import PARSER_ID, PARSER_VERSION, config, parse
 
 
 class ReportIngestion:

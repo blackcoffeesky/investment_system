@@ -5,10 +5,9 @@ from hashlib import sha256
 from importlib.metadata import distribution, version
 from pathlib import Path
 
-from .images import render_images
-from .parsers.layout import parse_document
+from ..images import render_images
+from .layout import PARSER_ID as PARSER_ID, parse_document
 
-PARSER_ID = "text_analysis.layout"
 PARSER_VERSION = "1"
 _DEPENDENCIES = {
     "PyMuPDF": "2.2",

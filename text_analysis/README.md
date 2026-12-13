@@ -17,7 +17,7 @@ python -m text_analysis --original-db "<原件库副本>" migrate
 
 ## 正式结构化解析
 
-在 Python 3.12 项目环境中安装根依赖和 text_analysis/requirements-structured.txt。准备 CDLA 模型时可先运行 layout._layout()，由 RapidLayout 的模型下载器写入包的 models 目录。离线部署可预置同一个 layout_cdla.onnx，启动解析会核对文件及 OCR 包内权重的 SHA-256。依赖和哈希见 structured.py。
+在 Python 3.12 项目环境中安装根依赖和 text_analysis/requirements-structured.txt。准备 CDLA 模型时可先运行 layout._layout()，由 RapidLayout 的模型下载器写入包的 models 目录。离线部署可预置同一个 layout_cdla.onnx，启动解析会核对文件及 OCR 包内权重的 SHA-256。依赖和哈希见 parsers/engine.py。
 
 ~~~powershell
 python -m pip install -r text_analysis/requirements-structured.txt

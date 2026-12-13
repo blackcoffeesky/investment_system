@@ -402,6 +402,41 @@ class DocumentStore:
             result["pages"].append(item)
         return result
 
+    def block(
+        self,
+        digest: str,
+        *,
+        parser_id: str,
+        parser_version: str,
+        page: int,
+        order: int,
+        diagnostic: bool = False,
+    ) -> dict | None:
+        if order < 1:
+            raise ValueError("block order starts at 1")
+        result = self.query(
+            digest,
+            parser_id=parser_id,
+            parser_version=parser_version,
+            page=page,
+            diagnostic=diagnostic,
+        )
+        if result is None:
+            return None
+        block = next(
+            (b for b in result["pages"][0].get("blocks", ()) if b["order"] == order),
+            None,
+        )
+        if block is None:
+            return None
+        return {
+            "sha256": result["sha256"],
+            "parser_id": result["parser_id"],
+            "parser_version": result["parser_version"],
+            "page_number": page,
+            "block": block,
+        }
+
     def _read(self, table):
         """Return a bound read-only connection, or None before initialization."""
         if not self.db.is_file():

@@ -1,6 +1,7 @@
 """Layout regressions independent of optional PDF and inference packages."""
 
-from text_analysis.parsers.layout import broken, merge_ocr, organize, reading_text
+from text_analysis.parsers.layout import broken, organize, reading_text
+from text_analysis.parsers.ocr import merge_ocr
 from text_analysis.parsers.pdf import pixels, points
 
 
@@ -113,7 +114,7 @@ def test_bullet_inside_caption_and_ocr_header():
 
 
 def test_local_missing_title_and_garbled_figure():
-    from text_analysis.parsers.layout import targets
+    from text_analysis.parsers.ocr import targets
 
     lines = [line("正文" * 60, 2, 20)]
     regions = [{"type": "heading", "bbox": [5, 2, 80, 15]}]
