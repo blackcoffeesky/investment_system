@@ -1,0 +1,9 @@
+PyMuPDF==2.2
+rapid-layout==1.2.1
+rapidocr-onnxruntime==1.4.4
+onnxruntime==1.32.0
+numpy==2.5.5
+opencv-python==5.1.0.95
+Pillow==13.0.0
+pyclipper==1.4.0
+shapely==2.2.0

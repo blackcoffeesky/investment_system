@@ -269,6 +269,13 @@ class DocumentStore:
                 state = "partial" if incomplete else "complete"
                 if old:
                     if old[:2] == (cfg_hash, payload_hash):
+                        for digest, data in content.items():
+                            saved = con.execute(
+                                "SELECT content FROM image_content WHERE image_sha256=?",
+                                (digest,),
+                            ).fetchone()
+                            if saved is None or saved[0] != data:
+                                raise ValueError("stored image checksum conflict")
                         con.rollback()
                         return False
                     if old[0] != cfg_hash or old[2] != "partial" or state != "complete":
