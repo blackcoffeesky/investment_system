@@ -6,7 +6,6 @@ import sqlite3
 import sys
 
 from datahub.port import DataPort
-from text_analysis.pages import ReportPages
 
 
 def main():
@@ -25,7 +24,7 @@ def main():
     structured = commands.add_parser("structured")
     actions = structured.add_subparsers(dest="action", required=True)
     actions.add_parser("parse").add_argument("hash")
-    for name in ("pending", "batch"):
+    for name in ("pending", "batch", "retry"):
         actions.add_parser(name).add_argument("--limit", type=int, default=20)
     actions.add_parser("versions").add_argument("hash")
     actions.add_parser("failures").add_argument("hash", nargs="?")
@@ -40,9 +39,11 @@ def main():
     image.add_argument("--output", type=Path)
     args = parser.parse_args()
     try:
-        pages = ReportPages(DataPort(args.original_db), args.db)
+        originals = DataPort(args.original_db)
         if args.command == "structured":
-            return _structured(args, pages)
+            return _structured(args, originals)
+        from text_analysis.pages import ReportPages
+        pages = ReportPages(originals, args.db)
         if args.command == "query":
             print(json.dumps(pages.query(args.hash, parser_id=args.parser_id,
                                          parser_version=args.parser_version, page=args.page), ensure_ascii=False))
@@ -63,13 +64,13 @@ def main():
     return 0
 
 
-def _structured(args, pages):
-    from text_analysis.document_store import DocumentStore
+def _structured(args, originals):
+    from text_analysis.document_store import DocumentStore, database_path
     from text_analysis.ingestion import ReportIngestion
     from text_analysis.structured import PARSER_ID
 
-    store = DocumentStore(pages.db)
-    runner = ReportIngestion(pages.originals, store)
+    store = DocumentStore(database_path(args.db, originals.db_path))
+    runner = ReportIngestion(originals, store)
     code = 0
     if args.action == "parse":
         result = runner.run_one(args.hash)
@@ -79,6 +80,9 @@ def _structured(args, pages):
         if args.action == "batch":
             result = [runner.run_one(digest) for digest in result]
             code = int(any(row["state"] in {"partial", "failed"} for row in result))
+    elif args.action == "retry":
+        result = runner.retry(args.limit)
+        code = int(any(row["state"] in {"partial", "failed"} for row in result))
     elif args.action == "versions":
         result = store.versions(args.hash)
     elif args.action == "failures":

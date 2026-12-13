@@ -4,6 +4,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -54,6 +55,12 @@ CREATE TABLE IF NOT EXISTS document_image (
        REFERENCES document_page ON DELETE CASCADE
 )
 """
+_FAILURE_DDL = """CREATE TABLE IF NOT EXISTS document_failure(
+    sha256 TEXT NOT NULL, parser_id TEXT NOT NULL, parser_version TEXT NOT NULL,
+    last_at_utc TEXT NOT NULL, error TEXT NOT NULL, attempts INTEGER NOT NULL,
+    PRIMARY KEY(parser_id,parser_version,sha256))"""
+
+
 _WHERE = "sha256=? AND parser_id=? AND parser_version=?"
 
 
@@ -219,6 +226,22 @@ def _prepare(document, config):
     return identity, rows, errors, incomplete
 
 
+def database_path(db, original_db):
+    path = (
+        db
+        or Path(
+            os.environ.get("TEXT_ANALYSIS_DB")
+            or Path(__file__).with_name("text_analysis.sqlite")
+        )
+    ).resolve()
+    original = Path(original_db).resolve()
+    if path == original or (
+        path.exists() and original.exists() and path.samefile(original)
+    ):
+        raise ValueError("页库和原件库必须独立")
+    return path
+
+
 class DocumentStore:
     """Explicitly bound text-analysis database. Queries require the exact version."""
 
@@ -246,6 +269,7 @@ class DocumentStore:
             con.execute("BEGIN IMMEDIATE")
             try:
                 con.execute(_DOCUMENT_DDL)
+                con.execute(_FAILURE_DDL)
                 con.execute(_PAGE_DDL)
                 con.execute(_CONTENT_DDL)
                 con.execute(_IMAGE_DDL)
@@ -276,7 +300,9 @@ class DocumentStore:
                             ).fetchone()
                             if saved is None or saved[0] != data:
                                 raise ValueError("stored image checksum conflict")
-                        con.rollback()
+                        if state == "complete":
+                            self._clear_failure(con, identity)
+                        con.commit()
                         return False
                     if old[0] != cfg_hash or old[2] != "partial" or state != "complete":
                         raise ValueError(
@@ -319,6 +345,8 @@ class DocumentStore:
                     "INSERT INTO document_image VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     evidence,
                 )
+                if state == "complete":
+                    self._clear_failure(con, identity)
                 con.commit()
             except BaseException:
                 con.rollback()
@@ -461,3 +489,51 @@ class DocumentStore:
                 ).fetchone()
                 is not None
             )
+
+    @staticmethod
+    def _clear_failure(con, identity):
+        con.execute(f"DELETE FROM document_failure WHERE {_WHERE}", identity)
+
+    def record_failure(self, identity, error):
+        self.db.parent.mkdir(parents=True, exist_ok=True)
+        with closing(self._connect()) as con, con:
+            con.execute("BEGIN IMMEDIATE")
+            con.execute(_DOCUMENT_DDL)
+            con.execute(_FAILURE_DDL)
+            if con.execute(
+                f"SELECT 1 FROM document_parse WHERE {_WHERE} AND state='complete'",
+                identity,
+            ).fetchone():
+                self._clear_failure(con, identity)
+                return
+            con.execute(
+                """INSERT INTO document_failure VALUES (?,?,?,?,?,1)
+                ON CONFLICT(parser_id,parser_version,sha256) DO UPDATE SET
+                last_at_utc=excluded.last_at_utc,error=excluded.error,attempts=attempts+1""",
+                (*identity, datetime.now(timezone.utc).isoformat(), error),
+            )
+
+    def failures(self, parser_id, parser_version, digest=None):
+        con = self._read("document_failure")
+        if con is None:
+            return []
+        with closing(con):
+            con.execute("BEGIN")
+            has_parse = con.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='document_parse'"
+            ).fetchone()
+            guard = (
+                """AND NOT EXISTS (SELECT 1 FROM document_parse p WHERE p.sha256=f.sha256
+                AND p.parser_id=f.parser_id AND p.parser_version=f.parser_version AND p.state='complete')"""
+                if has_parse
+                else ""
+            )
+            return [
+                dict(row)
+                for row in con.execute(
+                    f"""SELECT f.* FROM document_failure f
+                WHERE f.parser_id=? AND f.parser_version=? AND (? IS NULL OR f.sha256=?)
+                {guard} ORDER BY last_at_utc,sha256""",
+                    (parser_id, parser_version, digest, digest),
+                )
+            ]

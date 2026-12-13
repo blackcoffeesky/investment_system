@@ -1,11 +1,11 @@
 """Versioned PDF pages and legacy copy verification."""
 from contextlib import closing
 from itertools import groupby
-import os
 from pathlib import Path
 import sqlite3
 
 from datahub.port import DataPort
+from text_analysis.document_store import database_path
 from text_analysis.pdf_text import PARSER_ID, PARSER_VERSION, parse_pdf
 
 DDL = """CREATE TABLE IF NOT EXISTS report_page (
@@ -21,13 +21,8 @@ COLUMNS = "sha256, parser_id, parser_version, page_number, text, status, page_co
 class ReportPages:
     def __init__(self, originals: DataPort, db: Path | None = None):
         self.originals = originals
-        self.db = (db or Path(os.environ.get("TEXT_ANALYSIS_DB") or
-                              Path(__file__).with_name("text_analysis.sqlite"))).resolve()
+        self.db = database_path(db, originals.db_path)
         self.original_db = Path(originals.db_path).resolve()
-        if self.db == self.original_db or (
-            self.db.exists() and self.original_db.exists() and self.db.samefile(self.original_db)
-        ):
-            raise ValueError("页库和原件库必须独立")
 
     def _connect(self):
         self.db.parent.mkdir(parents=True, exist_ok=True)

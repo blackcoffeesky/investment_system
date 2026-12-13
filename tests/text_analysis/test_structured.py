@@ -90,3 +90,69 @@ def test_pending_failure_rotation_and_cli_query():
             )
             assert block["block"]["text"] == "正文"
             assert call(["query", "b" * 64, "--version", "unknown"]) == (1, None)
+
+
+def test_unresolved_failure_lifecycle():
+    import sqlite3
+    from contextlib import closing
+    from concurrent.futures import ThreadPoolExecutor
+
+    with TemporaryDirectory() as tmp:
+        db = Path(tmp) / "state.sqlite"
+        store = DocumentStore(db)
+        digest = "b" * 64
+        key = (digest, PARSER_ID, PARSER_VERSION)
+        older = (digest, PARSER_ID, "older")
+        store.record_failure(older, "old")
+        store.record_failure(key, "first")
+        before = store.failures(*key[1:])[0]["last_at_utc"]
+        store.record_failure(key, "second")
+        row = store.failures(*key[1:])[0]
+        assert row["attempts"] == 2 and row["last_at_utc"] >= before
+        doc, _ = parsed(digest.encode(), digest)
+        with closing(sqlite3.connect(db)) as peer, peer:
+            peer.execute(
+                "CREATE TRIGGER abort_resolution BEFORE DELETE ON document_failure "
+                "WHEN OLD.error='second' BEGIN SELECT RAISE(ABORT,'injected'); END"
+            )
+        try:
+            store.save(doc, {"fixture": True})
+        except sqlite3.Error as exc:
+            assert str(exc) == "injected"
+        else:
+            raise AssertionError("fault not reached")
+        assert store.failures(*key[1:])[0]["attempts"] == 2
+        assert not store.versions(digest)
+        with closing(sqlite3.connect(db)) as peer, peer:
+            peer.execute("DROP TRIGGER abort_resolution")
+        with ThreadPoolExecutor(2) as pool:
+            a = pool.submit(store.save, doc, {"fixture": True})
+            b = pool.submit(store.record_failure, key, "late")
+            assert a.result()
+            b.result()
+        assert not store.failures(*key[1:])
+        assert store.failures(*older[1:])
+        with closing(sqlite3.connect(db)) as peer, peer:
+            peer.execute(
+                "INSERT INTO document_failure VALUES (?,?,?,?,?,?)",
+                (*key, before, "stale", 1),
+            )
+        assert not store.failures(*key[1:])
+        assert not store.save(doc, {"fixture": True})
+        with closing(sqlite3.connect(db)) as peer:
+            assert peer.execute(
+                "SELECT parser_version FROM document_failure"
+            ).fetchall() == [("older",)]
+
+
+def test_explicit_retry_can_process_failed_before_new():
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        originals = Originals(root / "source.sqlite")
+        runner = ReportIngestion(originals, DocumentStore(root / "pages.sqlite"))
+        with patch("text_analysis.ingestion.parse", parsed):
+            assert runner.run_one("a" * 64)["state"] == "failed"
+            assert runner.pending(1) == ["b" * 64]
+            with patch.object(originals, "read_report_file", return_value=b"a" * 64):
+                assert runner.retry(1) == [{"sha256": "a" * 64, "state": "complete"}]
+            assert runner.failures() == []
