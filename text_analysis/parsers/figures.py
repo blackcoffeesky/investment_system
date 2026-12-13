@@ -13,13 +13,40 @@ def _union(boxes):
     return [f(x) for f, x in zip((min, min, max, max), zip(*boxes))]
 
 
+def _bands(parent, children, axis):
+    """Require separated bands with a consistent span across the other axis."""
+    cross = 1 - axis
+    tolerance = 0.06 * (parent[cross + 2] - parent[cross])
+    bands = []
+    for box in sorted(children, key=lambda box: box[axis]):
+        if bands and box[axis] < bands[-1][0][axis + 2]:
+            bands[-1].append(box)
+        else:
+            bands.append([box])
+    if len(bands) < 2:
+        return False
+    bounds = [_union(band) for band in bands]
+    return (
+        all(
+            abs(box[cross] - bounds[0][cross]) <= tolerance
+            and abs(box[cross + 2] - bounds[0][cross + 2]) <= tolerance
+            for box in bounds
+        )
+        and all(left[axis + 2] < right[axis] for left, right in zip(bounds, bounds[1:]))
+        and all(
+            max(box[axis] for box in band) < min(box[axis + 2] for box in band)
+            for band in bands
+        )
+    )
+
+
 def _split(parent, children):
     # Require a packed set of distinct panels, not arbitrary fragments of one plot.
     if len(children) < 2 or sum(area(b) for b in children) < 0.55 * area(parent):
         return False
     if any(_inside(b, c) > 0.04 for b in children for c in children if b is not c):
         return False
-    return all(
+    return any(_bands(parent, children, axis) for axis in (0, 1)) or all(
         any(
             (
                 abs(b[0] - c[0]) + abs(b[2] - c[2]) < 0.06 * (parent[2] - parent[0])
@@ -120,12 +147,16 @@ def _page(p, counts):
             reason = "isolated icon"
         consider(box, item["method"], reason)
     keep = []
+    panels = []
     for a in sorted(candidates, key=lambda t: -area(t["bbox"])):
         if a["rejected"]:
             continue
         box = a["bbox"]
         if any(_inside(box, b["bbox"]) > 0.72 for b in keep):
             a["rejected"] = "duplicate"
+            continue
+        if sum(_inside(panel, box) > 0.85 for panel in panels) >= 2:
+            a["rejected"] = "panel group"
             continue
         children = [
             c
@@ -145,6 +176,7 @@ def _page(p, counts):
                 for l in block.get("lines", [])
             ):
                 a["rejected"] = "panel group"
+                panels.extend(parts)
                 break
         else:
             keep.append(a)
@@ -193,6 +225,8 @@ def _match_labels(page, visuals):
                 for o in barriers + visuals
             ):
                 continue
+            if kind == "source" and b <= t:
+                continue
             hits.append((gap, fig))
         hits.sort(key=lambda h: h[0])
         near = [fig for gap, fig in hits if gap <= hits[0][0] + 2]
@@ -207,6 +241,30 @@ def _match_labels(page, visuals):
                     and gap_to_box(label["bbox"], fig["bbox"]) < height * 0.02
                 ):
                     fig["crop_bbox"] = _union([fig["crop_bbox"], label["bbox"]])
+    # Join adjacent fragments from the same caption region by reference.
+    by_order = {b["order"]: b for b in page["blocks"]}
+    for fig in visuals:
+        labels = fig["labels"]
+        titles = labels.get("title", [])
+        for order in list(labels.get("caption", [])):
+            fragment = by_order[order]
+            for title in (by_order[i] for i in titles[:]):
+                if not set(title.get("regions", ())).intersection(
+                    fragment.get("regions", ())
+                ):
+                    continue
+                x, y, r, b = title["bbox"]
+                l, u, _, v = fragment["bbox"]
+                line_height = max(b - y, v - u)
+                if (
+                    abs(y - u) <= 0.4 * line_height
+                    and -line_height <= l - r <= line_height
+                    or abs(x - l) <= line_height
+                    and 0 <= u - b <= line_height
+                ):
+                    titles.append(order)
+                    labels["caption"].remove(order)
+                    break
     # A single centered source and heading spanning a panel group describe the group.
     for c in page["visual_candidates"]:
         if c["rejected"] != "panel group":

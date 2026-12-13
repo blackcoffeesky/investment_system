@@ -170,3 +170,64 @@ def test_scan_label_and_dense_report_prose():
     ]
     integrate([page])
     assert [b["type"] for b in page["blocks"]] == ["paragraph"] * 5
+
+
+def test_mixed_panel_rows():
+    from text_analysis.parsers.figures import _split
+
+    for rows in (
+        (2, 2, 1),
+        (1, 2, 2),
+        (2, 1, 2),
+        (1, 2),
+        (2, 1),
+        (2, 2),
+        (1, 1),
+        (3, 3),
+    ):
+        boxes = [
+            [100 * j / count + 1, i * 30, 100 * (j + 1) / count - 1, i * 30 + 26]
+            for i, count in enumerate(rows)
+            for j in range(count)
+        ]
+        assert _split([0, 0, 100, 30 * len(rows)], boxes), rows
+    assert not _split([0, 0, 100, 60], [[0, 0, 90, 58], [4, 4, 30, 15]])
+    assert not _split([0, 0, 100, 60], [[2, 2, 12, 12], [16, 2, 26, 12]])
+
+
+def test_mixed_group_shared_axis_and_overlapping_detector():
+    page = sample()
+    page["blocks"][0]["bbox"] = [5, 15, 95, 90]
+    page["art"] = [
+        dict(method="bitmap", bbox=box)
+        for box in ([6, 16, 47, 49], [53, 16, 94, 49], [6, 55, 94, 87])
+    ]
+    page["blocks"].append(dict(type="figure", bbox=[5, 15, 95, 50], lines=[]))
+    assert len(selected(page)) == 3
+    page["blocks"][0]["lines"] = [dict(text="shared axis", bbox=[25, 50, 75, 54])]
+    assert len(selected(page)) == 1
+
+
+def test_title_fragment_keeps_both_original_references():
+    from text_analysis.parsers.figures import integrate
+
+    page = sample()
+    page["blocks"].extend(
+        [
+            dict(
+                type="caption",
+                text="Figure 1: index",
+                bbox=[56, 82, 72, 86],
+                regions=[3],
+            ),
+            dict(type="caption", text=" by sector", bbox=[72, 82, 87, 86], regions=[3]),
+        ]
+    )
+    integrate([page])
+    figure = next(
+        b for b in page["blocks"] if b["type"] == "figure" and b["bbox"][0] == 55
+    )
+    assert [page["blocks"][i - 1]["text"] for i in figure["labels"]["title"]] == [
+        "Figure 1: index",
+        " by sector",
+    ]

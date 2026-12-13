@@ -198,7 +198,7 @@ def parse_document(doc, digest):
     return {
         "sha256": digest,
         "parser_id": "text_analysis.layout",
-        "parser_version": "4-dev",
+        "parser_version": "4.1-dev",
         "pages": pages,
     }
 
