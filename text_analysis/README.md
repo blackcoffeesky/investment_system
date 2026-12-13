@@ -29,6 +29,7 @@ python -m text_analysis structured versions "<SHA-256>"
 python -m text_analysis structured query "<SHA-256>" --version 1 --page 7 --block 3
 python -m text_analysis structured image "<证据 ID>" --output evidence.png
 python -m text_analysis structured failures "<SHA-256>"
+python -m text_analysis structured retry --limit 10
 ~~~
 
 全篇查询省略 --page 和 --block，partial 需要确切版本及 --diagnostic。库路径选项 --db 和 --original-db 放在 structured 之前。旧 parse、pending、query 仍服务 pypdf 页文本。图片默认只返回证据字段，需要之时单独导出。
