@@ -62,20 +62,12 @@ def resolve_image(doc, root, evidence_id):
     raise ValueError("unknown image evidence")
 
 
-def publish_images(pdf, doc, root):
-    """Use the same open document as layout. Keep text usable on individual failures."""
+def render_images(pdf, doc, receive):
+    """Render once, passing each evidence record and its PNG to the caller."""
     import pymupdf as fitz
     from .parsers.pdf import render_region
 
-    root = Path(root)
     version = f"clip-3x-v1-{fitz.__version__}"
-    previous = {}
-    manifest = root / "document.json"
-    if manifest.is_file():
-        saved = json.loads(manifest.read_text(encoding="utf8"))
-        if _identity(saved) != _identity(doc):
-            raise ValueError("use a separate directory per PDF and parser version")
-        previous = {r["evidence_id"]: r["image_sha256"] for r in saved["images"]}
     records = {}
     for page in doc["pages"]:
         n = page["page_number"]
@@ -89,10 +81,6 @@ def publish_images(pdf, doc, root):
                 if key not in records:
                     data, size = render_region(pdf[n - 1], box)
                     checksum = sha256(data).hexdigest()
-                    if key in previous and previous[key] != checksum:
-                        raise ValueError(
-                            "render changed for existing evidence; bump extraction version"
-                        )
                     r = dict(
                         sha256=doc["sha256"],
                         parser_id=doc["parser_id"],
@@ -104,10 +92,9 @@ def publish_images(pdf, doc, root):
                         purpose=target.get("purpose", "figure"),
                         extraction_version=version,
                         evidence_id=key,
-                        image_path=f"images/{checksum}.png",
                         image_sha256=checksum,
                     )
-                    records[key] = _publish(root, r, data)
+                    records[key] = receive(r, data)
                 target.update(records[key])
             except Exception as exc:
                 message = f"{doc['sha256']} P{n} {key}: {exc}"
@@ -115,6 +102,27 @@ def publish_images(pdf, doc, root):
                 page["status"] = "partial"
                 target.update(status="failed", error=message)
     doc["images"] = list(records.values())
+
+
+def publish_images(pdf, doc, root):
+    """Explicit file export of the same rendered evidence."""
+    root = Path(root)
+    previous = {}
+    manifest = root / "document.json"
+    if manifest.is_file():
+        saved = json.loads(manifest.read_text(encoding="utf8"))
+        if _identity(saved) != _identity(doc):
+            raise ValueError("use a separate directory per PDF and parser version")
+        previous = {r["evidence_id"]: r["image_sha256"] for r in saved["images"]}
+
+    def receive(record, data):
+        digest = record["image_sha256"]
+        key = record["evidence_id"]
+        if key in previous and previous[key] != digest:
+            raise ValueError("render changed for existing evidence")
+        return _publish(root, dict(record, image_path=f"images/{digest}.png"), data)
+
+    render_images(pdf, doc, receive)
 
 
 def markdown(doc):

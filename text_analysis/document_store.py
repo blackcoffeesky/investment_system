@@ -34,6 +34,26 @@ CREATE TABLE IF NOT EXISTS document_page (
         REFERENCES document_parse (sha256, parser_id, parser_version)
 )
 """
+_CONTENT_DDL = """
+CREATE TABLE IF NOT EXISTS image_content (
+    image_sha256 TEXT PRIMARY KEY NOT NULL, mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL CHECK(size_bytes > 0), content BLOB NOT NULL,
+    CHECK(size_bytes = length(content))
+)
+"""
+_IMAGE_DDL = """
+CREATE TABLE IF NOT EXISTS document_image (
+    evidence_id TEXT PRIMARY KEY NOT NULL,
+    sha256 TEXT NOT NULL, parser_id TEXT NOT NULL, parser_version TEXT NOT NULL,
+    page_number INTEGER NOT NULL, block_order INTEGER NOT NULL,
+    purpose TEXT NOT NULL, figure_type TEXT, status TEXT NOT NULL,
+    crop_bbox_json TEXT NOT NULL, pixel_width INTEGER NOT NULL, pixel_height INTEGER NOT NULL,
+    extraction_version TEXT NOT NULL, image_sha256 TEXT NOT NULL REFERENCES image_content,
+    UNIQUE(sha256,parser_id,parser_version,page_number,block_order),
+    FOREIGN KEY(sha256,parser_id,parser_version,page_number)
+       REFERENCES document_page ON DELETE CASCADE
+)
+"""
 _WHERE = "sha256=? AND parser_id=? AND parser_version=?"
 
 
@@ -57,14 +77,94 @@ def _key(digest, parser_id, version):
     return digest, parser_id, version
 
 
+def _evidence(document, identity, content):
+    from .images import _key as image_key
+
+    rows = []
+    declared = {record["evidence_id"]: record for record in document.get("images", [])}
+    if len(declared) != len(document.get("images", [])):
+        raise ValueError("duplicate evidence IDs")
+    for page in document["pages"]:
+        number = page["page_number"]
+        for block in page["blocks"]:
+            target = block.get("review_image", block)
+            ref = target.get("evidence_id")
+            if not ref:
+                if ("review_image" in block or block["type"] == "figure") and (
+                    page["status"] not in {"partial", "failed"}
+                    or target.get("status") != "failed"
+                ):
+                    raise ValueError("visual block has no image evidence")
+                continue
+            record = declared.pop(ref, None)
+            if record is None:
+                raise ValueError("unregistered or repeated image reference")
+            box = record["crop_bbox"]
+            version = record["extraction_version"]
+            if (
+                tuple(record[k] for k in ("sha256", "parser_id", "parser_version"))
+                != identity
+                or record["page_number"] != number
+                or record["order"] != block["order"]
+                or any(
+                    target[k] != record[k]
+                    for k in ("crop_bbox", "image_sha256", "extraction_version")
+                )
+                or image_key(identity, number, box, version) != ref
+            ):
+                raise ValueError(
+                    "image evidence does not match document, page or block"
+                )
+            w, h = record["pixel_size"]
+            purpose = record["purpose"]
+            if purpose != target.get("purpose", "figure") or purpose not in {
+                "figure",
+                "table_review",
+            }:
+                raise ValueError("invalid evidence purpose")
+            if (
+                min(w, h) <= 0
+                or len(box) != 4
+                or not (
+                    0 <= box[0] < box[2] <= page["width"] + 0.05
+                    and 0 <= box[1] < box[3] <= page["height"] + 0.05
+                )
+            ):
+                raise ValueError("invalid crop geometry")
+            rows.append(
+                (
+                    ref,
+                    *identity,
+                    number,
+                    block["order"],
+                    purpose,
+                    block.get("figure_type"),
+                    target["status"],
+                    _json(box),
+                    w,
+                    h,
+                    version,
+                    record["image_sha256"],
+                )
+            )
+    if declared or {r[-1] for r in rows} != set(content):
+        raise ValueError("evidence and image content do not match")
+    for digest, data in content.items():
+        if (
+            not isinstance(data, bytes)
+            or not data.startswith(b"\x89PNG\r\n\x1a\n")
+            or sha256(data).hexdigest() != digest
+        ):
+            raise ValueError("invalid PNG or image checksum")
+    return rows
+
+
 def _prepare(document, config):
     identity = _key(
         document["sha256"], document["parser_id"], document["parser_version"]
     )
     if not config or "dev" in identity[2].lower():
         raise ValueError("persistence requires a frozen version and its configuration")
-    if document.get("images"):
-        raise ValueError("published image evidence requires the atomic image writer")
     pages = document["pages"]
     if not pages or [p["page_number"] for p in pages] != list(range(1, len(pages) + 1)):
         raise ValueError("expected all physical pages in order")
@@ -75,13 +175,6 @@ def _prepare(document, config):
         blocks = p["blocks"]
         if [b["order"] for b in blocks] != list(range(1, len(blocks) + 1)):
             raise ValueError(f"P{number}: invalid reading order")
-        for block in blocks:
-            if block.get("evidence_id") or block.get("review_image", {}).get(
-                "evidence_id"
-            ):
-                raise ValueError(
-                    "published image evidence requires the atomic image writer"
-                )
         status = p["status"]
         if status not in {"text", "no_text", "partial", "failed"}:
             raise ValueError(f"P{number}: invalid status")
@@ -99,6 +192,14 @@ def _prepare(document, config):
             if status not in {"partial", "failed"}:
                 raise ValueError(f"P{number}: errors require a diagnostic state")
         payload = {k: p[k] for k in _PAGE_FIELDS if k in p}
+        payload["blocks"] = []
+        for block in blocks:
+            clean = {k: v for k, v in block.items() if k != "image_path"}
+            if "review_image" in clean:
+                clean["review_image"] = {
+                    k: v for k, v in clean["review_image"].items() if k != "image_path"
+                }
+            payload["blocks"].append(clean)
         native = p.get("native_text")
         if native is None and status != "failed":
             raise ValueError(f"P{number}: missing original native text")
@@ -127,12 +228,18 @@ class DocumentStore:
     def _connect(self):
         return sqlite3.connect(self.db, timeout=30, isolation_level=None)
 
-    def save(self, document: dict, config: dict) -> bool:
+    def save(
+        self, document: dict, config: dict, *, images: dict[str, bytes] | None = None
+    ) -> bool:
         """Store pages atomically. Return False on an identical retry."""
         identity, rows, errors, incomplete = _prepare(document, config)
         config_json = _json(config)
         cfg_hash = sha256(config_json.encode("utf8")).hexdigest()
-        payload_hash = _hash([_FORMAT_VERSION, rows])
+        content = images or {}
+        evidence = _evidence(document, identity, content)
+        payload_hash = _hash(
+            [_FORMAT_VERSION, rows, evidence] if evidence else [_FORMAT_VERSION, rows]
+        )
         self.db.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as con:
             con.execute("PRAGMA foreign_keys=ON")
@@ -140,10 +247,16 @@ class DocumentStore:
             try:
                 con.execute(_DOCUMENT_DDL)
                 con.execute(_PAGE_DDL)
+                con.execute(_CONTENT_DDL)
+                con.execute(_IMAGE_DDL)
+                con.execute(
+                    "CREATE INDEX IF NOT EXISTS parse_schedule ON document_parse(parser_id,parser_version,config_sha256)"
+                )
                 conflict = con.execute(
                     """SELECT 1 FROM document_parse WHERE parser_id=? AND parser_version=?
-                       AND config_sha256<>? LIMIT 1""",
-                    (*identity[1:], cfg_hash),
+                       AND config_sha256<? UNION ALL SELECT 1 FROM document_parse
+                       WHERE parser_id=? AND parser_version=? AND config_sha256>? LIMIT 1""",
+                    (*identity[1:], cfg_hash, *identity[1:], cfg_hash),
                 ).fetchone()
                 if conflict:
                     raise ValueError(
@@ -183,6 +296,22 @@ class DocumentStore:
                     "INSERT INTO document_page VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                     [(*identity, *row) for row in rows],
                 )
+                for digest, data in content.items():
+                    stored = con.execute(
+                        "SELECT content FROM image_content WHERE image_sha256=?",
+                        (digest,),
+                    ).fetchone()
+                    if stored is None:
+                        con.execute(
+                            "INSERT INTO image_content VALUES (?,?,?,?)",
+                            (digest, "image/png", len(data), data),
+                        )
+                    elif stored[0] != data:
+                        raise ValueError("stored image checksum conflict")
+                con.executemany(
+                    "INSERT INTO document_image VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    evidence,
+                )
                 con.commit()
             except BaseException:
                 con.rollback()
@@ -218,11 +347,12 @@ class DocumentStore:
                 return None
             if page is not None and page > row["page_count"]:
                 return None
+            page_filter = "" if page is None else " AND page_number=?"
             records = con.execute(
                 f"""SELECT page_number,width_pt,height_pt,rotation,status,native_text,reading_text,payload_json
-                    FROM document_page WHERE {_WHERE} AND (? IS NULL OR page_number=?)
+                    FROM document_page WHERE {_WHERE} {page_filter}
                     ORDER BY page_number""",
-                (*identity, page, page),
+                identity if page is None else (*identity, page),
             ).fetchall()
         expected = [page] if page is not None else list(range(1, row["page_count"] + 1))
         if [p["page_number"] for p in records] != expected:
@@ -236,3 +366,91 @@ class DocumentStore:
             item.update(json.loads(item.pop("payload_json")))
             result["pages"].append(item)
         return result
+
+    def _read(self, table):
+        """Return a bound read-only connection, or None before initialization."""
+        if not self.db.is_file():
+            return None
+        con = sqlite3.connect(self.db.as_uri() + "?mode=ro", uri=True)
+        if not con.execute(
+            "SELECT 1 FROM sqlite_master WHERE name=?", (table,)
+        ).fetchone():
+            con.close()
+            return None
+        con.row_factory = sqlite3.Row
+        return con
+
+    def versions(self, digest: str) -> list[dict]:
+        con = self._read("document_parse")
+        if con is None:
+            return []
+        with closing(con):
+            return [
+                dict(row)
+                for row in con.execute(
+                    """SELECT sha256,parser_id,parser_version,state,page_count,created_at_utc
+                FROM document_parse WHERE sha256=? ORDER BY parser_id,parser_version""",
+                    (digest,),
+                )
+            ]
+
+    def completed(self, parser_id: str, parser_version: str, config: dict) -> set[str]:
+        con = self._read("document_parse")
+        if con is None:
+            return set()
+        with closing(con):
+            return {
+                row[0]
+                for row in con.execute(
+                    """SELECT sha256 FROM document_parse
+                WHERE parser_id=? AND parser_version=? AND config_sha256=? AND state='complete'""",
+                    (parser_id, parser_version, _hash(config)),
+                )
+            }
+
+    def image(
+        self,
+        evidence_id: str,
+        *,
+        content: bool = False,
+        diagnostic_identity: tuple[str, str, str] | None = None,
+    ) -> dict | None:
+        con = self._read("document_image")
+        if con is None:
+            return None
+        with closing(con):
+            con.execute("BEGIN")
+            row = con.execute(
+                """SELECT i.* FROM document_image i JOIN document_parse p
+                   USING(sha256,parser_id,parser_version)
+                   WHERE evidence_id=? AND (p.state='complete' OR (i.sha256=? AND i.parser_id=? AND i.parser_version=?))""",
+                (evidence_id, *(diagnostic_identity or (None, None, None))),
+            ).fetchone()
+            if row is None:
+                return None
+            result = dict(row)
+            result["crop_bbox"] = json.loads(result.pop("crop_bbox_json"))
+            if content:
+                mime, size, data = con.execute(
+                    "SELECT mime_type,size_bytes,content FROM image_content WHERE image_sha256=?",
+                    (row["image_sha256"],),
+                ).fetchone()
+                if len(data) != size or sha256(data).hexdigest() != row["image_sha256"]:
+                    raise ValueError("stored image checksum mismatch")
+                result.update(mime_type=mime, size_bytes=size, content=data)
+            return result
+
+    def is_complete(
+        self, digest: str, parser_id: str, parser_version: str, config: dict
+    ) -> bool:
+        con = self._read("document_parse")
+        if con is None:
+            return False
+        with closing(con):
+            return (
+                con.execute(
+                    f"SELECT 1 FROM document_parse WHERE {_WHERE} AND config_sha256=? AND state='complete'",
+                    (*_key(digest, parser_id, parser_version), _hash(config)),
+                ).fetchone()
+                is not None
+            )
