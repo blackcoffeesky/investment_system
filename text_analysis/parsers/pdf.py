@@ -167,3 +167,14 @@ def artwork(page, fitz):
         ):
             items.append(dict(method="vector", bbox=display(box)))
     return items
+
+
+def render_region(page, box, scale=3):
+    """Render one display-space clip, independent of the layout raster."""
+    import pymupdf as fitz
+
+    rect = fitz.Rect(box) & page.rect
+    if rect.is_empty or rect.is_infinite:
+        raise ValueError("empty PDF clip")
+    pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=rect, alpha=False)
+    return pix.tobytes("png"), [pix.width, pix.height]

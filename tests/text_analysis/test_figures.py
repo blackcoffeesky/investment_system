@@ -3,7 +3,7 @@
 from text_analysis.parsers.figures import discover
 
 
-def sample():
+def sample() -> dict:
     return dict(
         width=100,
         height=100,
@@ -35,3 +35,34 @@ def test_table_and_heading_win_over_artwork():
         dict(type="heading", bbox=[56, 21, 94, 79]),
     ]
     assert not selected(page)
+
+
+def test_label_barrier_and_panel_order():
+    from text_analysis.parsers.figures import integrate
+
+    p = sample()
+    p["blocks"] += [
+        dict(type="heading", text="section", bbox=[5, 81, 95, 82]),
+        dict(type="caption", text="Source: x", bbox=[5, 83, 41, 84]),
+    ]
+    integrate([p])
+    assert [b["order"] for b in p["blocks"]] == [1, 2, 3, 4]
+    assert all(not b["labels"] for b in p["blocks"][:2])
+    assert p["blocks"][0]["bbox"][0] < p["blocks"][1]["bbox"][0]
+
+
+def test_conflicting_grid_is_review_only_and_prose_is_suppressed():
+    from text_analysis.parsers.figures import integrate
+
+    p = sample()
+    p["table_candidates"] = [
+        dict(method="ruled", reason="figure overlap", bbox=[5, 20, 45, 80])
+    ]
+    integrate([p])
+    assert p["blocks"][0]["purpose"] == "table_review"
+    p = sample()
+    p["blocks"] = [
+        dict(type="paragraph", text="long prose", bbox=[5, i, 45, i + 5])
+        for i in range(20, 70, 8)
+    ]
+    assert len(selected(p)) == 1

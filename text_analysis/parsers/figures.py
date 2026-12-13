@@ -1,5 +1,6 @@
 """Find visual regions in display points without rendering or writing files."""
 
+import re
 from collections import Counter
 from .pdf import area, overlap
 
@@ -65,6 +66,15 @@ def _page(p, counts):
             for l in labels
         ):
             reason = "text region"
+        prose = [
+            b
+            for b in blocks
+            if b["type"] in ("heading", "paragraph", "sidebar", "list")
+            and _inside(b["bbox"], box) > 0.75
+            and len(b.get("text", "").strip()) > 8
+        ]
+        if len(prose) >= 5 and sum(area(b["bbox"]) for b in prose) > 0.12 * area(box):
+            reason = "dense text"
         candidates.append(dict(bbox=box, method=method, rejected=reason))
 
     for b in blocks:
@@ -121,3 +131,211 @@ def _page(p, counts):
         else:
             keep.append(a)
     return candidates
+
+
+def _label(block):
+    text = block.get("text", "").strip()
+    if re.match(r"^(?:资料|数据)?来源|^Source\b", text, re.I):
+        return "source"
+    if re.match(r"^(?:图(?:表)?\s*[A-Z]*\d|Fig(?:ure)?\.?\s*\d)", text, re.I):
+        return "title"
+    if re.match(r"^(注|单位|说明)\s*[:：]", text):
+        return "note"
+    if block["type"] == "caption" and not text.startswith("表"):
+        return "caption"
+    return ""
+
+
+def _match_labels(page, visuals):
+    """Resolve nearest compatible media; never jump over another content region."""
+    height = page["height"]
+    barriers = [
+        b for b in page["blocks"] if b["type"] in ("table", "heading", "paragraph")
+    ]
+    for label in page["blocks"]:
+        if label["type"] in ("table", "figure", "footer", "header"):
+            continue
+        kind = _label(label)
+        if not kind:
+            continue
+        l, y, r, b = label["bbox"]
+        hits = []
+        for fig in visuals:
+            x, t, u, v = fig["bbox"]
+            left, right = max(l, x), min(r, u)
+            gap = max(t - b, y - v, 0)
+            if gap > height * 0.07 or right - left < 0.32 * min(r - l, u - x):
+                continue
+            lo, hi = (b, t) if b < t else (v, y)
+            if any(
+                o is not fig
+                and o is not label
+                and min(o["bbox"][2], right) > max(o["bbox"][0], left)
+                and lo < (o["bbox"][1] + o["bbox"][3]) / 2 < hi
+                for o in barriers + visuals
+            ):
+                continue
+            hits.append((gap, fig))
+        hits.sort(key=lambda h: h[0])
+        near = [fig for gap, fig in hits if gap <= hits[0][0] + 2]
+        for fig in near:
+            if len(near) > 1:
+                fig["status"] = "review"
+                fig.setdefault("label_candidates", []).append(label["order"])
+            else:
+                fig["labels"].setdefault(kind, []).append(label["order"])
+                if (
+                    kind in ("note", "caption")
+                    and gap_to_box(label["bbox"], fig["bbox"]) < height * 0.02
+                ):
+                    fig["crop_bbox"] = _union([fig["crop_bbox"], label["bbox"]])
+    # A single centered source and heading spanning a panel group describe the group.
+    for c in page["visual_candidates"]:
+        if c["rejected"] != "panel group":
+            continue
+        group = [f for f in visuals if _inside(f["bbox"], c["bbox"]) > 0.92]
+        if not group or any(
+            f["labels"].get("source") or f["labels"].get("title") for f in group
+        ):
+            continue
+        x, t, u, v = c["bbox"]
+        for k in ("source", "heading"):
+            options = [
+                b
+                for b in page["blocks"]
+                if (
+                    k == "source"
+                    and _label(b) == "source"
+                    and 0 <= b["bbox"][1] - v < height * 0.045
+                    or k == "heading"
+                    and b["type"] == "heading"
+                    and 0 <= t - b["bbox"][3] < height * 0.06
+                )
+                and abs(sum(b["bbox"][::2]) - x - u) < 0.2 * (u - x)
+            ]
+            if len(options) == 1:
+                for f in group:
+                    f.setdefault("group_labels", {})[k] = [options[0]["order"]]
+
+
+def gap_to_box(a, b):
+    return max(0, a[1] - b[3], b[1] - a[3])
+
+
+def assemble(page):
+    """Insert figures without reordering existing prose or changing table content."""
+    blocks = page["blocks"]
+    original = [b for b in blocks if b["type"] == "figure"]
+    text = [b for b in blocks if b["type"] != "figure"]
+    visuals = []
+    for c in page["visual_candidates"]:
+        if c["rejected"]:
+            continue
+        box = c["bbox"]
+        source = next((o for o in original if o["bbox"] == box), None)
+        fig: dict = dict(
+            source or {},
+            type="figure",
+            figure_type="figure",
+            bbox=box,
+            method=c["method"],
+            page_number=page["page_number"],
+            crop_bbox=box,
+            labels={},
+            status="ok" if source and source.get("status") != "review" else "review",
+        )
+        if not source:
+            fig["lines"] = [
+                line
+                for o in original
+                for line in o.get("lines", [])
+                if _inside(line["bbox"], box) > 0.6
+            ]
+            fig["text"] = "\n".join(l["text"] for l in fig["lines"])
+        if any(
+            t["method"] == "ruled"
+            and t.get("reason") == "figure overlap"
+            and min(_inside(box, t["bbox"]), _inside(t["bbox"], box)) > 0.70
+            for t in page.get("table_candidates", [])
+        ):
+            fig.update(
+                purpose="table_review",
+                status="review",
+                reasons=["grid and figure overlap"],
+            )
+        visuals.append(fig)
+    page["figure_regions"] = original
+    for fig in sorted(visuals, key=lambda f: (f["bbox"][1], f["bbox"][0])):
+        x, y, r, b = fig["bbox"]
+        pos = next(
+            (
+                i
+                for i, o in enumerate(text)
+                if o["type"] in ("sidebar", "footer", "header")
+                or (
+                    o["bbox"][1] > (y + b) / 2
+                    and min(r, o["bbox"][2]) > max(x, o["bbox"][0])
+                )
+            ),
+            len(text),
+        )
+        text.insert(pos, fig)
+    page["blocks"] = text
+    for i, b in enumerate(text, 1):
+        b["order"] = i
+    _match_labels(page, visuals)
+    for f in visuals:
+        x, y, r, b = f["crop_bbox"]
+        for item in page.get("art", []):
+            box = item["bbox"]
+            if (
+                item["method"] == "vector"
+                and _inside(box, f["bbox"]) > 0.9
+                and area(box) > 0.65 * area(f["bbox"])
+            ):
+                x, y, r, b = _union([[x, y, r, b], box])
+        # A detached source line can slightly overlap the detector margin.
+        for order in f["labels"].get("source", []):
+            top = text[order - 1]["bbox"][1]
+            if b - page["height"] * 0.012 < top <= b + 1:
+                b = top - 2
+        f["crop_bbox"] = [
+            max(0, round(x - 1, 1)),
+            max(0, round(y - 1, 1)),
+            min(page["width"], round(r + 1, 1)),
+            min(page["height"], round(b + 1, 1)),
+        ]
+    for t in text:
+        if t["type"] == "table" and t["status"] == "failed":
+            t["review_image"] = dict(
+                bbox=t["bbox"],
+                crop_bbox=t["bbox"],
+                purpose="table_review",
+                status="review",
+            )
+
+
+def integrate(pages):
+    # Table linkage uses the old order. Rebase references after inserting panels.
+    discover(pages)
+    refs = {}
+    for page in pages:
+        if "width" not in page:
+            continue
+        for b in page["blocks"]:
+            if b["type"] == "table":
+                refs[page["page_number"], b["order"]] = b
+        assemble(page)
+    for table in refs.values():
+        for name in ("continuation_candidates", "possible_previous"):
+            if name not in table:
+                continue
+
+            def rebase(ref):
+                return [ref[0], refs[tuple(ref)]["order"]]
+
+            table[name] = (
+                [rebase(ref) for ref in table[name]]
+                if name == "continuation_candidates"
+                else rebase(table[name])
+            )

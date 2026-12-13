@@ -194,7 +194,7 @@ def parse_document(doc, digest):
             page["blocks"] = []
             page["status"] = "failed"
     tables.link_pages(pages)
-    figures.discover(pages)
+    figures.integrate(pages)
     return {
         "sha256": digest,
         "parser_id": "text_analysis.layout",
