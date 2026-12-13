@@ -77,48 +77,58 @@ def read_pages(data: bytes) -> Iterator[tuple[dict, list, Image | None]]:
     import pymupdf as fitz
 
     with fitz.open(stream=data, filetype="pdf") as doc:
-        for number in range(len(doc)):
-            try:
-                page = doc[number]
-                info: dict = {
-                    "page_number": number + 1,
-                    "width": page.rect.width,
-                    "height": page.rect.height,
-                    "rotation": page.rotation,
-                }
-            except Exception as exc:  # noqa: BLE001 - retain the page and record backend failures
-                yield {"page_number": number + 1, "errors": [repr(exc)]}, [], None
-                continue
-            info["errors"] = []
-            try:
-                lines = list(_lines(page, fitz))
-            except Exception as exc:  # noqa: BLE001 - retain the page and record backend failures
-                lines = []
-                info["errors"].append("native: " + repr(exc))
-            try:
-                image = render(page)
-            except Exception as exc:  # noqa: BLE001 - retain the page and record backend failures
-                image = None
-                info["errors"].append("render: " + repr(exc))
-            started = perf_counter()
-            grids = info["grids"] = []
-            try:
-                for table in page.find_tables().tables:
-                    grids.append(
-                        {
-                            "bbox": list(table.bbox),
-                            "method": "ruled",
-                            "rows": table.extract(),
-                            "boxes": [
-                                [list(c) if c else None for c in row.cells]
-                                for row in table.rows
-                            ],
-                        }
-                    )
-            except Exception as exc:  # noqa: BLE001 - keep native text when detection fails
-                info["errors"].append("grid: " + repr(exc))
-            info["timings"] = {"detect": perf_counter() - started}
-            yield info, lines, image
+        yield from document_pages(doc)
+
+
+def document_pages(doc):
+    import pymupdf as fitz
+
+    for number in range(len(doc)):
+        try:
+            page = doc[number]
+            info: dict = {
+                "page_number": number + 1,
+                "width": page.rect.width,
+                "height": page.rect.height,
+                "rotation": page.rotation,
+            }
+        except Exception as exc:  # noqa: BLE001 - retain the page and record backend failures
+            yield {"page_number": number + 1, "errors": [repr(exc)]}, [], None
+            continue
+        info["errors"] = []
+        try:
+            lines = list(_lines(page, fitz))
+        except Exception as exc:  # noqa: BLE001 - retain the page and record backend failures
+            lines = []
+            info["errors"].append("native: " + repr(exc))
+        try:
+            image = render(page)
+        except Exception as exc:  # noqa: BLE001 - retain the page and record backend failures
+            image = None
+            info["errors"].append("render: " + repr(exc))
+        try:
+            info["art"] = artwork(page, fitz)
+        except Exception as exc:
+            info["errors"].append("artwork: " + repr(exc))
+        started = perf_counter()
+        grids = info["grids"] = []
+        try:
+            for table in page.find_tables().tables:
+                grids.append(
+                    {
+                        "bbox": list(table.bbox),
+                        "method": "ruled",
+                        "rows": table.extract(),
+                        "boxes": [
+                            [list(c) if c else None for c in row.cells]
+                            for row in table.rows
+                        ],
+                    }
+                )
+        except Exception as exc:  # noqa: BLE001 - keep native text when detection fails
+            info["errors"].append("grid: " + repr(exc))
+        info["timings"] = {"detect": perf_counter() - started}
+        yield info, lines, image
 
 
 def overlap(a, b):
@@ -138,3 +148,22 @@ def broken(s):
             s,
         )
     )
+
+
+def artwork(page, fitz):
+    def display(rect):
+        return list(fitz.Rect(rect) * page.rotation_matrix)
+
+    items = [
+        dict(method="bitmap", bbox=display(i["bbox"]), digest=i["digest"].hex())
+        for i in page.get_image_info(hashes=True)
+    ]
+    paths = page.get_drawings()
+    for box in page.cluster_drawings(drawings=paths):
+        if (
+            box.width >= 12
+            and box.height >= 12
+            and sum(box.contains(d["rect"]) for d in paths) >= 3
+        ):
+            items.append(dict(method="vector", bbox=display(box)))
+    return items

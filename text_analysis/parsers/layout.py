@@ -8,8 +8,8 @@ from hashlib import sha256
 from statistics import median
 from time import perf_counter
 
-from . import tables
-from .pdf import area, broken, overlap, pixels, points, read_pages
+from . import figures, tables
+from .pdf import area, broken, overlap, pixels, points, document_pages
 
 LABELS = {
     "text": "paragraph",
@@ -162,8 +162,15 @@ def supplement(image, lines, regions, w, h, grids=()):
 
 def parse_layout(data: bytes):
     """Parse a single PDF in memory. No SQLite reads or writes."""
+    import pymupdf as fitz
+
+    with fitz.open(stream=data, filetype="pdf") as doc:
+        return parse_document(doc, sha256(data).hexdigest())
+
+
+def parse_document(doc, digest):
     pages = []
-    for info, lines, image in read_pages(data):
+    for info, lines, image in document_pages(doc):
         errors = info.setdefault("errors", [])
         regions = []
         attempts = []
@@ -187,10 +194,11 @@ def parse_layout(data: bytes):
             page["blocks"] = []
             page["status"] = "failed"
     tables.link_pages(pages)
+    figures.discover(pages)
     return {
-        "sha256": sha256(data).hexdigest(),
+        "sha256": digest,
         "parser_id": "text_analysis.layout",
-        "parser_version": "3-dev",
+        "parser_version": "4-dev",
         "pages": pages,
     }
 
