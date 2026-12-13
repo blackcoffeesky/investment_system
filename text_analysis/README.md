@@ -56,6 +56,10 @@ for item in doc["images"]:
 table_review 是网格失败或图表归属冲突的复核截图，不计入正式插图。检查各页 errors 和块状态，修复失败后用相同输入重跑。
 仅需坐标时调用 parse_layout，不创建产物。以上流程无需页库或人工裁剪配置。
 
+### 结构化页快照接口
+
+应用可调用 document_store.DocumentStore(db) 并用 query(digest, parser_id=..., parser_version=..., page=...) 查确切版本。快照保存到显式传入的 SQLite。保存需提供已冻结的解析身份与配置；当前实验解析器标识为 4.1-dev。图像字节的正式登记入口随图文原子写入交付。本接口与现有 pypdf CLI 页库查询并存。
+
 reading_text 含待复核行。核对原文时查看 page["blocks"] 中 status 为 review 的行和媒体子行，
 结合 bbox、alternatives 和原 PDF 检查候选差异。
 

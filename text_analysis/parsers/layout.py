@@ -172,6 +172,7 @@ def parse_document(doc, digest):
     pages = []
     for info, lines, image in document_pages(doc):
         errors = info.setdefault("errors", [])
+        info["native_text"] = "\n".join(line["text"] for line in lines)
         regions = []
         attempts = []
         if image is not None:

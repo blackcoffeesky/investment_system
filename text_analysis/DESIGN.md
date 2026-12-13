@@ -22,6 +22,14 @@
 | parsers/figures.py | 融合版面、旋转后的位图和矢量簇，判定图组、去重、关联文字、调整裁剪框 | visual_candidates 与按阅读顺序插入的 figure |
 | images.py | export_document 在一次打开的 PDF 上解析并按区域渲染，显式发布文件 | document.json、reading.md 和相对路径 PNG |
 
+### 结构化文档与页存储
+
+document_store.py 提供显式绑定 text_analysis SQLite 的 DocumentStore。save 接收解析对象和冻结配置，事务外验证页码与块序并序列化，短事务内按完整解析身份一次写 document_parse 与 document_page。相同配置和内容返回已存在，完整版本不可覆盖。相同配置的 partial 可以由完整结果替代。图文件已登记的输入须使用后续的图文原子提交入口。
+
+native_text 在 OCR 前从原生行取得。reading_text 唯一投影来自 layout.reading_text；它和页面摘要字段为读取缓存。payload_json 保存块、匹配区域、OCR 及错误，嵌套表格和 OCR 异读随块保留。绘制对象、候选排除日志和耗时不必进入正式页表。图块坐标在本批可查。
+
+query 要求 sha256、parser_id 与 parser_version，支持明确物理页。partial 只在 diagnostic=True 时返回，完整版本的 review 正常可读。旧 pypdf 页表查询保持独立。开发解析版本仅作实验，正式 CLI 装配冻结版本时应登记代码、模型摘要、阈值和渲染器版本。本批存储拒绝 dev 身份，同一解析器版本的配置哈希在同库内保持一致。
+
 ### 页面与证据定位
 
 文档使用 sha256、parser_id、parser_version 标识，开发版本仅供文件验收。
