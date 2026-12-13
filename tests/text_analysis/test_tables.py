@@ -158,3 +158,78 @@ def test_incomplete_header_and_headless_continuation():
     )
     assert b["header_rows"] == 0 and b["candidate_headers"] == a["headers"]
     assert b["status"] == "review" and b["cells"][0]["text"] == "B"
+
+
+def test_previous_table_is_not_overwritten():
+    from copy import deepcopy
+
+    a = run([make([["Name", "EPS", "PE"], ["A", "1", "2"]])])["regions"][0]["grid"]
+    a["order"] = 1
+    b = deepcopy(a)
+    b["order"] = 2
+    b["bbox"] = [100, 0, 160, 20]
+    for c in b["cells"]:
+        c["bbox"][0] += 100
+        c["bbox"][2] += 100
+    cur = run([make([["B", "3", "4"], ["C", "5", "6"]])])["regions"][0]["grid"]
+    pages = [
+        {"blocks": [a, b], "height": 25, "width": 200, "page_number": 1},
+        {"blocks": [cur], "width": 200, "height": 100},
+    ]
+    link_pages(pages)
+    assert cur["possible_previous"] == [1, 1], cur["possible_previous"]
+    saved = deepcopy(cur)
+    link_pages(pages)
+    assert saved == cur
+
+
+def test_ambiguous_and_unrelated():
+    from copy import deepcopy
+
+    a = run([make([["Name", "EPS", "PE"], ["A", "1", "2"]])])["regions"][0]["grid"]
+    a["order"] = 1
+    b = deepcopy(a)
+    b["order"] = 2
+    cur = deepcopy(a)
+    pages = [
+        {"blocks": [a, b], "height": 25, "width": 200, "page_number": 1},
+        {"blocks": [cur], "width": 200, "height": 100},
+    ]
+    link_pages(pages)
+    assert "possible_previous" not in cur and len(cur["continuation_candidates"]) == 2
+    other = deepcopy(a)
+    other["bbox"][2] += 50
+    pages[1]["blocks"] = [other]
+    link_pages(pages)
+    assert "possible_previous" not in other
+    pages = [
+        {"blocks": [deepcopy(a)], "height": 25, "width": 200, "page_number": i}
+        for i in [1, 2, 3]
+    ]
+    link_pages(pages)
+    assert pages[2]["blocks"][0]["possible_previous"] == [2, 1]
+
+
+def test_different_numbered_tables_and_missing_header():
+    from copy import deepcopy
+    from text_analysis.parsers.tables import display_headers
+
+    a = run([make([["Name", "EPS", "PE"], ["A", "1", "2"]])])["regions"][0]["grid"]
+    a.update(title="Table 1", order=1)
+    b = deepcopy(a)
+    b["title"] = "Table 2"
+    pages = [
+        {"blocks": [t], "height": 25, "width": 200, "page_number": i}
+        for i, t in enumerate([a, b], 1)
+    ]
+    link_pages(pages)
+    assert "possible_previous" not in b
+    cur = run([make([["B", "3", "4"], ["C", "5", "6"]])])["regions"][0]["grid"]
+    pages[1]["blocks"] = [cur]
+    link_pages(pages)
+    assert cur["header_rows"] == 0 and cur["cells"][0]["text"] == "B"
+    assert cur["candidate_headers"] == a["headers"] and display_headers(cur) == [
+        "列1",
+        "列2",
+        "列3",
+    ]

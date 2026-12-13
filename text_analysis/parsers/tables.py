@@ -307,36 +307,182 @@ def recover(page):
     page["timings"]["recover"] = perf_counter() - start
 
 
-def link_pages(pages):
-    """Record candidate continuations, retaining both physical grids and their headers."""
-    for a, b in itertools.pairwise(pages):
-        for prev in a["blocks"]:
-            if not prev.get("headers") or prev["bbox"][3] < a["height"] * 0.75:
+def _restore_groups(t):
+    """Recover centered parent lines only over equal, repeated year runs."""
+    if t["header_rows"] != 1:
+        return
+    cells = [c for c in t["cells"] if c["row"] == 0]
+    if len(cells) != len(t["headers"]):
+        return
+    parts = [c["text"].strip().splitlines() or [""] for c in cells]
+    years = [p[-1].strip() for p in parts]
+    for i, y in enumerate(years):
+        if not YEAR.fullmatch(y):
+            continue
+        for j in range(i + 2, len(years)):
+            run = years[i:j]
+            if not (
+                all(YEAR.fullmatch(v) for v in run)
+                and len(set(run)) == len(run)
+                and run == years[j : j + len(run)]
+            ):
                 continue
-            for cur in b["blocks"]:
-                if not cur.get("headers") or cur["bbox"][1] >= b["height"] * 0.25:
-                    continue
-                repeated = cur["headers"] == prev["headers"]
-                if not repeated and "possible data in first row" in cur["reasons"]:
-                    last = max(c["row"] for c in prev["cells"])
-                    old = [
-                        c["bbox"][0] / a["width"]
-                        for c in prev["cells"]
-                        if c["row"] == last
+            groups = []
+            for start in (i, j):
+                end = start + len(run)
+                parents = [k for k in range(start, end) if len(parts[k]) > 1]
+                if len(parents) != 1:
+                    break
+                k = parents[0]
+                parent = parts[k][0].strip()
+                x = cells[start]["bbox"][0]
+                right = cells[end - 1]["bbox"][2]
+                lines = [
+                    l
+                    for l in t.get("lines", [])
+                    if l["text"].strip() == parent
+                    and l["bbox"][1] < cells[k]["bbox"][3]
+                    and x <= l["bbox"][0] < right
+                ]
+                if len(lines) != 1 or len(parts[k]) != 2:
+                    break
+                box = lines[0]["bbox"]
+                if abs(box[0] + box[2] - x - right) > (right - x) / len(run):
+                    break
+                groups.append(
+                    {
+                        "parent": parent,
+                        "bbox": box,
+                        "columns": [start, end],
+                        "years": run,
+                    }
+                )
+            if len(groups) == 2 and groups[0]["parent"] != groups[1]["parent"]:
+                t["header_evidence"] = groups
+                for g in groups:
+                    for k in range(*g["columns"]):
+                        t["headers"][k] = [g["parent"], years[k]]
+                return
+
+
+def _prepare_table(t, page):
+    if "original_headers" in t:
+        return
+    t["original_headers"] = [h[:] for h in t["headers"]]
+    first = [c["text"].strip() for c in t["cells"] if not c["row"]]
+    record = any(re.fullmatch(r"\d{5,6}\.[A-Za-z]+", v) for v in first) and any(
+        re.fullmatch(r"\d{4}-\d\d-\d\d", v) for v in first
+    )
+    if record or "possible data in first row" in t["reasons"]:
+        t.update(
+            headers=[[] for _ in first],
+            header_rows=0,
+            header_state="missing",
+            status="review",
+        )
+        if "missing header" not in t["reasons"]:
+            t["reasons"].append("missing header")
+    else:
+        _restore_groups(t)
+        t["header_state"] = (
+            "suspect"
+            if t.get("header_evidence") or any("header" in r for r in t["reasons"])
+            else "present"
+        )
+    x, _, r, b = t["bbox"]
+    notes = t.get("notes", [])
+    t["notes"] = []
+    for note in notes:
+        l, y, u, _ = note["bbox"]
+        blocked = any(
+            o is not t
+            and o.get("type") in {"figure", "table", "heading"}
+            and (b - 1 <= o["bbox"][1] < y - 1 or b < o["bbox"][3] <= y + 1)
+            and min(u, o["bbox"][2]) > max(l, o["bbox"][0])
+            for o in page["blocks"]
+        )
+        if (
+            not blocked
+            and y - b <= page["height"] * 0.075
+            and min(u, r) - max(l, x) >= 0.5 * (u - l)
+        ):
+            t["notes"].append(note)
+        else:
+            t.setdefault("unassigned_notes", []).append(note)
+
+
+def _matches(prev, cur, a, b):
+    if prev["bbox"][3] < a["height"] * 0.75 or len(prev["headers"]) != len(
+        cur["headers"]
+    ):
+        return False
+    if not cur["header_rows"] and not (
+        any(prev["headers"]) or prev.get("candidate_headers")
+    ):
+        return False
+    if cur["header_rows"] and cur["headers"] != prev["headers"]:
+        return False
+
+    def edges(t, page, last):
+        w = page.get("width", 1)
+        row = max(c["row"] for c in t["cells"]) if last else 0
+        return [c["bbox"][0] / w for c in t["cells"] if c["row"] == row] + [
+            t["bbox"][2] / w
+        ]
+
+    old, new = edges(prev, a, True), edges(cur, b, False)
+    if len(old) != len(new) or len(old) != len(cur["headers"]) + 1:
+        return False
+    if (
+        prev.get("title")
+        and cur.get("title")
+        and prev["title"] != cur["title"]
+        and all(re.match(r"^(图?表|Table)\s*\d", t["title"]) for t in (prev, cur))
+    ):
+        return False
+    # Exact outer alignment permits small internal shifts in inferred boundaries.
+    tolerance = 0.02 if max(abs(old[k] - new[k]) for k in (0, -1)) < 0.002 else 0.015
+    return all(abs(x - y) < tolerance for x, y in zip(old, new))
+
+
+def link_pages(pages):
+    """Resolve independent candidate sets, never mutate source cells."""
+    groups = []
+    for p in pages:
+        tables = [t for t in p["blocks"] if t.get("headers") and t.get("cells")]
+        for t in tables:
+            _prepare_table(t, p)
+        groups.append(tables)
+    for i in range(1, len(pages)):
+        a, b = pages[i - 1], pages[i]
+        if b.get("page_number", a["page_number"] + 1) != a["page_number"] + 1:
+            continue
+        for cur in groups[i]:
+            if cur["bbox"][1] >= b["height"] * 0.25:
+                continue
+            candidates = [t for t in groups[i - 1] if _matches(t, cur, a, b)]
+            if not candidates:
+                continue
+            refs = sorted([a["page_number"], t["order"]] for t in candidates)
+            cur.update(status="review", continuation_candidates=refs)
+            reason = "ambiguous continuation" if len(refs) > 1 else "check continuation"
+            if reason not in cur["reasons"]:
+                cur["reasons"].append(reason)
+            if len(refs) == 1:
+                cur["possible_previous"] = refs[0]
+                if not cur["header_rows"]:
+                    cur["candidate_headers"] = [
+                        h[:]
+                        for h in (
+                            candidates[0].get("candidate_headers")
+                            or candidates[0]["headers"]
+                        )
                     ]
-                    new = [
-                        c["bbox"][0] / b["width"] for c in cur["cells"] if c["row"] == 0
-                    ]
-                    if len(old) == len(new) == len(prev["headers"]) and all(
-                        abs(x - y) < 0.015 for x, y in zip(old, new)
-                    ):
-                        cur["candidate_headers"] = prev["headers"]
-                        cur["header_rows"] = 0
-                        cur["headers"] = [[] for _ in new]
-                if repeated or "candidate_headers" in cur:
-                    cur["possible_previous"] = [a["page_number"], prev["order"]]
-                    cur["status"] = "review"
-                    cur["reasons"].append("check continuation")
+                    cur["header_state"] = "candidate"
+
+
+def display_headers(table):
+    return [" ".join(h) or f"列{i + 1}" for i, h in enumerate(table["headers"])]
 
 
 # Cell values remain source strings. Matching evidence does not validate an issuer's claims.
