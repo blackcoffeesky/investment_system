@@ -37,3 +37,15 @@ python -m text_analysis structured image "<证据 ID>" --output evidence.png
 查询默认不加载图片字节。表格块含表头、原始单元格与风险。--page 使用物理页，--block 使用页内顺序。诊断 partial 时给出确切版本并加 --diagnostic。现有完整版本与指定版本不同会返回缺失。images.export_document 可从 PDF 字节显式生成 JSON、Markdown 和 PNG 到独立目录，用于人工审阅。
 
 旧 pypdf 命令保持原参数和返回结构。例如 python -m text_analysis query "<SHA-256>" --page 1。旧 pypdf 数据与正式结构化查询的兼容及退出条件见 [DESIGN](DESIGN.md)。
+
+## AI 研报阅读原型
+
+分析通过独立入口运行，需要已提交的精确解析版本以及进程环境中的 DeepSeek_API_KEY。建议从隔离库开始。图文采集与网页导出使用正式 SQLite 结果。
+
+~~~powershell
+python -m text_analysis.analysis --db review.sqlite run "<SHA-256>" --version 1 --original-db originals.sqlite --budget 0.10 --image-limit 3
+python -m text_analysis.analysis --db review.sqlite list --sha256 "<SHA-256>"
+python -m text_analysis.analysis --db review.sqlite export reading
+~~~
+
+打开 reading/index.html 使用筛选与阅读。相同配置默认复用成功结果，使用 --force 会新建运行。失败保留错误及调用历史，可重新运行。冻结配置和真实评测范围见 ANALYSIS_EVALUATION.md 和任务验收归档。
