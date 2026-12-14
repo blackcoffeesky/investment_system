@@ -41,7 +41,7 @@ SUMMARY = f"""生成 JSON，字段 conclusion（一句话）、summary（快速�
 claims/risks/figures 的元素包含 text（判断）、explanation（依据）、qualification（限制）、kind（判断类别）、evidence（编号数组）。figures 仅选图并说明主要图形信息，每条关联 F；如果 available_image_ids 为空，figures 返回 []。summary_evidence 必须是本次的 T/B/F 编号，覆盖结论和摘要。
 numbers 最多 {LIMITS['numbers']} 项。表格数字使用 {{"ref":"B编号","column":原始整数列号}}；正文数字只用 {{"ref":"N编号"}}，禁止填写原值、单位或改写区间。没有可靠数字返回 []。
 quality 为五个指定维度字典，各含 score（1至5整数或 null）、reason、evidence。分数不为空时必须给支持编号；材料不足时用 null 和空数组。不要自算总分。
-主体、符号、单位、预测期、初步或预期等限定词必须与同一条证据一致。不同基准、时点和统计口径不当成互相矛盾。核心观点按重要性排序，最多{LIMITS['claims']}条，风险最多{LIMITS['risks']}条，图表最多{LIMITS['figures']}条，资料少可更少。采用中文。关键词排除纯日期、节编号与模板词。"""
+主体、符号、单位、预测期、初步或预期等限定词必须与同一条证据一致。不同基准、时点和统计口径不当成互相矛盾。核心观点按重要性排序，最多{LIMITS['claims']}条，风险最多{LIMITS['risks']}条，图表最多{LIMITS['figures']}条，宁少勿超限。提交前检查每个数组条数和编号。结论及摘要只保留能从 summary_evidence 定位的数值，图上无法核对的值不得写成精确量。采用中文。关键词排除纯日期、节编号与模板词。"""
 
 
 def charge(usage):
@@ -55,10 +55,11 @@ def charge(usage):
 
 
 class DeepSeek:
-    def __init__(self, log, *, spent=0.0, budget=5.0):
+    def __init__(self, log, *, spent=0.0, budget=5.0, reserve=None):
         self.log = log
         self.spent = spent
         self.budget = budget
+        self.reserve = reserve
 
     def __call__(self, purpose, material, refs, assets, prompt, max_tokens):
         key = os.environ.get("DeepSeek_API_KEY")
@@ -77,6 +78,14 @@ class DeepSeek:
                         "references": {k: compact(v) for k, v in refs.items()},
                     },
                     ensure_ascii=False,
+                )
+                + (
+                    f"\n生成前自检：输出一个 JSON；优先在 claims 中写 3 至 5 项，"
+                    f"不得超过 {LIMITS['claims']} 项（包括所有子观点，不拆成重复条目）。"
+                    "摘要只需要交代核心变化、驱动与限制；不要把整段数字表抄到摘要。"
+                    "必须保留会改变判断的限定和有根据的关键数字；其余量化值放 numbers。"
+                    if purpose == "summary" else
+                    "\n请只按上面的修复或分块指令输出，仍须遵守本次引用范围。"
                 ),
             }
         ]
@@ -117,13 +126,14 @@ class DeepSeek:
         )
         # UTF-8 bytes + documented image ceiling bound the requested workload conservatively.
         cap = (
-            len(content[0]["text"].encode()) * 0.30
+            (len(content[0]["text"].encode()) + len(SYSTEM.encode()) + 512) * 0.30
             + len(assets) * 1024 * 0.30
             + max_tokens * 1.2
         ) / 1e6
         for attempt in range(2):
             if self.spent + cap > self.budget:
                 raise BudgetError("evaluation budget reached")
+            reservation = self.reserve(cap) if self.reserve else None
             start = time.perf_counter()
             try:
                 with urllib.request.urlopen(request, timeout=90) as response:
@@ -135,6 +145,7 @@ class DeepSeek:
                 self.log(
                     dict(
                         purpose=purpose,
+                        reservation=reservation,
                         attempt=attempt + 1,
                         refs=list(refs),
                         images=list(assets),
@@ -158,6 +169,7 @@ class DeepSeek:
                 self.log(
                     dict(
                         purpose=purpose,
+                        reservation=reservation,
                         attempt=attempt + 1,
                         refs=list(refs),
                         images=list(assets),
@@ -313,7 +325,7 @@ def validate(result, refs):
     result["coverage"] = covered
     cited = citations({"evidence": result.get("summary_evidence")}, refs, path=("summary_evidence",))
     result["summary_resolved"] = cited
-    result["summary_risks"] = number_risks(result["conclusion"] + " " + result["summary"], cited)
+    result["summary_risks"] = number_risks(result["conclusion"] + "。 " + result["summary"], cited)
     return result
 
 
@@ -373,11 +385,15 @@ def analyze(call, metadata, refs, assets, *, chunk_chars=28000, events=None):
             raise
         events.append(dict(stage=purpose, **original_issue))
         path = original_issue["path"]
+        patch_rules = ""
+        if len(path) == 1 and path[0] in LIMITS and isinstance(original_issue["value"], list):
+            patch_rules = (f"\nreplacement 只放最多 {LIMITS[path[0]]} 个元素；合并重复判断，"
+                           "优先保留最重要且有引文的条目。不能把整份报告放进 replacement。")
         repaired = original
         try:
             repair = call(
                 purpose + "-repair", material, allowed, pictures,
-                prompt + "\n" + repair_message(original_issue, root=not path), ceiling,
+                prompt + "\n" + repair_message(original_issue, root=not path) + patch_rules, ceiling,
             )
             repaired = replace_field(original, path, repair) if path else repair
             return validator(deepcopy(repaired), allowed)
@@ -420,6 +436,59 @@ def analyze(call, metadata, refs, assets, *, chunk_chars=28000, events=None):
     prompt = (SUMMARY + "\n分类枚举 " + json.dumps(CATEGORIES, ensure_ascii=False)
               + "\n评分维度 " + json.dumps(WEIGHTS, ensure_ascii=False))
     result = checked("summary", material, selected, assets, prompt, 4000, validate)
+
+    def unsupported(current):
+        return [
+            dict(path=path, values=row["unverified_numbers"], citations=row.get("evidence", []))
+            for path, row in [(["summary"], current["summary_risks"]),
+                              *[(["claims", i], row) for i, row in enumerate(current["claims"])]]
+            if row["unverified_numbers"]
+        ]
+
+    absent = unsupported(result)
+    already_repaired = any(e["stage"].startswith("summary") for e in events)
+    if absent and not already_repaired:
+        fields = ("conclusion", "summary", "summary_evidence", "claims")
+        core_fields = {k: result[k] for k in fields}
+        core_fields["claims"] = [
+            {k: row[k] for k in ("text", "explanation", "qualification", "kind", "evidence")}
+            for row in result["claims"]
+        ]
+        repair_data = {
+            "bibliography": metadata, "original_core": core_fields, "content_issues": absent
+        }
+        events.append(dict(stage="summary", failure="content_risk", path=[], value=absent,
+                           reason="summary or claim has unverified quantities"))
+        try:
+            replacement = call(
+                "summary-repair", repair_data, selected, assets,
+                "仅修复核心内容。输出一个 JSON 对象，只含 conclusion、summary、summary_evidence、claims。"
+                "优先为同一事实选择真实的白名单证据。不能补单位、改主体、方向、期间或删除关键限定词。"
+                "没有支持的精确数字不要写成原文事实；保留原文有支持的核心观点。"
+                "summary_evidence 是引文编号数组；claims 中每项保留 text、explanation、qualification、kind、evidence，最多六项。"
+                "不要输出分类、关键词、评分、numbers 或任何其他字段。",
+                4000,
+            )
+            require(isinstance(replacement, dict) and set(replacement) == set(fields),
+                    (), replacement, "content repair must return only core fields")
+            # Convert validated derived numeric items back to their original selections.
+            raw = deepcopy(result)
+            raw["numbers"] = [
+                {"ref": row["ref"]} if row["column"] is None
+                else {"ref": row["ref"], "column": row["column"]}
+                for row in result["numbers"]
+            ]
+            updated = validate(dict(raw, **replacement), selected)
+            if len(unsupported(updated)) <= len(absent):
+                result = updated
+        except ContractError as exc:
+            events.append(dict(stage="summary-repair", failure="contract", **exc.issue))
+        except JSONError as exc:
+            events.append(dict(stage="summary-repair", failure="json", path=[],
+                               value=exc.raw, reason=str(exc)))
+        except (TransportError, BudgetError) as exc:
+            events.append(dict(stage="summary-repair", failure="budget" if isinstance(exc, BudgetError) else "transport",
+                               path=[], reason=str(exc)))
     core = [result["summary_risks"], *result["claims"]]
     groups = [(["summary"], result["summary_risks"])]
     groups.extend(([name, i], row) for name in ("claims", "risks", "figures") for i, row in enumerate(result[name]))

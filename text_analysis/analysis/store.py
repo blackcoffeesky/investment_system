@@ -21,6 +21,8 @@ def run(
     client,
     force=False,
     phase="formal",
+    chunk_chars=28000,
+    context=None,
 ):
     digest = metadata["sha256"]
     identity, refs, assets, warnings = build(
@@ -32,7 +34,8 @@ def run(
         version="research-reading-3",
         phase=phase,
         prompts=[SYSTEM, CANDIDATE, SUMMARY],
-        chunk_chars=28000,
+        chunk_chars=chunk_chars,
+        context=context,
         thinking="disabled",
         temperature=0,
     )
@@ -72,7 +75,9 @@ def run(
     )
     try:
         record["result"] = analyze(
-            client(record["calls"].append), metadata, refs, assets, events=record["diagnostics"]
+            client(record["calls"].append),
+            {k: metadata[k] for k in ("title", "org", "date", "category") if k in metadata},
+            refs, assets, chunk_chars=chunk_chars, events=record["diagnostics"]
         )
         if record["result"].get("reader_review"):
             record["status"] = "review"

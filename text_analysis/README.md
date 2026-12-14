@@ -53,3 +53,5 @@ python -m text_analysis.analysis --db review.sqlite export reading
 新版分析由模型选择正文 N 编号或表格 B 编号与原始列号，再由程序回填。源自图表的视觉读数仍需复核。新旧配置独立；重跑不会覆盖旧结果。第八阶段离线基线回放见 ANALYSIS_EVALUATION.md。
 
 运行状态分 complete（通过本轮严格契约）、review（待复核阅读结果）和 failed（失败）；非 complete 的 CLI 返回非零。分析仍不能自动证明复合判断的语义正确，质量验收单独人工核对。
+
+开发期可用 `python -m text_analysis.analysis.bench <隔离归档目录> cal` 校准，`freeze` 冻结后再执行 `formal`、`hold`、`fresh`。这个入口只用于本地固定样本，要求已有隔离 SQLite 和样本清单；真实 API 费按持久化流水累计。用 `python -m text_analysis.analysis.bench_report <隔离归档目录>` 离线生成对照表，不发送请求。

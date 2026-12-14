@@ -10,26 +10,26 @@ _AMOUNT = rf"[+\-−－＋]?(?:{_GROUPED}|{_DECIMAL}+)(?:[.．]{_DECIMAL}+)?"
 _UNITS = {
     "%": "%", "％": "%", "pct": "百分点", "pp": "百分点", "ppts": "百分点",
     "百分点": "百分点", "个百分点": "百分点", "bp": "bp", "bps": "bp", "基点": "bp",
-    "x": "倍", "倍": "倍", "亿元": "亿元", "万元": "万元", "千元": "千元",
+    "x": "倍", "倍": "倍", "万亿元": "万亿元", "亿元": "亿元", "万元": "万元", "千元": "千元",
     "元/股": "元/股", "元": "元", "亿美元": "亿美元", "万美元": "万美元",
     "美元": "美元", "港元": "港元", "亿股": "亿股", "万股": "万股",
-    "股": "股", "亿": "亿", "万": "万", "万吨": "万吨", "吨": "吨",
+    "股": "股", "亿": "亿", "万": "万", "万亿": "万亿", "万吨": "万吨", "吨": "吨",
     "万台": "万台", "台": "台", "万人": "万人", "亿人": "亿人",
     "人": "人", "个月": "个月", "年": "年", "天": "天", "成": "成",
 }
 _UNIT = "|".join(re.escape(x) for x in sorted(_UNITS, key=len, reverse=True))
 _VALUE = re.compile(
-    rf"(?<![A-Za-z0-9０-９./．])(?P<a>{_AMOUNT})(?:[ \t]*(?P<u>{_UNIT}))?"
+    rf"(?<![A-Za-z0-9０-９.．])(?P<a>{_AMOUNT})(?:[ \t]*(?P<u>{_UNIT}))?"
     rf"(?:[ \t]*(?:[-−－‐‑–—~～至到])[ \t]*(?P<b>{_AMOUNT})"
     rf"(?:[ \t]*(?P<v>{_UNIT}))?)?(?![A-Za-z0-9０-９.．])",
     re.I,
 )
 _CONTEXT = re.compile(
     r"(?P<date>(?<!\d)(?:19|20)\d{2}(?:[-/.]\d{1,2}[-/.]\d{1,2}"
-    r"|年\d{1,2}月(?:\d{1,2}[日号])?)(?!\d))"
+    r"|[ \t]*年[ \t]*\d{1,2}[ \t]*月(?:[ \t]*\d{1,2}[ \t]*[日号])?)(?!\d))"
     r"|(?P<code>(?<!\d)\d{6}\.(?:SH|SZ|BJ|SS|HK)\b|(?:代码|证券代码)\s*[:：]?\s*\d{6}(?!\d))"
     r"|(?P<section>第[0-9一二三四五六七八九十]+[章节条项]|(?<![\w%])/0?\d{1,2}(?!\d))"
-    r"|(?P<period>(?<![A-Za-z0-9])(?:19|20)\d{2}(?:[AE]|[QH][1-4]|年(?:度)?)?(?![A-Za-z0-9.]))",
+    r"|(?P<period>(?<![A-Za-z0-9])(?:19|20)\d{2}(?:[AE]|[QH][1-4]|[ \t]*年(?:度)?)?(?![A-Za-z0-9.]))",
     re.I,
 )
 _APPROXIMATE = re.compile(r"(?:超(?:过)?|近|约|不足|逾)?[一二三四五六七八九十]成")
@@ -63,7 +63,11 @@ def mentions(text):
                 # A following range connector alone remains ambiguous but is kept.
                 continue
         raw = hit.group()
-        normalized = re.sub(r"年(?:度)?$", "", _text(raw).upper()) if kind == "period" else _text(raw).upper()
+        normalized = (
+            re.sub(r"[ \t]*年(?:度)?$", "", _text(raw).upper()) if kind == "period"
+            else re.sub(r"[ \t]+", "", _text(raw).upper()) if kind == "date"
+            else _text(raw).upper()
+        )
         spans.append(hit.span())
         found.append(dict(raw=raw, start=hit.start(), end=hit.end(), kind=kind,
                           normalized=normalized, unit=None, risk="context"))

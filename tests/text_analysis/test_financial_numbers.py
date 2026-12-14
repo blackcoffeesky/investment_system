@@ -54,3 +54,10 @@ def test_only_supplied_numeric_id_and_same_limits():
             validate(_summary([bad]), refs)
     with TestCase().assertRaises(ValueError):
         validate(_summary([{"ref":"N001"}] * (LIMITS["numbers"] + 1)), refs)
+
+
+def test_pdf_whitespace_years_and_listed_values_keep_identity():
+    refs = [{"text": "2025 年末报告比较2024 年；增速 2%/4%，规模1.2 万亿元。"}]
+    assert not number_risks("2025年与2024年比较，增速2%及4%，规模1.2万亿元。", refs)["review"]
+    assert number_risks("2026年增速4%", refs)["review"]
+    assert mentions("规模1.2 万亿元")[0]["unit"] == "万亿元"
