@@ -6,13 +6,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import re
 import sqlite3
-from typing import Any, Callable, Iterable, Mapping, TypeVar
+from typing import Any, Callable, Iterable, Literal, Mapping, TypeVar
 
 import pandas as pd
 
 from datahub import DB_PATH
 
 BUSINESS_TARGET = "business"
+WriteMode = Literal["preview", "commit", "daily", "backfill"]
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,8 @@ class Dataset:
     write_table: Callable[[sqlite3.Connection, str, pd.DataFrame], int] | None = None
     # Updates metadata for tables written through write_table in the intake transaction.
     finish_intake: Callable[[sqlite3.Connection, tuple[str, ...]], None] | None = None
+    # A comparator may be used by intake, daily or backfill independently.
+    difference_modes: tuple[WriteMode, ...] = ("preview", "commit")
 
 
 @dataclass(frozen=True)
@@ -227,9 +230,12 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
                 or (entry.inputs and not all(callable(handler) for handler in handlers))
                 or (not entry.inputs and any(handler is not None for handler in (*handlers, entry.differences)))):
             raise ValueError(f"数据集 {entry.id} 的输入种类声明无效")
+        if set(entry.difference_modes) - {"preview", "commit", "daily", "backfill"}:
+            raise ValueError(f"数据集 {entry.id} 的差异处理模式无效")
+        if entry.differences is not None and not callable(entry.differences):
+            raise ValueError(f"数据集 {entry.id} 的差异规则不可调用")
         if entry.intake is not None and (
             not entry.intake.inputs or set(entry.intake.inputs) - set(entry.inputs)
-            or not callable(entry.differences)
             or (entry.write_table is not None and not callable(entry.finish_intake))
         ):
             raise ValueError(f"数据集 {entry.id} 的独立导入声明无效")

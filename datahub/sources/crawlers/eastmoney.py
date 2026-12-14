@@ -86,29 +86,35 @@ def _publish_original(db: Path, name: str, data: bytes) -> None:
 
 def differences(con: sqlite3.Connection | None,
                 frames: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
-    if con is None:
-        return frames
-    if not con.execute("SELECT 1 FROM sqlite_master WHERE name='report_original'").fetchone():
-        return frames
-    changes = frames.copy()
     originals = frames["report_original"]
-    if not originals.empty:
-        digest, path, size, _, origins = tuple(originals.iloc[0])
-        previous = con.execute("SELECT relative_path, size_bytes, published_date, origins "
-                               "FROM report_original WHERE sha256=?", (digest,)).fetchone()
+    if originals.empty or con is None:
+        return frames
+    exists = con.execute("SELECT 1 FROM sqlite_master WHERE name='report_original'").fetchone()
+    grouped: dict = {}
+    for digest, path, size, _, source_json in originals.itertuples(index=False, name=None):
+        entries = grouped[digest][2] if digest in grouped else []
+        entries.extend(json.loads(source_json))
+        grouped[digest] = (path, size, entries)
+    rows = []
+    for digest, (path, size, candidates) in grouped.items():
+        previous = (con.execute("SELECT relative_path, size_bytes, published_date, origins "
+                                "FROM report_original WHERE sha256=?", (digest,)).fetchone()
+                    if exists else None)
         combined = {(row["source"], row["info_code"]): row
                     for row in json.loads(previous[3])} if previous else {}
-        for row in json.loads(origins):
+        # Sorting is stable: successive nonempty fields of the same origin win.
+        for row in sorted(candidates, key=lambda entry: (entry["source"], entry["info_code"])):
             key = row["source"], row["info_code"]
             combined[key] = {**row, **combined.get(key, {}),
                              **{field: value for field, value in row.items() if value}}
         entries = [combined[key] for key in sorted(combined)]
-        date = min((row["date"] for row in entries if row["date"]), default=None)
-        encoded = json.dumps(entries, ensure_ascii=False)
-        values = (path, size, date, encoded)
-        changes["report_original"] = (originals.iloc[:0] if previous and tuple(previous) == values
-                                      else pd.DataFrame([(digest, *values)], columns=REPORT_COLUMNS["report_original"]))
-    return changes
+        day = min((row["date"] for row in entries if row["date"]), default=None)
+        values = (path, size, day, json.dumps(entries, ensure_ascii=False))
+        if previous is None or tuple(previous) != values:
+            rows.append((digest, *values))
+    return {**frames, "report_original": (
+        pd.DataFrame(rows, columns=REPORT_COLUMNS["report_original"]) if rows else originals.iloc[:0]
+    )}
 
 
 DATASET = Dataset("research", (BUSINESS_TARGET,), REPORT_TABLES, validate=lambda frames: frames,
@@ -235,29 +241,13 @@ def fetch(start: str, end: str, table: str, *, info_code: str | None = None,
 
 
 def _write_original_batch(con: sqlite3.Connection, table: str, batch: pd.DataFrame) -> int:
-    count = 0
-    merged = {}
-    for digest, name, size, day, origins in batch.itertuples(index=False, name=None):
-        entries = json.loads(merged[digest][4]) if digest in merged else []
-        entries.extend(json.loads(origins))
-        entries.sort(key=lambda entry: (entry["source"], entry["info_code"]))
-        day = min((entry["date"] for entry in entries if entry["date"]), default=None)
-        merged[digest] = (digest, name, size, day, json.dumps(entries, ensure_ascii=False))
-    for row in merged.values():
-        frames = {"report_original": pd.DataFrame([row], columns=REPORT_COLUMNS["report_original"])}
-        changes = differences(con, frames)
-        if not changes[table].empty:
-            count += write_reports(con, changes, refresh=False).get(table, 0)
-    if count:
-        from datahub.core.metadata_maintenance import update_report_metadata
-
-        update_report_metadata(con)
-    return count
+    return write_reports(con, {table: batch}).get(table, 0)
 
 
 ORIGINAL_DATASET = Dataset("report_original", (BUSINESS_TARGET,), ("report_original",),
                            validate=lambda frame: frame, inputs=("standard",),
-                           write_table=_write_original_batch)
+                           write_table=_write_original_batch, differences=differences,
+                           difference_modes=("daily",))
 
 
 DECLARATIONS = ((ORIGINAL_DATASET, Source("eastmoney_research", ORIGINAL_DATASET.id, "web",

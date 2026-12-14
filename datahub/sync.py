@@ -345,7 +345,12 @@ def run(start: str | None = None, end: str | None = None,
             _apply_note(con, source, schedule, tables)
             con.commit()
             partial = _still_behind(con, tables, today)
-            msg = "仍未覆盖：" + "、".join(partial) if partial else ""
+            confirmed_no_changes = (
+                execution.parsed_rows > 0 and pipeline.compares(dataset, "daily")
+                and all(frame.empty for frame in execution.changes.values())
+            )
+            msg = ("仍未覆盖：" + "、".join(partial) if partial
+                   else "完整响应，差异确认无变化" if confirmed_no_changes else "")
             if len(tables) > 1:
                 msg = f"拆分为 {len(tables)} 表；" + (msg or "全部覆盖")
             count = sum(committed.values())
@@ -354,7 +359,7 @@ def run(start: str | None = None, end: str | None = None,
                             "committed": committed, "msg": msg, "tables": tables,
                             "triggered_by": triggered, "partial": partial, "_called": True,
                             **notices,
-                            "window_complete": not partial and any(not frame.empty for frame in execution.changes.values())})
+                            "window_complete": not partial and execution.parsed_rows > 0})
         except Exception as e:  # noqa: BLE001
             from datahub.sources.retry import classify_error
 
@@ -435,8 +440,6 @@ def backfill(table: str, *, chunk_calls: int = 10, registry: Registry | None = N
     writer = dataset.write_table
     assert fetch is not None and writer is not None
 
-    from datahub.pipeline import Input, prepare
-
     path = active_registry.targets[BUSINESS_TARGET]
     with bind_database(path):
         con = connect() if registry is None else connect(path)
@@ -448,12 +451,15 @@ def backfill(table: str, *, chunk_calls: int = 10, registry: Registry | None = N
     def flush(df: pd.DataFrame) -> None:
         if not isinstance(df, pd.DataFrame) or df.empty:
             return
-        _, frames = prepare(dataset, Input("standard", df))
+        _, frames = pipeline.prepare(dataset, pipeline.Input("standard", df))
         # **一批 = 一个事务**：数据 + `sync_log` 一次提交（中断后"跑到哪了"是准的）；
         # metadata 的起止日/行数是**独立单元**，失败只 warn，不回滚已落库的数据。
         try:
-            con.execute("BEGIN")
-            n = writer(con, table, frames[table])
+            compare = pipeline.compares(dataset, "backfill")
+            con.execute("BEGIN IMMEDIATE" if compare else "BEGIN")
+            changes = pipeline.select_changes(dataset, con, frames, mode="backfill")
+            rows = changes[table]
+            n = 0 if compare and rows.empty else writer(con, table, rows)
             _mark_synced(con, table, commit=False)
             con.commit()              # **一批 = 一个事务**；提交成功了才计数
         except Exception:  # noqa: BLE001
@@ -487,7 +493,7 @@ def backfill(table: str, *, chunk_calls: int = 10, registry: Registry | None = N
             # 把已经落库的部分留下，重跑时按来源规则选择数据。
             print(f"  {table}：{exc}")
             print(f"  {table}：今日额度用完，本次已落库 {written[0]} 行；明天续跑")
-        if not written[0]:
+        if not chunks[0] or (not written[0] and not pipeline.compares(dataset, "backfill")):
             print(f"  {table}：这次没有可抓的（库里已齐 / 上游无数据 / 额度用完）")
             return {"table": table, "rows": 0, "chunks": 0}
         _apply_note(con, source, schedule, [table])

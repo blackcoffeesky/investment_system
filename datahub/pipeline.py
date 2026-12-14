@@ -9,7 +9,7 @@ from typing import Any, Literal
 import pandas as pd
 
 from datahub.core.conn import connect
-from datahub.registration import Dataset, Parser
+from datahub.registration import Dataset, Parser, WriteMode
 
 
 class IntakeError(ValueError):
@@ -89,6 +89,25 @@ def prepare(dataset: Dataset, request: Input) -> tuple[
     return data, frames
 
 
+def compares(dataset: Dataset, mode: WriteMode) -> bool:
+    return dataset.differences is not None and mode in dataset.difference_modes
+
+
+def select_changes(dataset: Dataset, con: sqlite3.Connection | None,
+                   frames: dict[str, pd.DataFrame], *, mode: WriteMode) -> dict[str, pd.DataFrame]:
+    """A read-only comparison in the caller's transaction, or return all input."""
+    rule = dataset.differences
+    if rule is None or mode not in dataset.difference_modes:
+        return frames
+    tables = set(frames)
+    changes = rule(con, frames)
+    if not isinstance(changes, dict) or set(changes) != tables or any(
+        not isinstance(frame, pd.DataFrame) for frame in changes.values()
+    ):
+        raise ValueError("差异结果必须保留所有候选目标表并返回 DataFrame")
+    return changes
+
+
 def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input, *,
             mode: Literal["preview", "commit", "daily"]) -> Execution:
     """Execute a validated request against a bound path or an idle connection.
@@ -102,12 +121,12 @@ def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input,
     if isinstance(target, sqlite3.Connection) and target.in_transaction:
         raise IntakeError("validate", "处理流程需要空闲的数据库连接")
 
-    writer, differences = dataset.write_table, dataset.differences
+    writer = dataset.write_table
     if mode == "daily":
         if writer is None:
             raise IntakeError("validate", "日更需要逐表 writer")
-    elif differences is None:
-        raise IntakeError("validate", "独立导入需要差异计算规则")
+    elif dataset.intake is None:
+        raise IntakeError("validate", "未声明独立导入，不能预览或提交差异")
     elif mode == "commit" and (
         (writer is not None and dataset.finish_intake is None)
         or (writer is None and dataset.write is None)
@@ -118,31 +137,42 @@ def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input,
     committed: dict[str, int] = {}
     try:
         if mode == "preview" and isinstance(target, Path) and not target.exists():
-            assert differences is not None
-            return Execution(data, differences(None, frames), committed)
+            return Execution(data, select_changes(dataset, None, frames, mode=mode), committed)
         connection = (closing(connect(target, readonly=mode == "preview"))
                       if isinstance(target, Path) else nullcontext(target))
         with connection as con:
             if mode == "preview":
-                assert differences is not None
-                return Execution(data, differences(con, frames), committed)
+                if isinstance(target, sqlite3.Connection):
+                    previous = int(con.execute("PRAGMA query_only").fetchone()[0])
+                    con.execute("PRAGMA query_only=ON")
+                    try:
+                        changes = select_changes(dataset, con, frames, mode=mode)
+                    finally:
+                        con.execute(f"PRAGMA query_only={previous}")
+                else:
+                    changes = select_changes(dataset, con, frames, mode=mode)
+                return Execution(data, changes, committed)
             if mode == "daily":
                 assert writer is not None
+                changes = {}
+                compare = compares(dataset, mode)
                 for table in dataset.tables:
-                    con.execute("BEGIN")
+                    con.execute("BEGIN IMMEDIATE" if compare else "BEGIN")
                     try:
-                        count = writer(con, table, frames[table])
+                        selected = select_changes(dataset, con, {table: frames[table]}, mode=mode)
+                        rows = selected[table]
+                        count = 0 if compare and rows.empty else writer(con, table, rows)
                         con.commit()
                     except Exception:
                         con.rollback()
                         raise
                     committed[table] = count
-                return Execution(data, frames, committed)
-            assert differences is not None
+                    changes[table] = rows
+                return Execution(data, changes, committed)
             # Acquire the write lock before comparing against current rows.
             con.execute("BEGIN IMMEDIATE")
             try:
-                changes = differences(con, frames)
+                changes = select_changes(dataset, con, frames, mode=mode)
                 counts: dict[str, int] = {}
                 if any(not rows.empty for rows in changes.values()):
                     if writer is not None:
