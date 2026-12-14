@@ -33,7 +33,7 @@ class Store:
         assert digest == "a" * 64 and kw["parser_version"] == "1"
         return self.doc
 
-    def image(self, evidence_id, *, content=False):
+    def image(self, evidence_id, *, content=False) -> dict:
         raise ValueError("hash mismatch")
 
 
