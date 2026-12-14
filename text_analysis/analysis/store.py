@@ -29,7 +29,7 @@ def run(
     cfg = dict(
         mode=mode,
         image_limit=image_limit,
-        version="research-reading-1",
+        version="research-reading-2",
         phase=phase,
         prompts=[SYSTEM, CANDIDATE, SUMMARY],
         chunk_chars=28000,

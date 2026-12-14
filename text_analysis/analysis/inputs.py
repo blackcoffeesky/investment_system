@@ -27,7 +27,8 @@ def build(store, digest, *, version, mode="C", image_limit=3):
         for b in blocks:
             location = dict(identity, page=page["page_number"], order=b["order"])
             if b["type"] in {"heading", "paragraph", "list", "caption", "sidebar"}:
-                s = b.get("text", "").strip()
+                original = b.get("text", "")
+                s = original.strip()
                 if (
                     not s
                     or re.fullmatch(r"[/\d\s.]+", s)
@@ -39,7 +40,7 @@ def build(store, digest, *, version, mode="C", image_limit=3):
                     continue
                 counts["T"] += 1
                 refs[f"T{counts['T']:03}"] = dict(
-                    location, text=s, review=b.get("status") == "review"
+                    location, text=original, review=b.get("status") == "review"
                 )
             if mode != "A" and b["type"] == "table":
                 grouped = defaultdict(list)

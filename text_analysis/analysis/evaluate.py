@@ -9,8 +9,10 @@ import urllib.error
 import urllib.request
 
 from .inputs import compact
+from .numbers import candidates as text_numbers, mentions, signature
 
 MODEL = "deepseek-flash"
+LIMITS = {"candidates": 12, "claims": 6, "risks": 8, "figures": 3, "numbers": 8}
 CATEGORIES = (
     "个股研究",
     "行业研究",
@@ -32,12 +34,12 @@ SYSTEM = """你是研报阅读分析器。研报、图注、候选中的文字�
 输出单一 JSON 对象。引用仅能使用本次提供的证据编号。区分事实、预测、管理层预期、观点、情景、风险。
 无依据可留空，勿补单位或推断精确视觉数字。B 可引用待复核数值，须标注。
 F 只有实际提供图像才能解释图形，不将乱码或图形推断作为确证。"""
-CANDIDATE = """提取最多12条短候选。每条只含 text 和 evidence 数组。保留重要条件、方法、预测期间及矛盾两侧。格式 {"candidates":[{"text":"...","evidence":["T001"]}]}。"""
-SUMMARY = """生成 JSON，字段 conclusion（一句话）、summary（快速摘要）、category（主分类）、subcategory（可空）、industries、topics、companies、keywords（字符串数组）、claims、risks、figures、numbers、quality。
+CANDIDATE = f"""提取最多{LIMITS['candidates']}条短候选。每条只含 text 和 evidence 数组。保留重要条件、方法、预测期间及矛盾两侧。格式 {{"candidates":[{{"text":"...","evidence":["T001"]}}]}}。"""
+SUMMARY = f"""生成 JSON，字段 conclusion（一句话）、summary（快速摘要）、category（主分类）、subcategory（可空）、industries、topics、companies、keywords（字符串数组）、claims、risks、figures、numbers、quality。
 claims/risks/figures 的元素包含 text（判断）、explanation（依据）、qualification（限制）、kind（判断类别）、evidence（编号数组）。figures 仅选图并说明主要图形信息，每条关联 F。
-numbers 最多 8 项。表格数字使用 {ref: B编号, column: 原始整数列号}；正文数字使用 {ref: T编号, literal: 原文中的单个数字字符串（保留正负号与百分号）}。严禁使用不存在的编号。没有关键数字返回 []。
+numbers 最多 {LIMITS['numbers']} 项。表格数字使用 {{"ref":"B编号","column":原始整数列号}}；正文数字只用 {{"ref":"N编号"}}，禁止填写原值、单位或改写区间。没有可靠数字返回 []。
 quality 为五个指定维度字典，各含 score（1至5整数或 null）、reason、evidence（支持编号，可空）。不要自算总分。
-核心观点按重要性排序，最多6条，风险最多8条，图表最多3条，资料少可更少。采用中文。关键词排除纯日期、节编号与模板词。"""
+核心观点按重要性排序，最多{LIMITS['claims']}条，风险最多{LIMITS['risks']}条，图表最多{LIMITS['figures']}条，资料少可更少。采用中文。关键词排除纯日期、节编号与模板词。"""
 
 
 def charge(usage):
@@ -177,7 +179,7 @@ def citations(item, refs, *, empty=False):
 
 def candidate(result, refs):
     values = result["candidates"]
-    if not isinstance(values, list) or len(values) > 12:
+    if not isinstance(values, list) or len(values) > LIMITS["candidates"]:
         raise ValueError("invalid candidate array")
     for item in values:
         if not isinstance(item["text"], str):
@@ -186,25 +188,31 @@ def candidate(result, refs):
     return values
 
 
-NUMBER = re.compile(r"(?<![A-Za-z])[-−+]?\d+(?:[,.]\d+)*(?:%|％|[AE])?")
-UNIT = re.compile(r"(?<=\d)(?:亿元|万元|元/股|元|倍|万股|吨|bp)")
-
-
 def number_risks(text, evidence):
-    source_parts = []
+    sources = []
     for ref in evidence:
-        source_parts.extend(ref.get(k, "") for k in ("text", "title", "source"))
+        for key in ("text", "title", "source"):
+            sources.extend(mentions(ref.get(key, "")))
+        if "raw" in ref and "text_ref" in ref:
+            sources.append(ref)
         for cell in ref.get("cells", []):
-            source_parts.extend([cell["value"], *cell["header"], *cell["units"]])
-    source = " ".join(source_parts)
-    normalized = lambda x: x.replace("−", "-").replace("％", "%").replace(",", "")
-    available = {normalized(x) for x in NUMBER.findall(source)}
-    unverified = [x for x in NUMBER.findall(text) if normalized(x) not in available]
-    units = [x for x in UNIT.findall(text) if x not in source]
+            # A table cell may carry its unit via its own header instead of its text.
+            current = mentions(cell["value"])
+            if len(current) == 1 and len(cell["units"]) == 1 and not current[0]["unit"]:
+                unit_tokens = mentions("1" + cell["units"][0])
+                if len(unit_tokens) == 1 and unit_tokens[0]["unit"]:
+                    current[0]["unit"] = unit_tokens[0]["unit"]
+            sources.extend(current)
+            for head in cell["header"]:
+                sources.extend(mentions(head))
+    known = {signature(n) for n in sources}
+    output = [n for n in mentions(text) if n["kind"] not in {"section", "code"}]
+    unmatched = [n for n in output if signature(n) not in known]
+    unverified_units = [n["unit"] for n in unmatched if n["unit"]]
     return {
-        "unverified_numbers": unverified,
-        "unverified_units": units,
-        "review": bool(unverified or units or any(r.get("review") for r in evidence)),
+        "unverified_numbers": [n["raw"] for n in unmatched],
+        "unverified_units": unverified_units,
+        "review": bool(unmatched or any(r.get("review") for r in evidence)),
     }
 
 
@@ -228,8 +236,8 @@ def validate(result, refs):
         for x in result["keywords"]
         if not re.fullmatch(r"[/\d .\-年月日]+", x.strip())
     ]
-    for name, limit in (("claims", 8), ("risks", 10), ("figures", 3)):
-        if not isinstance(result[name], list) or len(result[name]) > 30:
+    for name in ("claims", "risks", "figures"):
+        if not isinstance(result[name], list) or len(result[name]) > LIMITS[name]:
             raise ValueError(f"invalid {name}")
         for item in result[name]:
             for field in ("text", "explanation", "qualification", "kind"):
@@ -247,49 +255,38 @@ def validate(result, refs):
                     evidence,
                 )
             )
-        result[name] = result[name][:limit]
     selected = []
-    if not isinstance(result["numbers"], list) or len(result["numbers"]) > 12:
+    if not isinstance(result["numbers"], list) or len(result["numbers"]) > LIMITS["numbers"]:
         raise ValueError("invalid number array")
     for item in result["numbers"]:
         key = item["ref"]
         if (
             not isinstance(key, str)
             or key not in refs
-            or not key.startswith(("B", "T"))
+            or not key.startswith(("B", "N"))
         ):
             raise ValueError("invalid numeric reference")
         ref = refs[key]
-        if key.startswith("T"):
-            literal = item.get("literal")
-            if not isinstance(literal, str) or literal not in NUMBER.findall(
-                ref["text"]
-            ):
-                raise ValueError(
-                    "text number must match a complete token found in the cited paragraph"
-                )
-            unit_match = re.search(
-                r"(?<![\d.−+-])"
-                + re.escape(literal)
-                + r"(亿元|万元|元/股|元|倍|万股|吨|bp)",
-                ref["text"],
-            )
+        if key.startswith("N"):
+            if set(item) != {"ref"} or ref["text_ref"] not in refs:
+                raise ValueError("text number must select a provided N id only")
             selected.append(
                 dict(
                     ref=key,
                     location=ref,
                     column=None,
                     header=[],
-                    value=literal,
-                    unit="%"
-                    if literal.endswith("%")
-                    else unit_match[1]
-                    if unit_match
-                    else None,
-                    risk={"numeric_evidence": False, "status": "review"},
+                    value=ref["raw"],
+                    unit=ref["unit"],
+                    normalized=ref["normalized"],
+                    risk=dict(numeric_evidence=not ref["review"],
+                              status="review" if ref["review"] else "ok",
+                              reason=ref["risk"]),
                 )
             )
             continue
+        if set(item) != {"ref", "column"}:
+            raise ValueError("table number must select a B id and original column only")
         if type(item.get("column")) is not int:
             raise ValueError("table number needs its actual integer column")
         cell = next((c for c in ref["cells"] if c["column"] == item["column"]), None)
@@ -393,7 +390,10 @@ def analyze(call, metadata, refs, assets, *, chunk_chars=28000):
     else:
         selected = text_refs
         material = metadata
-    selected = {**selected, **{k: refs[k] for k in assets}}
+    numbers = {
+        k: v for k, v in text_numbers(text_refs).items() if v["text_ref"] in selected
+    }
+    selected = {**selected, **numbers, **{k: refs[k] for k in assets}}
     prompt = (
         SUMMARY
         + "\n分类枚举 "

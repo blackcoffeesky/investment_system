@@ -49,3 +49,5 @@ python -m text_analysis.analysis --db review.sqlite export reading
 ~~~
 
 打开 reading/index.html 使用筛选与阅读。相同配置默认复用成功结果，使用 --force 会新建运行。失败保留错误及调用历史，可重新运行。冻结配置和真实评测范围见 ANALYSIS_EVALUATION.md 和任务验收归档。
+
+新版分析由模型选择正文 N 编号或表格 B 编号与原始列号，再由程序回填。源自图表的视觉读数仍需复核。新旧配置独立；重跑不会覆盖旧结果。第八阶段离线基线回放见 ANALYSIS_EVALUATION.md。
