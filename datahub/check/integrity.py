@@ -10,10 +10,12 @@ import pandas as pd
 
 from datahub.core.conn import connect, connection
 from datahub.core.schema import EAV_TABLES, REPORT_TABLES
+from datahub.registration import load_registry
 from datahub.check.acknowledgements import _confirmed_dates, unacked
 from datahub.check.coverage import (
     SPARSE_MAX_AGE,
     SPARSE_MAX_AGE_DEFAULT,
+    snapshot_tables,
     _announce_frozen,
     _as_now,
     _frozen_tables,
@@ -279,6 +281,8 @@ def find_gaps(table: str, *, lookback: int | None = None,
 
         # ---- SPARSE / eav：没有"周期"概念，只报"最久多久没更新" ----
         if kind == "eav" or freq == "SPARSE":
+            if freq == "SPARSE" and table in snapshot_tables(load_registry()):
+                return out  # Observation health is checked against sync_log, not business changes.
             age_limit = int(max_age_days if max_age_days is not None
                             else SPARSE_MAX_AGE.get(table, SPARSE_MAX_AGE_DEFAULT))
             if latest_any is not None and (

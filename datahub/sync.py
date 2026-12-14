@@ -66,6 +66,8 @@ def _source_due(con: sqlite3.Connection, schedule: SyncPlan, tables: list[str],
     - `triggered_by` 列出需要抓取的表。由事件间隔触发时可以为空。
     - `why` 记录已覆盖的日期或事件间隔，包括间隔已到期的情形。
     """
+    if schedule.freshness_from_sync:
+        return True, list(tables), ""
     triggered: list[str] = []
     covered: list[tuple[str, object, object]] = []
     oldest_sparse: pd.Timestamp | None = None
@@ -150,9 +152,10 @@ def _still_behind(con: sqlite3.Connection, tables: list[str],
     return behind
 
 
-def _mark_synced(con: sqlite3.Connection, table: str, *, commit: bool = True) -> None:
+def _mark_synced(con: sqlite3.Connection, table: str, *, commit: bool = True,
+                 at: str | None = None) -> None:
     con.execute("INSERT INTO sync_log(name, last_at) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET last_at=excluded.last_at",
-                (table, pd.Timestamp.now().isoformat(timespec="seconds")))
+                (table, at if at is not None else pd.Timestamp.now().isoformat(timespec="seconds")))
     if commit:
         con.commit()
 
@@ -245,8 +248,12 @@ def run(start: str | None = None, end: str | None = None,
     with bind_database(path):
         con = None if dry_run else (connect() if registry is None else connect(path))
     if con is not None:
-        con.executescript(DATA_DDL)
-        write.ensure_tables(con, sorted({table for _, dataset, _ in picked for table in dataset.tables}))
+        try:
+            con.executescript(DATA_DDL)
+            write.ensure_tables(con, sorted({table for _, dataset, _ in picked for table in dataset.tables}))
+        except Exception:
+            con.close()
+            raise
 
     results = []
     today = (pd.Timestamp(today).normalize() if today
@@ -341,7 +348,11 @@ def run(start: str | None = None, end: str | None = None,
             committed.update(execution.committed)
             stage = "sync"
             for table in tables:
-                _mark_synced(con, table, commit=False)
+                if schedule.freshness_from_sync:
+                    _mark_synced(con, table, commit=False,
+                                 at=pd.Timestamp.now(tz="Asia/Shanghai").isoformat(timespec="seconds"))
+                else:
+                    _mark_synced(con, table, commit=False)
             _apply_note(con, source, schedule, tables)
             con.commit()
             partial = _still_behind(con, tables, today)

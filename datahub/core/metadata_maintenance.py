@@ -12,6 +12,7 @@ INFRA_TABLES = ("metadata", "missing", "sync_log", "sqlite_sequence")
 # 自动建表时的元信息提示（不写的话会按日频猜测，过期判断会误报）
 FREQ_HINT = {
     "stock_daily": ("D", "CN", 0),
+    "stock_consensus": ("SPARSE", "NONE", 1),  # Health uses complete-fetch sync time.
     "retail_sales_mom": ("M", "NONE", 15),
     "world_tension": ("D", "US", 0),
     # lag 20：WGC 月报 10 月数据 11-16 就能拿到；

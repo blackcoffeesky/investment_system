@@ -95,6 +95,35 @@ def _period_end(freq: str, today: pd.Timestamp) -> pd.Timestamp | None:
     return None
 
 
+def snapshot_tables(registry: Registry) -> set[str]:
+    """Sources whose coverage advances on a successful observation, even with no changes."""
+    return {table for _, ds, plan in registry.scheduled_sources()
+            if plan.enabled and plan.freshness_from_sync for table in ds.tables}
+
+
+def _sync_times(con) -> dict[str, str]:
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_log'").fetchone():
+        return {}
+    return {name: stamp for name, stamp in con.execute("SELECT name,last_at FROM sync_log") if stamp}
+
+
+def _sync_health(name, stamp, now: pd.Timestamp, lag: int) -> dict:
+    actual = ""
+    if stamp:
+        ts = pd.Timestamp(stamp)
+        local = ts.tz_convert("Asia/Shanghai") if ts.tzinfo else ts
+        if local.date() <= now.date():
+            actual = local.date().isoformat()
+    expected = now.date().isoformat()
+    behind = (now.date() - pd.Timestamp(actual).date()).days if actual else 0
+    stale = not actual or behind > 0
+    overdue = not actual or behind > lag
+    text = (f"{name} 尚无完整快照成功记录" if not actual else
+            f"{name} 最近完整快照成功日 {actual}，落后 {behind} 天" if stale else "")
+    return dict(actual=actual, expect=expected, synced_at=stamp, days_behind=behind,
+                stale=stale, overdue=overdue, text=text)
+
+
 def freshness(tables=None, *, today: str | pd.Timestamp | None = None,
               path: Path | None = None) -> list[dict]:
     """每张表一行：**是否过期（stale）** 与 **是否超出宽限（overdue）**。
@@ -121,6 +150,7 @@ def freshness(tables=None, *, today: str | pd.Timestamp | None = None,
     con = connect(path, timeout=5.0, readonly=True)
     try:
         meta = pd.read_sql("SELECT name, freq, lag_days, end_date, kind FROM metadata", con)
+        sync_times = _sync_times(con)
     finally:
         con.close()
     if meta is None or not len(meta):
@@ -129,7 +159,9 @@ def freshness(tables=None, *, today: str | pd.Timestamp | None = None,
     idx = meta.set_index("name")
     names = list(tables) if tables is not None else [str(n) for n in idx.index]
 
-    frozen = _frozen_tables()
+    registry = load_registry()
+    snapshots = snapshot_tables(registry)
+    frozen = _frozen_tables(registry)
     skipped_frozen: list[str] = []
     out: list[dict] = []
     for t in names:
@@ -150,6 +182,10 @@ def freshness(tables=None, *, today: str | pd.Timestamp | None = None,
         row = idx.loc[t]
         freq = _txt(row.get("freq")) or "D"
         lag = _int(row.get("lag_days"))
+        if t in snapshots:
+            health = _sync_health(t, sync_times.get(t), _as_now(today).tz_convert("Asia/Shanghai"), lag)
+            out.append(dict(table=t, freq=freq, lag_days=lag, **health))
+            continue
         expect = _period_end(freq, now)
         if expect is None:                      # W / SPARSE：有意不判
             continue
@@ -227,6 +263,7 @@ def data_health(today: "str | pd.Timestamp | None" = None,
     try:
         meta = pd.read_sql(
             "SELECT name, freq, lag_days, end_date, kind FROM metadata", con)
+        sync_times = _sync_times(con)
     finally:
         con.close()
     raw_now = _as_now(today)               # 带时区、**保留时刻**（收盘边界要用）
@@ -235,6 +272,7 @@ def data_health(today: "str | pd.Timestamp | None" = None,
 
     registry = load_registry()
     frozen = _frozen_tables(registry)
+    snapshots = snapshot_tables(registry)
     # 源的分组：有启用源的算 auto；只有不启用源（且非 frozen）的算 on_demand
     auto: set[str] = set()
     on_demand: set[str] = set()
@@ -305,6 +343,13 @@ def data_health(today: "str | pd.Timestamp | None" = None,
                         text=f"{name} 还没有数据")
             if category == "manual":
                 item["text"] += f"（{manual[name]}）" if manual.get(name) else ""
+            out.append(item)
+            continue
+
+        if name in snapshots:
+            health = _sync_health(name, sync_times.get(name), raw_now.tz_convert("Asia/Shanghai"), lag)
+            item.update(health, business_actual=actual_s,
+                        level="alarm" if health["overdue"] else "watch" if health["stale"] else "ok")
             out.append(item)
             continue
 

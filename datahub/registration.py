@@ -53,6 +53,7 @@ class SyncPlan:
     declares_unchanged: bool = False
     note: str = ""
     backfill: Callable[..., Any] | None = None
+    freshness_from_sync: bool = False  # Current snapshot; change rows may be sparse.
 
 
 @dataclass(frozen=True)
@@ -83,11 +84,11 @@ def provider_source(source_id: str, tables: tuple[str, ...], fetch: Callable[...
 
 
 def source_declarations() -> tuple[tuple[tuple[Dataset, Source], ...], tuple[SyncPlan, ...]]:
-    from datahub.sources.api import akshare, ashare, cftc, fred, fuyao, world_tension, xaus
+    from datahub.sources.api import akshare, ashare, cftc, eastmoney as structured_em, fred, fuyao, world_tension, xaus
 
     from datahub.sources.crawlers import eastmoney
 
-    providers = (fred, akshare, ashare, fuyao, cftc, world_tension, xaus, eastmoney)
+    providers = (fred, akshare, ashare, fuyao, cftc, world_tension, xaus, eastmoney, structured_em)
     return (tuple(entry for provider in providers for entry in provider.DECLARATIONS),
             tuple(plan for provider in providers for plan in provider.PLANS))
 
@@ -173,7 +174,7 @@ _PLAN_ORDER = (
     "cpi_yoy", "ppi_yoy", "pmi", "cn_money", "retail_sales", "retail_sales_mom",
     "industrial_yoy", "exports_yoy", "stock_market_cap", "gold_cpi_surprise",
     "etf_shares", "company", "stock_daily",
-    "adj_factor", "finances", "eastmoney_research",
+    "adj_factor", "finances", "eastmoney_research", "stock_consensus",
 )
 
 

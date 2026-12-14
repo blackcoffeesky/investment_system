@@ -165,3 +165,16 @@ python -m service.panel_health
 
 标准数据校验后按数据集和执行模式选择差异。正式日更保持逐表事务；比较确认零变化可以推进同步和常规窗口，
 但不算业务写入。未确认的空响应仍等待重跑。预览、提交及回填的事务规则见 [设计](DESIGN.md#531-统一差异阶段和事务归属)。
+
+### 东方财富一致预期
+
+`stock_consensus` 随正式日更执行；只针对当前上海日期，可用 `python -m datahub.sync --only stock_consensus`
+点名。`--dry-run` 会请求公开来源但不写库。`--backfill stock_consensus` 不支持；历史 `--end` 不会伪造数据。
+
+```python
+port.read("stock_consensus", start="2026-12-01")  # 变化行
+port.stock_consensus_asof("2026-12-14", codes=["000001"])  # 上海日终已保存状态
+```
+
+没有业务变化不重复写行。覆盖检查和成功采集看 `sync_log`，数据表日期仍显示最近一次真实变化。
+年度需结合 A/E 标记；平台评级分布是聚合数据，不能当作逐家机构评级或评级定义。

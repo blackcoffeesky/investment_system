@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from hashlib import sha256 as hash_pdf
 import json
 import sqlite3
@@ -149,6 +150,13 @@ def read_many(names: list[str], start: str | None = None,
 # 而建表需要类型（REAL / TEXT）。所以类型表跟读接口放一起，仍然只有一处。
 
 LONG_SCHEMAS: dict[str, dict[str, str]] = {
+    "stock_consensus": {
+        "name": "TEXT", "exchange": "TEXT", "industry": "TEXT",
+        **{key: "INTEGER" for key in ("org_num", "rating_buy", "rating_add", "rating_neutral", "rating_reduce", "rating_sale", "long_num")},
+        **{f"{key}{slot}": kind for slot in range(1, 5)
+           for key, kind in (("year", "INTEGER"), ("year_mark", "TEXT"), ("eps", "REAL"))},
+        "aim_low": "REAL", "aim_high": "REAL", "is_active": "INTEGER", "observed_at": "TEXT",
+    },
     # A 股日 K（未复权，复权因子在 adj_factor 里）
     "stock_daily": {
         "open": "REAL", "high": "REAL", "low": "REAL", "close": "REAL",
@@ -230,6 +238,32 @@ def read_long(table: str, *, start: str | None = None, end: str | None = None,
         df = pd.read_sql(
             f'SELECT {", ".join(cols)} FROM "{table}"{where} ORDER BY date, code',
             con, params=args)
+    if len(df):
+        df["date"] = pd.to_datetime(df["date"])
+    return df
+
+
+def stock_consensus_asof(day: str, *, codes: list[str] | None = None,
+                         path: Path | None = None) -> pd.DataFrame:
+    """Last stored state per stock at end of Shanghai day; no intraday reconstruction."""
+    if date.fromisoformat(day).isoformat() != day:
+        raise ValueError("一致预期历史日期必须使用 YYYY-MM-DD（上海日终）")
+    columns = ["code", "date", *LONG_SCHEMAS["stock_consensus"]]
+    where = "date<=?"
+    args = [day]
+    if codes:
+        where += f" AND code IN ({','.join('?' for _ in codes)})"
+        args.extend(codes)
+    names = ", ".join(columns)
+    with closing(_conn(path)) as con:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stock_consensus'").fetchone():
+            return pd.DataFrame(columns=columns)
+        df = pd.read_sql(
+            f"""SELECT {names} FROM (
+                 SELECT {names}, ROW_NUMBER() OVER (PARTITION BY code ORDER BY date DESC) AS pos
+                 FROM stock_consensus WHERE {where}
+                 ) WHERE pos=1 ORDER BY code""", con, params=args,
+        )
     if len(df):
         df["date"] = pd.to_datetime(df["date"])
     return df

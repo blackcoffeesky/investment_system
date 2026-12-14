@@ -97,6 +97,12 @@ class DataPort:
 
         return read_many(names, start=start, end=end, path=Path(self.db_path))
 
+    def stock_consensus_asof(self, day: str, *, codes: list[str] | None = None) -> pd.DataFrame:
+        """Shanghai end-of-day consensus state. Future observations are not visible."""
+        from datahub.core.read import stock_consensus_asof
+
+        return stock_consensus_asof(day, codes=codes, path=Path(self.db_path))
+
     def list_report_originals(self, sha256: str | None = None) -> list[dict]:
         from datahub.core.read import list_report_originals
 
@@ -230,7 +236,7 @@ class DataPort:
     """
         from datahub.check import data_health as _data_health
 
-        return _data_health(today)
+        return _data_health(today, path=Path(self.db_path))
 
     def tables(self) -> list[str]:
         from datahub.core.read import tables

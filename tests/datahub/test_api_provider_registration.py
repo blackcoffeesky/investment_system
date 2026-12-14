@@ -8,9 +8,9 @@ from datahub.registration import load_registry
 def test_all_scheduled_api_sources_project_without_opening_unconfigured_intake():
     registry = load_registry()
     scheduled = {source.id: (dataset, rule) for source, dataset, rule in registry.scheduled_sources()}
-    assert len(scheduled) == 32
+    assert len(scheduled) == 33
     assert tuple(registry.plans) == tuple(scheduled)
-    assert tuple(scheduled)[-1] == "eastmoney_research"
+    assert tuple(scheduled)[-2:] == ("eastmoney_research", "stock_consensus")
     assert all(dataset.validate and dataset.write_table for dataset, _ in scheduled.values())
     assert list(scheduled)[25:29] == [
         "gold_cpi_surprise", "etf_shares", "company", "stock_daily",
