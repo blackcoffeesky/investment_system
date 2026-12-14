@@ -170,6 +170,8 @@ def export(rows, docs, root: Path):
         url = original_url(meta.get("url"))
         source = f'<p><a href="{esc(url)}">查看原件来源</a></p>' if url else ""
         heading = f'<h1>{esc(title)}</h1><p class="muted">{esc(org)} · {esc(date)} · {esc(category)} · {esc(" / ".join(topics))}</p>{source}'
+        if record.get("reader_preview"):
+            heading += '<p class="review">分析未通过正式校验 · 仅供待复核预览，已排除无效数字和引用</p>'
         if not r:
             body = (
                 heading
@@ -215,7 +217,7 @@ def export(rows, docs, root: Path):
                 search=title + " " + " ".join(words),
             )
         )
-        review = not r or r["summary_risks"]["review"]
+        review = not r or bool(record.get("reader_preview")) or r["summary_risks"]["review"]
         cards.append(
             f'<article {data}><small>{esc(date)} · {esc(org)} · {esc(category)}</small><h2><a href="reports/{key}.html">{esc(title)}</a></h2><p>{esc(desc)}</p><small>{esc(" · ".join(words))} · 评分 {esc(score if score is not None else "缺失")}</small>'
             + (' <small class="review">· 待复核</small>' if review else "")
