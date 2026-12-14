@@ -106,7 +106,7 @@ def test_vix_registration_preserves_update_and_supports_independent_run():
         assert final[2] == [("vix", "before")]
 
 
-def test_vix_shared_pipeline_validation_cutoff_and_commit_failure():
+def test_vix_shared_pipeline_validation_full_source_rows_and_commit_failure():
     from unittest.mock import Mock
 
     from datahub import pipeline
@@ -148,10 +148,10 @@ def test_vix_shared_pipeline_validation_cutoff_and_commit_failure():
             writer.assert_not_called()
             fetch.return_value = valid
             assert daily(dry_run=True)["rows"] == 2
-            assert daily()["committed"] == {"vix": 1}
-            assert len(independent(valid, "preview").changes["vix"]) == 1
-            assert independent(valid, "commit").committed == {"vix": 1}
-            assert independent(valid, "commit").committed == {}
+            assert daily()["committed"] == {"vix": 2}
+            assert independent(valid, "preview").changes["vix"].empty
+            assert independent(valid + 1, "commit").committed == {"vix": 2}
+            assert independent(valid + 1, "commit").committed == {}
             assert [call.kwargs["mode"] for call in execute.call_args_list] == [
                 "daily", "commit", "daily", "preview", "commit", "commit"]
             assert validated.call_count == 6 and writer.call_count == 2
@@ -159,10 +159,11 @@ def test_vix_shared_pipeline_validation_cutoff_and_commit_failure():
         fetch.return_value = valid.iloc[-1:]
         before = _snapshot(db)
         with patch.object(update, "_mark_synced", wraps=update._mark_synced) as mark:
-            filtered = daily()
-        assert filtered["status"] == "ok" and filtered["committed"] == {"vix": 0}
+            result = daily()
+        assert result["status"] == "ok" and result["committed"] == {"vix": 1}
+        assert result["window_complete"]
         mark.assert_called_once()
-        assert _snapshot(db)[:2] == before[:2]
+        assert _snapshot(db)[0] == [before[0][0], ("2024-07-01", 14.0)]
 
         class RejectCommit(sqlite3.Connection):
             rejected = False

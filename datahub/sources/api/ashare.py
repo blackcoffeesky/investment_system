@@ -298,7 +298,7 @@ def _validate_company(content: pd.DataFrame) -> pd.DataFrame:
 
 COMPANY_DATASET = Dataset(
     "company", (BUSINESS_TARGET,), ("company",), _validate_company,
-    inputs=("standard",), write_table=write_static, daily_cutoff="none",
+    inputs=("standard",), write_table=write_static,
 )
 
 

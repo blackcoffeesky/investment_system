@@ -26,7 +26,7 @@ def test_pipeline_rejects_unknown_mode_and_pending_transaction_before_parsing():
                     (con, "daily", "空闲"),
                 ):
                     try:
-                        pipeline.execute(dataset, target, request, mode=mode, end="2024-06-30")
+                        pipeline.execute(dataset, target, request, mode=mode)
                     except pipeline.IntakeError as exc:
                         assert exc.stage == "validate" and message in str(exc)
                     else:

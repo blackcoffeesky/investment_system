@@ -559,7 +559,7 @@ def _validate_finances(content: pd.DataFrame) -> pd.DataFrame:
 
 FINANCES_DATASET = Dataset(
     "finances", (BUSINESS_TARGET,), ("finances",), _validate_finances,
-    inputs=("standard",), write_table=write_eav, daily_cutoff="none",
+    inputs=("standard",), write_table=write_eav,
 )
 
 

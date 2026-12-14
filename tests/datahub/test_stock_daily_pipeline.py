@@ -27,7 +27,7 @@ def _seed(db):
         con.execute("INSERT INTO stock_daily VALUES ('sh600000','2024-06-03',10)")
 
 
-def test_stock_daily_uses_pipeline_for_gap_and_live_rows_with_end_cutoff():
+def test_stock_daily_uses_pipeline_for_gap_and_live_rows_beyond_request_end():
     with TemporaryDirectory() as directory:
         root = Path(directory)
         db = root / "stock.sqlite"
@@ -48,16 +48,17 @@ def test_stock_daily_uses_pipeline_for_gap_and_live_rows_with_end_cutoff():
         backfill.assert_called_once_with(start="2024-06-03", end="2024-06-03")
         delta.assert_called_once_with()
         execute.assert_called_once()
-        assert execute.call_args.kwargs == {"mode": "daily", "end": DAY}
-        assert report["status"] == "ok" and report["rows"] == 2
-        assert report["committed"] == {"stock_daily": 2}
+        assert execute.call_args.kwargs == {"mode": "daily"}
+        assert report["status"] == "ok" and report["rows"] == 3
+        assert report["committed"] == {"stock_daily": 3}
         assert report["triggered_by"] == ["stock_daily"] and report["partial"] == []
         with closing(sqlite3.connect(db)) as con:
             assert con.execute("SELECT code,date,close,volume FROM stock_daily ORDER BY code,date").fetchall() == [
+                ("bj920001", "2024-06-05", 20, 800),
                 ("sh600000", "2024-06-03", 10, None), ("sh600000", DAY, 12.5, 600),
                 ("sz000001", "2024-06-03", 11.5, None),
             ]
-            assert con.execute("SELECT end_date,n_rows FROM metadata WHERE name='stock_daily'").fetchone() == (DAY, 3)
+            assert con.execute("SELECT end_date,n_rows FROM metadata WHERE name='stock_daily'").fetchone() == ("2024-06-05", 4)
             assert con.execute("SELECT last_at FROM sync_log WHERE name='stock_daily'").fetchone()[0]
 
 

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import re
 import sqlite3
-from typing import Any, Callable, Iterable, Literal, Mapping, TypeVar
+from typing import Any, Callable, Iterable, Mapping, TypeVar
 
 import pandas as pd
 
@@ -38,7 +38,6 @@ class Dataset:
     write_table: Callable[[sqlite3.Connection, str, pd.DataFrame], int] | None = None
     # Updates metadata for tables written through write_table in the intake transaction.
     finish_intake: Callable[[sqlite3.Connection, tuple[str, ...]], None] | None = None
-    daily_cutoff: Literal["date", "none"] = "date"
 
 
 @dataclass(frozen=True)
@@ -220,8 +219,6 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
     ps = _index((parser for parser in (*wgc.PARSERS, eastmoney.PARSER) if parser.dataset in ds)
                 if parsers is None else parsers)
     for entry in ds.values():
-        if entry.daily_cutoff not in ("date", "none"):
-            raise ValueError(f"数据集 {entry.id} 的截止日规则无效")
         if not entry.targets or any(not target for target in entry.targets):
             raise ValueError(f"数据集 {entry.id} 引用了未知目标")
         writer = entry.write_table or entry.write

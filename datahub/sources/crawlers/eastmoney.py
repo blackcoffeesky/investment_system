@@ -113,7 +113,7 @@ def differences(con: sqlite3.Connection | None,
 
 DATASET = Dataset("research", (BUSINESS_TARGET,), REPORT_TABLES, validate=lambda frames: frames,
                   differences=differences, write=write_reports, inputs=("raw",),
-                  intake=IntakeOptions(("raw",)), daily_cutoff="none")
+                  intake=IntakeOptions(("raw",)))
 
 
 def original_input(content, db: Path | None = None):
@@ -257,7 +257,7 @@ def _write_original_batch(con: sqlite3.Connection, table: str, batch: pd.DataFra
 
 ORIGINAL_DATASET = Dataset("report_original", (BUSINESS_TARGET,), ("report_original",),
                            validate=lambda frame: frame, inputs=("standard",),
-                           write_table=_write_original_batch, daily_cutoff="none")
+                           write_table=_write_original_batch)
 
 
 DECLARATIONS = ((ORIGINAL_DATASET, Source("eastmoney_research", ORIGINAL_DATASET.id, "web",

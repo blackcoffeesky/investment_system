@@ -90,10 +90,11 @@ def prepare(dataset: Dataset, request: Input) -> tuple[
 
 
 def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input, *,
-            mode: Literal["preview", "commit", "daily"], end: str | None = None) -> Execution:
+            mode: Literal["preview", "commit", "daily"]) -> Execution:
     """Execute a validated request against a bound path or an idle connection.
 
-    Daily commits per table. Intake commits differences and metadata together.
+    Daily commits validated source rows per table without date clipping.
+    Intake commits differences and metadata together.
     Borrowed connections remain open and existing transactions are rejected.
     """
     if mode not in ("preview", "commit", "daily"):
@@ -102,19 +103,9 @@ def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input,
         raise IntakeError("validate", "处理流程需要空闲的数据库连接")
 
     writer, differences = dataset.write_table, dataset.differences
-    cutoff = None
     if mode == "daily":
         if writer is None:
             raise IntakeError("validate", "日更需要逐表 writer")
-        if dataset.daily_cutoff == "date":
-            if end is None:
-                raise IntakeError("validate", "带日期的日更需要截止日")
-            try:
-                cutoff = pd.Timestamp(end)
-                if pd.isna(cutoff) or cutoff.tzinfo is not None:
-                    raise ValueError("截止日须为无时区日期")
-            except (TypeError, ValueError) as exc:
-                raise IntakeError("validate", str(exc)) from exc
     elif differences is None:
         raise IntakeError("validate", "独立导入需要差异计算规则")
     elif mode == "commit" and (
@@ -123,14 +114,6 @@ def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input,
     ):
         raise IntakeError("validate", "缺少独立提交写入规则")
     data, frames = prepare(dataset, request)
-    changes = frames
-    if cutoff is not None:
-        try:
-            if any("date" not in frame for frame in frames.values()):
-                raise ValueError("当前带日期日更需要含 date 的规范化表")
-            changes = {table: frame.loc[frame["date"] <= cutoff] for table, frame in frames.items()}
-        except Exception as exc:
-            raise IntakeError("validate", str(exc)) from exc
 
     committed: dict[str, int] = {}
     try:
@@ -148,13 +131,13 @@ def execute(dataset: Dataset, target: Path | sqlite3.Connection, request: Input,
                 for table in dataset.tables:
                     con.execute("BEGIN")
                     try:
-                        count = writer(con, table, changes[table])
+                        count = writer(con, table, frames[table])
                         con.commit()
                     except Exception:
                         con.rollback()
                         raise
                     committed[table] = count
-                return Execution(data, changes, committed)
+                return Execution(data, frames, committed)
             assert differences is not None
             # Acquire the write lock before comparing against current rows.
             con.execute("BEGIN IMMEDIATE")

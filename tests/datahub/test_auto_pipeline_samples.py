@@ -75,17 +75,20 @@ def comparison():
     return results
 
 
-def test_auto_pipeline_samples_preserve_sql_and_omitted_wide_columns():
+def test_auto_pipeline_keeps_rows_beyond_request_and_preserves_omitted_columns():
     with patch.object(pipeline, "execute", wraps=pipeline.execute) as execute:
         results = comparison()
     assert execute.call_count == 6
-    assert results["usdcny"][2] == [[(DAY, 7.1)]]
-    assert results["csi_all"][2] == [[(DAY, 10, 42, 43, 2)]]
-    assert results["stock_market_cap"][2] == [[(DAY, 3)], [("2024-05-01", 8), (DAY, 1)]]
+    assert results["usdcny"][2] == [[(DAY, 7.1), ("2024-07-01", 7.3)]]
+    assert results["csi_all"][2] == [[(DAY, 10, 42, 43, 2), ("2024-07-01", 12, None, None, 4)]]
+    assert results["stock_market_cap"][2] == [
+        [(DAY, 3), ("2024-07-01", 9)],
+        [("2024-05-01", 8), (DAY, 1), ("2024-07-01", 10)],
+    ]
     for key, (reports, calls, _, _, _) in results.items():
         assert [report["status"] for report in reports] == ["dry", "ok", "ok", "跳过"]
-        assert len(calls) == 4
-        assert reports[1]["rows"] == reports[2]["rows"] == (2 if key == "stock_market_cap" else 1)
+        assert len(calls) == 4 and all(call["end"] == END for call in calls)
+        assert reports[1]["rows"] == reports[2]["rows"] == (4 if key == "stock_market_cap" else 2)
 
 
 def test_split_validates_all_targets_before_writes_and_keeps_first_commit():

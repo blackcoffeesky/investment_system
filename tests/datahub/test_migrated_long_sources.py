@@ -39,8 +39,9 @@ def test_registered_event_retries_failed_response_and_preserves_unreturned_colum
             failed = run("2025-06-02")
             assert failed["stage"] == "validate" and failed["committed"] == {}
             assert sync.call_count == 1
-            assert run("2025-06-02")["committed"] == {table: 1}
+            assert run("2025-06-02")["committed"] == {table: 2}
             assert sync.call_count == 2 and fetch.call_count == 3
         with closing(sqlite3.connect(db)) as con:
-            assert con.execute("SELECT code,date,dividend,allot_ratio FROM adj_factor").fetchall() == [
-                ("sz000001", "2024-05-01", 2.0, 0.25)]
+            assert con.execute("SELECT code,date,dividend,allot_ratio FROM adj_factor ORDER BY date").fetchall() == [
+                ("sz000001", "2024-05-01", 2.0, 0.25), ("sz000001", "2024-07-01", 2.0, None),
+            ]

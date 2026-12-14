@@ -48,7 +48,7 @@ def _warn_column_loss(con: sqlite3.Connection, table: str,
 
 
 def write_multi(con: sqlite3.Connection, table: str, obj, end: str | None) -> int:
-    """Upsert dated series or columns. A None cutoff means the caller already filtered."""
+    """Upsert dated series or columns. A None cutoff leaves dates unrestricted."""
     if isinstance(obj, pd.Series):
         s = obj.dropna()
         s.index = pd.to_datetime(s.index)

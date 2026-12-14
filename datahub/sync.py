@@ -333,7 +333,7 @@ def run(start: str | None = None, end: str | None = None,
                           if source.output == "raw" else None)
                 with bind_database(path):
                     execution = pipeline.execute(dataset, con, pipeline.Input(source.output, obj, parser=parser),
-                                                 mode="daily", end=end)
+                                                 mode="daily")
             except pipeline.IntakeError as exc:
                 committed.update(exc.committed)
                 stage = "data" if exc.stage == "write" else exc.stage
