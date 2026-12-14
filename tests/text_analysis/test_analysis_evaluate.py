@@ -1,4 +1,5 @@
-from text_analysis.analysis.evaluate import citations, number_risks
+from text_analysis.analysis.contract import citations
+from text_analysis.analysis.reading import number_risks
 
 
 def test_request_reference_and_sign_and_unit_checks():

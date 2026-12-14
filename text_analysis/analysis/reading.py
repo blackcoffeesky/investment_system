@@ -1,19 +1,14 @@
-"""Bounded DeepSeek calls and evidence-checked research summaries."""
+"""Legacy full-report prompts, checks and evidence-based reading."""
 
-import base64
 from copy import deepcopy
 import json
-import os
 import re
-import time
-import urllib.error
-import urllib.request
 
-from .contract import BudgetError, ContractError, JSONError, TransportError, fallback, repair_message, replace_field, require
-from .inputs import compact
+from .contract import ContractError, citations, fallback, repair_message, replace_field, require
+from .inputs import chunks, compact
+from .model import BudgetError, DeepSeek, JSONError, TransportError
 from .numbers import candidates as text_numbers, mentions, signature
 
-MODEL = "deepseek-flash"
 LIMITS = {"candidates": 12, "claims": 6, "risks": 8, "figures": 3, "numbers": 8}
 CATEGORIES = (
     "个股研究",
@@ -44,155 +39,19 @@ quality 为五个指定维度字典，各含 score（1至5整数或 null）、re
 主体、符号、单位、预测期、初步或预期等限定词必须与同一条证据一致。不同基准、时点和统计口径不当成互相矛盾。核心观点按重要性排序，最多{LIMITS['claims']}条，风险最多{LIMITS['risks']}条，图表最多{LIMITS['figures']}条，宁少勿超限。提交前检查每个数组条数和编号。结论及摘要只保留能从 summary_evidence 定位的数值，图上无法核对的值不得写成精确量。采用中文。关键词排除纯日期、节编号与模板词。"""
 
 
-def charge(usage):
-    total = int(usage.get("prompt_tokens", 0))
-    hit = int(usage.get("prompt_cache_hit_tokens", 0))
+def request_suffix(purpose):
     return (
-        hit * 0.006
-        + (total - hit) * 0.30
-        + int(usage.get("completion_tokens", 0)) * 1.2
-    ) / 1e6
+            f"\n生成前自检：输出一个 JSON；优先在 claims 中写 3 至 5 项，"
+            f"不得超过 {LIMITS['claims']} 项（包括所有子观点，不拆成重复条目）。"
+            "摘要只需要交代核心变化、驱动与限制；不要把整段数字表抄到摘要。"
+            "必须保留会改变判断的限定和有根据的关键数字；其余量化值放 numbers。"
+            if purpose == "summary" else
+            "\n请只按上面的修复或分块指令输出，仍须遵守本次引用范围。"
+    )
 
 
-class DeepSeek:
-    def __init__(self, log, *, spent=0.0, budget=5.0, reserve=None):
-        self.log = log
-        self.spent = spent
-        self.budget = budget
-        self.reserve = reserve
-
-    def __call__(self, purpose, material, refs, assets, prompt, max_tokens):
-        key = os.environ.get("DeepSeek_API_KEY")
-        if not key:
-            raise TransportError("DeepSeek_API_KEY is required")
-        content = [
-            {
-                "type": "text",
-                "text": prompt
-                + "\n资料 JSON\n"
-                + json.dumps(
-                    {
-                        "material": material,
-                        "allowed_references": list(refs),
-                        "available_image_ids": list(assets),
-                        "references": {k: compact(v) for k, v in refs.items()},
-                    },
-                    ensure_ascii=False,
-                )
-                + (
-                    f"\n生成前自检：输出一个 JSON；优先在 claims 中写 3 至 5 项，"
-                    f"不得超过 {LIMITS['claims']} 项（包括所有子观点，不拆成重复条目）。"
-                    "摘要只需要交代核心变化、驱动与限制；不要把整段数字表抄到摘要。"
-                    "必须保留会改变判断的限定和有根据的关键数字；其余量化值放 numbers。"
-                    if purpose == "summary" else
-                    "\n请只按上面的修复或分块指令输出，仍须遵守本次引用范围。"
-                ),
-            }
-        ]
-        for ref, png in assets.items():
-            content.extend(
-                [
-                    {"type": "text", "text": ref},
-                    {
-                        "type": "image_url",
-                        "image_url": {
-                            "url": "data:image/png;base64,"
-                            + base64.b64encode(png).decode(),
-                            "detail": "original",
-                        },
-                    },
-                ]
-            )
-        request = urllib.request.Request(
-            "https://api.deepseek.com/chat/completions",
-            data=json.dumps(
-                {
-                    "model": MODEL,
-                    "thinking": {"type": "disabled"},
-                    "temperature": 0,
-                    "max_tokens": max_tokens,
-                    "response_format": {"type": "json_object"},
-                    "messages": [
-                        {"role": "system", "content": SYSTEM},
-                        {"role": "user", "content": content},
-                    ],
-                },
-                ensure_ascii=False,
-            ).encode(),
-            headers={
-                "Authorization": "Bearer " + key,
-                "Content-Type": "application/json",
-            },
-        )
-        # UTF-8 bytes + documented image ceiling bound the requested workload conservatively.
-        cap = (
-            (len(content[0]["text"].encode()) + len(SYSTEM.encode()) + 512) * 0.30
-            + len(assets) * 1024 * 0.30
-            + max_tokens * 1.2
-        ) / 1e6
-        for attempt in range(2):
-            if self.spent + cap > self.budget:
-                raise BudgetError("evaluation budget reached")
-            reservation = self.reserve(cap) if self.reserve else None
-            start = time.perf_counter()
-            try:
-                with urllib.request.urlopen(request, timeout=90) as response:
-                    data = json.load(response)
-                choice = data["choices"][0]
-                usage = data.get("usage", {})
-                cost = charge(usage) if usage else cap
-                self.spent += cost
-                self.log(
-                    dict(
-                        purpose=purpose,
-                        reservation=reservation,
-                        attempt=attempt + 1,
-                        refs=list(refs),
-                        images=list(assets),
-                        finish=choice["finish_reason"],
-                        usage=usage,
-                        usd_peak=cost,
-                        seconds=time.perf_counter() - start,
-                        model=data.get("model", MODEL),
-                        response=choice["message"]["content"],
-                    )
-                )
-                if choice["finish_reason"] != "stop":
-                    raise JSONError("incomplete model output", choice["message"]["content"])
-                try:
-                    return json.loads(choice["message"]["content"])
-                except (ValueError, TypeError) as exc:
-                    raise JSONError("invalid JSON object", choice["message"]["content"]) from exc
-            except (urllib.error.URLError, TimeoutError) as exc:
-                status = getattr(exc, "code", None)
-                self.spent += cap
-                self.log(
-                    dict(
-                        purpose=purpose,
-                        reservation=reservation,
-                        attempt=attempt + 1,
-                        refs=list(refs),
-                        images=list(assets),
-                        error=status or type(exc).__name__,
-                        reserved_usd=cap,
-                        seconds=time.perf_counter() - start,
-                    )
-                )
-                if attempt or status not in {None, 429, 500, 502, 503, 504}:
-                    raise TransportError(
-                        f"API transport failure {status or type(exc).__name__}"
-                    ) from None
-                time.sleep(2)
-
-
-def citations(item, refs, *, empty=False, path=("evidence",)):
-    ids = item.get("evidence")
-    ok = isinstance(ids, list) and (empty or bool(ids))
-    ok = ok and all(isinstance(x, str) and x in refs and not x.startswith("N") for x in ids)
-    if not ok:
-        valid = [k for k in refs if not k.startswith("N")]
-        raise ContractError(path, ids, "missing, invalid or out-of-request citation", valid)
-    return [dict(refs[key], ref=key) for key in dict.fromkeys(ids)]
+def reading_client(log, **options):
+    return DeepSeek(log, system=SYSTEM, suffix=request_suffix, project_ref=compact, **options)
 
 
 def candidate(result, refs):
@@ -329,37 +188,6 @@ def validate(result, refs):
     return result
 
 
-def _chunks(refs, limit):
-    """Keep pages together unless one page itself exceeds the soft limit."""
-    groups, group, last_page = [], {}, None
-    for key, ref in refs.items():
-        if group and last_page != ref["page"]:
-            groups.append(group)
-            group = {}
-        last_page = ref["page"]
-        group[key] = ref
-    if group:
-        groups.append(group)
-    output, current, size = [], {}, 0
-    def emit(group):
-        nonlocal current, size
-        amount = sum(len(json.dumps(compact(v), ensure_ascii=False)) for v in group.values())
-        if current and size + amount > limit:
-            output.append(current)
-            current, size = {}, 0
-        current.update(group)
-        size += amount
-    for group in groups:
-        if sum(len(json.dumps(compact(v), ensure_ascii=False)) for v in group.values()) > limit:
-            for k, v in group.items():
-                emit({k: v})
-        else:
-            emit(group)
-    if current:
-        output.append(current)
-    return output
-
-
 def analyze(call, metadata, refs, assets, *, chunk_chars=28000, events=None):
     events = [] if events is None else events
     text_refs = {k: v for k, v in refs.items() if not k.startswith("F")}
@@ -367,7 +195,7 @@ def analyze(call, metadata, refs, assets, *, chunk_chars=28000, events=None):
         raise ValueError("no analyzable evidence in complete document")
     if any(k not in refs or not k.startswith("F") for k in assets):
         raise ValueError("image references need matching supplied assets")
-    chunks = _chunks(text_refs, chunk_chars)
+    parts = chunks(text_refs, chunk_chars)
 
     def checked(purpose, material, allowed, pictures, prompt, ceiling, validator):
         original = None
@@ -414,9 +242,9 @@ def analyze(call, metadata, refs, assets, *, chunk_chars=28000, events=None):
                                path=[], reason=str(exc)))
             raise
 
-    if len(chunks) > 1:
+    if len(parts) > 1:
         summaries = []
-        for chunk in chunks:
+        for chunk in parts:
             summaries.extend(
                 checked("chunk", {"bibliography": metadata}, chunk, {}, CANDIDATE, 2200, candidate)
             )

@@ -1,7 +1,7 @@
 
 from unittest import TestCase
 
-from text_analysis.analysis.contrast import compare
+from experiment.text_analysis.contrast import compare
 
 
 def test_modality_comparison_requires_matched_text_and_real_images():

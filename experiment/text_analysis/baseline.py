@@ -9,7 +9,7 @@ import sys
 from types import ModuleType
 
 from text_analysis.document_store import DocumentStore
-from .store import listing
+from text_analysis.analysis.store import listing
 
 REV = "70a921dd3a9a1dd14e65abfd2ef73d0126812d14"
 PINS = {'eval.sqlite': 'c3ff74f9582f8070e6b26a32e53311be433ce4790f0d7cb94b6766339f5109c8', 'manifest.json': '204d84133146de8cc074346e8ed2b6a60f79cef14d4efbb40ef7b2bb4a7970ea', 'metrics.csv': 'd08b97fa922d8f4db19c9ba0176d15c24ac8ddacc0e51c3a0d15e634198bf17b', 'formal-confirmed.log': '6e3bfdac052886fa6592ca82446949732750e980ec9a7137acde57e9b8a0f9a9', 'calibration-confirmed.log': '4c02de9809607f3b6edc29366b5966f800d7412e0096c1a637a76b06c0e487ba', 'holdout-confirmed.log': 'e8c381366257fbf533f68d24e0600ae5fa566433c4c479d6989d4267dd03246a'}

@@ -1,6 +1,6 @@
 
-from text_analysis.analysis.contract import BudgetError
-from text_analysis.analysis.evaluate import analyze, WEIGHTS
+from text_analysis.analysis.model import BudgetError
+from text_analysis.analysis.reading import analyze, WEIGHTS
 
 
 def canned():

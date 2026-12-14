@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from .bench import CONTRAST, display, snapshot
-from .store import listing
+from text_analysis.analysis.store import listing
 
 
 def compare(rows):

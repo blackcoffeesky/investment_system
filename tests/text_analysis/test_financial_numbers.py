@@ -1,7 +1,7 @@
 
 from unittest import TestCase
 
-from text_analysis.analysis.evaluate import LIMITS, number_risks, validate
+from text_analysis.analysis.reading import LIMITS, number_risks, validate
 from text_analysis.analysis.numbers import candidates, mentions
 
 

@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 import re
+import json
 
 from text_analysis.parsers.tables import evidence_status
 
@@ -144,3 +145,34 @@ def compact(ref):
         for k, v in ref.items()
         if k not in IDENTITY and k not in {"image_sha256", "evidence_id", "selection"}
     }
+
+
+def chunks(refs, limit):
+    """Keep pages together unless one page itself exceeds the soft limit."""
+    groups, group, last_page = [], {}, None
+    for key, ref in refs.items():
+        if group and last_page != ref["page"]:
+            groups.append(group)
+            group = {}
+        last_page = ref["page"]
+        group[key] = ref
+    if group:
+        groups.append(group)
+    output, current, size = [], {}, 0
+    def emit(group):
+        nonlocal current, size
+        amount = sum(len(json.dumps(compact(v), ensure_ascii=False)) for v in group.values())
+        if current and size + amount > limit:
+            output.append(current)
+            current, size = {}, 0
+        current.update(group)
+        size += amount
+    for group in groups:
+        if sum(len(json.dumps(compact(v), ensure_ascii=False)) for v in group.values()) > limit:
+            for k, v in group.items():
+                emit({k: v})
+        else:
+            emit(group)
+    if current:
+        output.append(current)
+    return output

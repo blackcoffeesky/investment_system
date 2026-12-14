@@ -11,20 +11,6 @@ class ContractError(ValueError):
                           allowed=list(allowed))
 
 
-class TransportError(ValueError):
-    pass
-
-
-class BudgetError(ValueError):
-    pass
-
-
-class JSONError(ValueError):
-    def __init__(self, message, raw):
-        super().__init__(message)
-        self.raw = raw
-
-
 def require(ok, path, value, reason, allowed=()):
     if not ok:
         raise ContractError(path, value, reason, allowed)
@@ -69,3 +55,13 @@ def fallback(original, validator, allowed):
         except (ValueError, TypeError, KeyError, AttributeError, IndexError):
             return None
     return None
+
+
+def citations(item, refs, *, empty=False, path=("evidence",)):
+    ids = item.get("evidence")
+    ok = isinstance(ids, list) and (empty or bool(ids))
+    ok = ok and all(isinstance(x, str) and x in refs and not x.startswith("N") for x in ids)
+    if not ok:
+        valid = [k for k in refs if not k.startswith("N")]
+        raise ContractError(path, ids, "missing, invalid or out-of-request citation", valid)
+    return [dict(refs[key], ref=key) for key in dict.fromkeys(ids)]

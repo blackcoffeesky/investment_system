@@ -8,8 +8,8 @@ from pathlib import Path
 
 from text_analysis.document_store import DocumentStore
 from .bench import display, Ledger, snapshot
-from .site import export
-from .store import listing
+from text_analysis.analysis.site import export
+from text_analysis.analysis.store import listing
 
 
 def all_citations(result):

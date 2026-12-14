@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from text_analysis.document_store import DocumentStore
-from .evaluate import DeepSeek
+from .reading import reading_client
 from .site import export
 from .store import listing, run
 
@@ -55,7 +55,7 @@ def main():
             meta,
             version=args.version,
             image_limit=args.image_limit,
-            client=lambda log: DeepSeek(log, budget=args.budget),
+            client=lambda log: reading_client(log, budget=args.budget),
             force=args.force,
             phase="regular",
         )

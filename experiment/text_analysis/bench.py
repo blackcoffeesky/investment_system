@@ -10,15 +10,16 @@ from threading import RLock
 from uuid import uuid4
 
 from text_analysis.document_store import DocumentStore
-from .evaluate import BudgetError, DeepSeek, MODEL, TransportError
-from .store import listing, run
+from text_analysis.analysis.model import BudgetError, MODEL, TransportError
+from text_analysis.analysis.reading import reading_client
+from text_analysis.analysis.store import listing, run
 
 CAL = {"0", "1", "23", "35"}
 FORMAL = {"3", "4", "5", "8", "11", "15", "18", "24", "26", "28", "29", "37"}
 HOLD = {"extra62", "extra75", "extra189"}
 FRESH = {"fresh203", "fresh208", "fresh220"}
 CONTRAST = {"4", "5", "8", "18", "28", "29"}
-MODEL_FILES = ("contract.py", "evaluate.py", "inputs.py", "numbers.py", "store.py")
+MODEL_FILES = ("contract.py", "model.py", "reading.py", "inputs.py", "numbers.py", "store.py")
 CEILING = 5.0
 
 
@@ -78,7 +79,7 @@ class Ledger:
 
 
 def snapshot(work):
-    module = Path(__file__).resolve().parent
+    module = Path(__file__).resolve().parents[2] / "text_analysis" / "analysis"
     return dict(model=MODEL, manifest=digest((work / "manifest.json").read_bytes()),
                 code={name: digest((module / name).read_bytes()) for name in MODEL_FILES},
                 peak_usd_per_million=[.006, .30, 1.20])
@@ -147,7 +148,7 @@ def evaluate(work, action, *, retry=False, limit=CEILING):
                 def settled(call):
                     ledger.settle(call)
                     log(call)
-                return DeepSeek(settled, budget=limit, reserve=ledger.reserve)
+                return reading_client(settled, budget=limit, reserve=ledger.reserve)
 
             metadata = dict(chosen[sample], bench_config=active)
             return run(db, DocumentStore(db), metadata, phase=phase, mode=mode, client=client,
