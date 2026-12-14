@@ -60,6 +60,75 @@ def original_url(value):
     )
 
 
+def project(indices, records):
+    """Choose one legacy reading view per logical source, without requesting analysis."""
+    by_id = {row["report_id"]: row for row in indices}
+    by_sha: dict = {}
+    for row in indices:
+        by_sha.setdefault(row["sha256"], []).append(row["report_id"])
+    groups: dict = {}
+    for run in records:
+        if run.get("task", "legacy_full") != "legacy_full":
+            continue
+        if run["config"].get("mode") != "C":
+            continue
+        sha = run.get("sha256") or (run.get("identity") or {}).get("sha256") or run["run_id"]
+        key = run.get("report_id")
+        if not key:
+            matches = by_sha.get(sha, [])
+            key = matches[0] if len(matches) == 1 else "legacy:" + sha
+        groups.setdefault(key, []).append(run)
+    for key in dict.fromkeys([*by_id, *groups]):
+        history = groups.get(key, [])
+        idx = by_id.get(key)
+        if not history:
+            assert idx is not None
+            yield dict(
+                run_id=key[:32], identity={}, metadata=_index_meta(idx), index_only=True,
+                parse_state=(idx.get("parse") or {}).get("state"),
+                parse_checked=bool(idx.get("parse_version_requested")),
+            )
+            continue
+
+        def priority(run):
+            status = run.get("status")
+            current = not idx or _current(run, idx)
+            return (status == "complete", current, status == "review")
+
+        # Within an equal priority, the last appended run wins.
+        _, choice = max(enumerate(history), key=lambda item: (*priority(item[1]), item[0]))
+        tail = history[-1]
+        state = tail.get("status") if tail["run_id"] != choice["run_id"] else None
+        yield dict(
+            choice,
+            historical_reading=bool(idx and not _current(choice, idx)),
+            latest_run_status=state,
+        )
+
+
+def _index_meta(index):
+    return dict(
+        title=index["title"], org=index["org"], date=index["published_date"], url=index["url"],
+        category=index.get("source_category") or {
+            "stock": "个股研究", "industry": "行业研究", "strategy": "市场策略",
+        }.get(index.get("report_type")),
+    )
+
+
+def _current(run, index):
+    if run.get("report_id") != index["report_id"] or run.get("sha256") != index["sha256"]:
+        return False
+    metadata = _index_meta(index)
+    fields = ("title", "org", "date", "category")
+    if any(run["metadata"].get(k) != metadata.get(k) for k in fields):
+        return False
+    head = index.get("parse")
+    if head and head.get("state") == "complete":
+        return all(run["identity"] and run["identity"].get(k) == head[k]
+                   for k in ("parser_id", "parser_version", "payload_sha256"))
+    return True
+
+
 def export(rows, docs, root: Path):
     root = Path(root)
     for folder in ("reports", "assets"):
@@ -70,14 +139,14 @@ def export(rows, docs, root: Path):
     for record in rows:
         r = record.get("result", {})
         meta = record["metadata"]
-        ident = record["identity"]
+        ident = record.get("identity") or {}
         title = meta.get("title") or "未命名研报"
         key = record["run_id"]
         if not re.fullmatch("[a-f0-9]{32}", key):
             raise ValueError("invalid run id")
         date = meta.get("date") or ""
         org = meta.get("org") or ""
-        category = r.get("category", "")
+        category = r.get("category") or meta.get("category") or ""
         topics = r.get("industries", []) + r.get("topics", [])
         score = r.get("score")
 
@@ -172,7 +241,17 @@ def export(rows, docs, root: Path):
         heading = f'<h1>{esc(title)}</h1><p class="muted">{esc(org)} · {esc(date)} · {esc(category)} · {esc(" / ".join(topics))}</p>{source}'
         if record.get("reader_preview"):
             heading += '<p class="review">分析未通过正式校验 · 仅供待复核预览</p>'
-        if not r:
+        if record.get("historical_reading"):
+            heading += '<p class="review">历史阅读结果 · 可能不对应当前来源或解析版本</p>'
+        if record.get("latest_run_status") in {"failed", "review", "unconfirmed"}:
+            heading += '<p class="review">较新的运行未严格通过 · 保留已有结果</p>'
+        if record.get("index_only"):
+            state = {"complete": "解析已完成", "partial": "部分解析，待补全"}.get(
+                record.get("parse_state"),
+                "暂无指定版本解析" if record.get("parse_checked") else "未检查解析状态",
+            )
+            body = heading + f'<p class="muted">仅索引 · {state} · 尚无阅读结果</p>'
+        elif not r:
             body = (
                 heading
                 + f'<p class="review">分析失败 · {esc(record.get("error", "无完整分析"))}</p>'
@@ -205,7 +284,7 @@ def export(rows, docs, root: Path):
         (root / "reports" / f"{key}.html").write_text(
             page(title, body, "../index.html", "../assets/style.css"), encoding="utf8"
         )
-        desc = r.get("conclusion", "分析失败")
+        desc = "仅索引 · 尚无阅读结果" if record.get("index_only") else r.get("conclusion", "分析失败")
         words = r.get("keywords", [])
         data = attr(
             dict(
@@ -217,7 +296,10 @@ def export(rows, docs, root: Path):
                 search=title + " " + " ".join(words),
             )
         )
-        review = not r or bool(record.get("reader_preview")) or r["summary_risks"]["review"]
+        review = not record.get("index_only") and (
+            not r or bool(record.get("reader_preview")) or r["summary_risks"]["review"]
+            or record.get("historical_reading") or bool(record.get("latest_run_status"))
+        )
         cards.append(
             f'<article {data}><small>{esc(date)} · {esc(org)} · {esc(category)}</small><h2><a href="reports/{key}.html">{esc(title)}</a></h2><p>{esc(desc)}</p><small>{esc(" · ".join(words))} · 评分 {esc(score if score is not None else "缺失")}</small>'
             + (' <small class="review">· 待复核</small>' if review else "")

@@ -1,7 +1,4 @@
 from contextlib import closing
-from copy import deepcopy
-from hashlib import file_digest
-import json
 import os
 from pathlib import Path
 import sqlite3
@@ -66,7 +63,7 @@ def sample(**updates):
                 metadata={"title": "报告", "org": "机构", "date": "2026-12-02", **updates})
 
 
-def test_legacy_hit_reads_zero_pages_pngs_clients_requests(monkeypatch=None):
+def test_legacy_hit_reads_zero_pages_pngs_clients_requests():
     with TemporaryDirectory() as directory:
         db = Path(directory) / "t.sqlite"
         counts = Counts()

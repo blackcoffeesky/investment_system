@@ -38,20 +38,31 @@ python -m text_analysis structured image "<证据 ID>" --output evidence.png
 
 旧 pypdf 命令保持原参数和返回结构。例如 python -m text_analysis query "<SHA-256>" --page 1。旧 pypdf 数据与正式结构化查询的兼容及退出条件见 [DESIGN](DESIGN.md)。
 
-## AI 研报阅读原型
+## L0 索引与已有阅读
 
-分析通过独立入口运行，需要已提交的精确解析版本以及进程环境中的 DeepSeek_API_KEY。建议从隔离库开始。图文采集与网页导出使用正式 SQLite 结果。
+分析 CLI 需显式指定文本库，与 DataHub 原件库分离。用隔离库开始。构建索引读取公开的来源登记，无模型、无 PDF 请求；可选解析版本只读对应解析头。
 
 ~~~powershell
-python -m text_analysis.analysis --db review.sqlite run "<SHA-256>" --version 1 --original-db originals.sqlite --budget 0.10 --image-limit 3
-python -m text_analysis.analysis --db review.sqlite list --sha256 "<SHA-256>"
+python -m text_analysis.analysis --db review.sqlite index-build --original-db originals.sqlite --version 1
+python -m text_analysis.analysis --db review.sqlite index-list --history --as-of "2026-12-14T16:30:00+08:00"
+python -m text_analysis.analysis --db review.sqlite index-list --sha256 "<SHA-256>"
+python -m text_analysis.analysis --db review.sqlite list --task legacy_full
 python -m text_analysis.analysis --db review.sqlite export reading
 ~~~
 
-打开 reading/index.html 使用筛选与阅读。相同配置默认复用成功结果，使用 --force 会新建运行。失败保留错误及调用历史，可重新运行。冻结配置和真实评测范围见 ANALYSIS_EVALUATION.md 和任务验收归档。
+用浏览器打开 reading/index.html。索引能先于解析存在，日期过滤表示来源发布日，as-of 是本系统观察时间（含时区）。查看某个来源的修订可加 `--report-id`。历史记录无首次可用时间证据时留空。
 
-新版分析由模型选择正文 N 编号或表格 B 编号与原始列号，再由程序回填。源自图表的视觉读数仍需复核。新旧配置独立；重跑不会覆盖旧结果。第八阶段离线基线回放见 ANALYSIS_EVALUATION.md。
+`run` 仍执行原有全篇阅读，标记为 legacy_full，首次执行要求已提交的精确解析版本与预算，未命中时使用进程环境中的 DeepSeek_API_KEY；命中不要求密钥。多出处用 index-list 查 report_id 后显式选定。源元数据订正或解析/任务配置变化不会沿用旧键。force 追加记录；未确认、待复核、失败不算严格通过。
 
-运行状态分 complete（通过本轮严格契约）、review（待复核阅读结果）和 failed（失败）；非 complete 的 CLI 返回非零。分析仍不能自动证明复合判断的语义正确，质量验收单独人工核对。
+~~~powershell
+python -m text_analysis.analysis --db review.sqlite run "<SHA-256>" --version 1 --original-db originals.sqlite --budget 0.10
+python -m text_analysis.analysis --db migrated.sqlite migrate-copy --from-db old-eval.sqlite
+~~~
 
-开发期可用 `python -m experiment.text_analysis.bench <隔离归档目录> cal` 校准，`freeze` 冻结后再执行 `formal`、`hold`、`fresh`。这个入口只用于本地固定样本，要求已有隔离 SQLite 和样本清单；真实 API 费按持久化流水累计。用 `python -m experiment.text_analysis.bench_report <隔离归档目录>` 离线生成对照表，不发送请求。
+`migrate-copy` 只允许新目标，通过 SQLite backup 保留源库，迁移和对照只发生在副本。已有旧库可直接 list/export，尝试写入会提示先迁移副本。旧结果不补造新指纹。当前未实现新版评级、短卡与深读。
+
+固定样本工具在 `experiment.text_analysis`；`bench_report`、`contrast`、`baseline` 与下列回放命令是离线读取。付费 bench 须另行授权并使用新的隔离副本，不要覆盖冻结归档。
+
+~~~powershell
+python -m experiment.text_analysis.replay_phase8 history/archive/tasks/2026-12-14-phase8
+~~~

@@ -94,7 +94,13 @@ def prepare(originals, *, documents=None, parser_version=None):
     result = []
     heads: dict = {}
     for (rid, digest, source, code), variants in sorted(groups.items(), key=lambda x: x[0][:2]):
-        origins = [variants[k] for k in sorted(variants)]
+        # A sparse duplicate cannot add a revision when another observation includes
+        # all its known fields. Preserve genuinely conflicting variants.
+        candidates = [variants[k] for k in sorted(variants)]
+        origins = [row for row in candidates if not any(
+            richer is not row and all(v is None or richer[k] == v for k, v in row.items())
+            for richer in candidates
+        )]
         values = {}
         conflicts = []
         for field in _FIELDS[2:]:
@@ -128,18 +134,19 @@ def prepare(originals, *, documents=None, parser_version=None):
             # The current public port supplies no provable first-public/first-collected timestamp.
             available_at=None, availability_basis=None, report_type=report_type,
             industry=values["industry"], stock_code=stock_code, stock_name=values["stock_name"],
-            parse=head, rules=INDEX_VERSION, source_snapshot=origins, field_basis=field_basis,
+            parse=head, parse_version_requested=parser_version, rules=INDEX_VERSION, source_snapshot=origins, field_basis=field_basis,
             conflicts=conflicts,
         )
-        row["snapshot_sha256"] = _digest(row)
+        row["snapshot_sha256"] = _digest({k: v for k, v in row.items() if k != "parse_version_requested"})
         result.append(row)
     return result
 
 
 def refresh(db: Path, port, *, documents=None, parser_version=None, observed_at=None):
     """Append changed observations from the public port. No DocumentStore writes."""
+    originals = port.list_report_originals()
     moment = utc_time(observed_at if observed_at is not None else datetime.now(timezone.utc))
-    prepared = prepare(port.list_report_originals(), documents=documents, parser_version=parser_version)
+    prepared = prepare(originals, documents=documents, parser_version=parser_version)
     inserted = 0
     with closing(sqlite3.connect(db, timeout=30)) as con, con:
         con.execute("BEGIN IMMEDIATE")

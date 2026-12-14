@@ -58,7 +58,7 @@ def test_index_without_pdf_and_independent_origins():
         assert len({row["report_id"] for row in found.values()}) == 2
         duplicate = dict(reversed(list(one.items())))
         duplicate["industry"] = " null "
-        assert refresh(db, Port(original(two, duplicate, one)), observed_at=T2)["appended"] == 0
+        assert refresh(db, Port(original(two, duplicate, one, origin("one", title=None))), observed_at=T2)["appended"] == 0
 
 
 def test_index_history_as_of_and_new_pdf():
