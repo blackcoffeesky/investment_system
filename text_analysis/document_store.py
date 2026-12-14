@@ -353,6 +353,22 @@ class DocumentStore:
                 raise
         return True
 
+    def head(
+        self, digest: str, *, parser_id: str, parser_version: str
+    ) -> dict | None:
+        """Read exact snapshot identity and status without decoding any page or image."""
+        identity = _key(digest, parser_id, parser_version)
+        con = self._read("document_parse")
+        if con is None:
+            return None
+        with closing(con):
+            row = con.execute(
+                f"""SELECT sha256,parser_id,parser_version,payload_sha256,
+                    state,page_count,format_version FROM document_parse WHERE {_WHERE}""",
+                identity,
+            ).fetchone()
+        return dict(row) if row is not None else None
+
     def query(
         self,
         digest: str,
