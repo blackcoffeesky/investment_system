@@ -171,7 +171,7 @@ def export(rows, docs, root: Path):
         source = f'<p><a href="{esc(url)}">查看原件来源</a></p>' if url else ""
         heading = f'<h1>{esc(title)}</h1><p class="muted">{esc(org)} · {esc(date)} · {esc(category)} · {esc(" / ".join(topics))}</p>{source}'
         if record.get("reader_preview"):
-            heading += '<p class="review">分析未通过正式校验 · 仅供待复核预览，已排除无效数字和引用</p>'
+            heading += '<p class="review">分析未通过正式校验 · 仅供待复核预览</p>'
         if not r:
             body = (
                 heading

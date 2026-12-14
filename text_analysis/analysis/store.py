@@ -29,7 +29,7 @@ def run(
     cfg = dict(
         mode=mode,
         image_limit=image_limit,
-        version="research-reading-2",
+        version="research-reading-3",
         phase=phase,
         prompts=[SYSTEM, CANDIDATE, SUMMARY],
         chunk_chars=28000,
@@ -66,14 +66,19 @@ def run(
         model=MODEL,
         warnings=warnings,
         calls=[],
+        diagnostics=[],
         pictures={k: refs[k] for k in assets},
         status="failed",
     )
     try:
         record["result"] = analyze(
-            client(record["calls"].append), metadata, refs, assets
+            client(record["calls"].append), metadata, refs, assets, events=record["diagnostics"]
         )
-        record["status"] = "complete"
+        if record["result"].get("reader_review"):
+            record["status"] = "review"
+            record["reader_preview"] = True
+        else:
+            record["status"] = "complete"
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         record["error"] = str(exc)
     with closing(sqlite3.connect(db, timeout=30)) as con, con:

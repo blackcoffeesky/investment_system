@@ -34,7 +34,7 @@ def test_ranges_and_units_not_interchangeable_and_unsure_stays_unsure():
 
 def _summary(numbers):
     return dict(
-        category="其他", conclusion="解读", summary="材料不足",
+        category="其他", conclusion="解读", summary="材料不足", summary_evidence=["T001"],
         industries=[], topics=[], companies=[], keywords=[], claims=[], risks=[], figures=[],
         numbers=numbers, quality={axis:dict(score=None,reason="",evidence=[]) for axis in (
             "信息密度","数据与证据","分析深度","观点明确性","风险与客观性"
