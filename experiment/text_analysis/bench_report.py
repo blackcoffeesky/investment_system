@@ -61,7 +61,7 @@ def report(work, *, pages=False):
     old = {}
     phases = {"s8-cal", "s8-formal", "s8-hold", "s8-fresh", "s8-contrast"}
     for run in listing(db):
-        phase, sample, mode = run["config"]["phase"], run["metadata"]["sample"], run["config"]["mode"]
+        phase, sample, mode = run.get("labels", {}).get("phase", run["config"].get("phase")), run["metadata"]["sample"], run["config"]["mode"]
         if phase in phases and run["metadata"].get("bench_config") == active:
             chosen[(phase, sample, mode)] = run
         elif phase in {"calibration", "formal", "holdout"} and mode == "C":

@@ -7,7 +7,9 @@ from pathlib import Path
 from text_analysis.document_store import DocumentStore
 from .reading import reading_client
 from .site import export
-from .store import listing, run
+from .index import prepare
+from .pipeline import indexed_snapshot, run_legacy
+from .store import listing
 
 
 def main():
@@ -21,6 +23,7 @@ def main():
     execute.add_argument("--budget", type=float, required=True)
     execute.add_argument("--image-limit", type=int, default=3)
     execute.add_argument("--force", action="store_true")
+    execute.add_argument("--report-id")
     view = sub.add_parser("list")
     view.add_argument("--phase")
     view.add_argument("--sha256")
@@ -36,28 +39,15 @@ def main():
 
         originals = DataPort(args.original_db)
         database_path(args.db, originals.db_path)
-        candidates = originals.list_report_originals(args.sha256)
-        if not candidates:
-            parser.error("original not registered")
-        original = candidates[0]
-        origin = next(iter(original.get("origins", [])), {})
-        meta = dict(
-            sha256=args.sha256,
-            title=origin.get("title"),
-            org=origin.get("org"),
-            date=original.get("published_date"),
-            url=origin.get("url"),
-            category=origin.get("category"),
-        )
-        result = run(
-            args.db,
-            documents,
-            meta,
-            version=args.version,
-            image_limit=args.image_limit,
-            client=lambda log: reading_client(log, budget=args.budget),
-            force=args.force,
-            phase="regular",
+        candidates = prepare(originals.list_report_originals(args.sha256))
+        if args.report_id:
+            candidates = [row for row in candidates if row["report_id"] == args.report_id]
+        if len(candidates) != 1:
+            parser.error("select an unambiguous source report with --report-id")
+        result = run_legacy(
+            args.db, documents, indexed_snapshot(candidates[0]), version=args.version,
+            image_limit=args.image_limit, client=lambda log: reading_client(log, budget=args.budget),
+            force=args.force, labels={"phase": "regular"},
         )
         print(json.dumps(result, ensure_ascii=False))
         return int(result["status"] != "complete")
@@ -68,7 +58,7 @@ def main():
                 [
                     r
                     for r in rows
-                    if (args.sha256 is None or r["identity"]["sha256"] == args.sha256)
+                    if (args.sha256 is None or (r.get("sha256") or (r.get("identity") or {}).get("sha256")) == args.sha256)
                     and (args.config is None or r["config_sha256"] == args.config)
                 ],
                 ensure_ascii=False,
@@ -76,7 +66,8 @@ def main():
         )
     else:
         latest = {
-            r["identity"]["sha256"]: r for r in rows if r["config"]["mode"] == "C"
+            (r.get("sha256") or (r.get("identity") or {}).get("sha256")): r
+            for r in rows if r["config"].get("mode") == "C"
         }
         export(latest.values(), documents, args.output)
     return 0

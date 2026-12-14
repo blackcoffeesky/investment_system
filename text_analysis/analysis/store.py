@@ -1,111 +1,124 @@
-"""Persist immutable analysis runs and reuse complete matching results."""
+"""SQLite analysis history, exact-key lookup, and explicit legacy migration."""
 
 from contextlib import closing
-from hashlib import sha256
 import json
+from pathlib import Path
 import sqlite3
-from uuid import uuid4
 
-from .model import MODEL
-from .reading import SUMMARY, SYSTEM, CANDIDATE, analyze
-from .inputs import build
+_OLD = ("run_id", "sha256", "parser_id", "parser_version", "payload_sha256", "model",
+        "config_sha256", "status", "created_at", "record")
+_NEW = ("report_id", "index_id", "task", "task_version", "output_version", "input_sha256")
+_DDL = """CREATE TABLE IF NOT EXISTS report_analysis(
+    run_id TEXT PRIMARY KEY, sha256 TEXT, parser_id TEXT, parser_version TEXT,
+    payload_sha256 TEXT, model TEXT, config_sha256 TEXT NOT NULL, status TEXT NOT NULL,
+    created_at TEXT NOT NULL, record TEXT NOT NULL,
+    report_id TEXT, index_id INTEGER, task TEXT NOT NULL, task_version TEXT NOT NULL,
+    output_version TEXT NOT NULL, input_sha256 TEXT
+)"""
+_LOOKUP = """CREATE INDEX IF NOT EXISTS analysis_task_lookup ON report_analysis
+    (report_id,task,task_version,output_version,input_sha256,config_sha256,status,created_at)"""
 
 
-def run(
-    db,
-    documents,
-    metadata,
-    *,
-    mode="C",
-    image_limit=3,
-    version="1",
-    client,
-    force=False,
-    phase="formal",
-    chunk_chars=28000,
-    context=None,
-):
-    digest = metadata["sha256"]
-    identity, refs, assets, warnings = build(
-        documents, digest, version=version, mode=mode, image_limit=image_limit
-    )
-    cfg = dict(
-        mode=mode,
-        image_limit=image_limit,
-        version="research-reading-3",
-        phase=phase,
-        prompts=[SYSTEM, CANDIDATE, SUMMARY],
-        chunk_chars=chunk_chars,
-        context=context,
-        thinking="disabled",
-        temperature=0,
-    )
-    cfg_hash = sha256(
-        json.dumps(cfg, ensure_ascii=False, sort_keys=True).encode()
-    ).hexdigest()
+def _ro(db: Path):
+    return sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+
+
+def _columns(con):
+    return tuple(row[1] for row in con.execute("PRAGMA table_info(report_analysis)"))
+
+
+def _ensure(con):
+    before = _columns(con)
+    if before == _OLD:
+        raise ValueError("legacy analysis schema: explicitly migrate an isolated copy before writing")
+    if before and before != _OLD + _NEW:
+        raise ValueError("unrecognized analysis schema")
+    con.execute(_DDL)
+    con.execute(_LOOKUP)
+
+
+def migrate(db: Path):
+    """Upgrade an explicitly supplied isolated database, preserving legacy row bytes."""
+    if not db.is_file():
+        raise ValueError("an existing isolated copy is required")
     with closing(sqlite3.connect(db, timeout=30)) as con, con:
-        con.execute("""CREATE TABLE IF NOT EXISTS report_analysis(
-            run_id TEXT PRIMARY KEY, sha256 TEXT NOT NULL, parser_id TEXT NOT NULL,
-            parser_version TEXT NOT NULL, payload_sha256 TEXT NOT NULL, model TEXT NOT NULL,
-            config_sha256 TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
-            record TEXT NOT NULL)""")
-        con.execute("""CREATE INDEX IF NOT EXISTS analysis_lookup ON report_analysis(
-            sha256, parser_id, parser_version, payload_sha256, model, config_sha256, status, created_at)""")
-        key = (*identity.values(), MODEL, cfg_hash)
-        if not force:
-            row = con.execute(
-                """SELECT record FROM report_analysis WHERE sha256=? AND parser_id=? AND
-                parser_version=? AND payload_sha256=? AND model=? AND config_sha256=? AND status='complete'
-                ORDER BY created_at DESC LIMIT 1""",
-                key,
-            ).fetchone()
-            if row:
-                return dict(json.loads(row[0]), reused=True)
-    record: dict = dict(
-        run_id=uuid4().hex,
-        identity=identity,
-        config=cfg,
-        config_sha256=cfg_hash,
-        metadata=metadata,
-        model=MODEL,
-        warnings=warnings,
-        calls=[],
-        diagnostics=[],
-        pictures={k: refs[k] for k in assets},
-        status="failed",
-    )
-    try:
-        record["result"] = analyze(
-            client(record["calls"].append),
-            {k: metadata[k] for k in ("title", "org", "date", "category") if k in metadata},
-            refs, assets, chunk_chars=chunk_chars, events=record["diagnostics"]
-        )
-        if record["result"].get("reader_review"):
-            record["status"] = "review"
-            record["reader_preview"] = True
-        else:
-            record["status"] = "complete"
-    except (ValueError, TypeError, KeyError, AttributeError) as exc:
-        record["error"] = str(exc)
-    with closing(sqlite3.connect(db, timeout=30)) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        before = _columns(con)
+        if before != _OLD:
+            _ensure(con)
+            return 0
+        con.execute("ALTER TABLE report_analysis RENAME TO report_analysis_old")
+        _ensure(con)
+        cols = ",".join(_OLD)
         con.execute(
-            """INSERT INTO report_analysis VALUES (?,?,?,?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'),?)""",
-            (
-                record["run_id"],
-                *key,
-                record["status"],
-                json.dumps(record, ensure_ascii=False, allow_nan=False),
-            ),
+            f"""INSERT INTO report_analysis ({cols},task,task_version,output_version)
+                SELECT {cols},'legacy_full','research-reading-3','legacy/3' FROM report_analysis_old"""
         )
-    return record
+        changed = con.execute("SELECT changes()").fetchone()[0]
+        for left, right in (("report_analysis_old", "report_analysis"), ("report_analysis", "report_analysis_old")):
+            if con.execute(
+                f"SELECT {cols} FROM {left} EXCEPT SELECT {cols} FROM {right} LIMIT 1"
+            ).fetchone():
+                raise ValueError("legacy migration verification failed")
+        con.execute("DROP TABLE report_analysis_old")
+        return changed
 
 
-def listing(db, *, phase=None):
-    with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as con:
-        rows = [
-            json.loads(row[0])
-            for row in con.execute(
-                "SELECT record FROM report_analysis ORDER BY created_at,run_id"
-            )
-        ]
-    return [r for r in rows if phase is None or r["config"]["phase"] == phase]
+def reusable(db: Path, *, report_id, task, task_version, output_version, input_sha256, config_sha256):
+    if not db.is_file():
+        return None
+    with closing(_ro(db)) as con:
+        if _columns(con) != _OLD + _NEW:
+            return None
+        entry = con.execute(
+            """SELECT record FROM report_analysis WHERE report_id=? AND task=? AND task_version=?
+               AND output_version=? AND input_sha256=? AND config_sha256=? AND status='complete'
+               AND COALESCE(json_extract(record,'$.reuse_allowed'),1)=1
+               ORDER BY created_at DESC,rowid DESC LIMIT 1""",
+            (report_id, task, task_version, output_version, input_sha256, config_sha256),
+        ).fetchone()
+    return json.loads(entry[0]) if entry else None
+
+
+def append(db: Path, record):
+    identity = record.get("identity") or {}
+    values = (
+        record["run_id"], record.get("sha256"), identity.get("parser_id"),
+        identity.get("parser_version"), identity.get("payload_sha256"), record.get("model"),
+        record["config_sha256"], record["status"], json.dumps(record, ensure_ascii=False, allow_nan=False),
+        *[record.get(k) for k in _NEW],
+    )
+    with closing(sqlite3.connect(db, timeout=30)) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        _ensure(con)
+        con.execute(
+            """INSERT INTO report_analysis
+               (run_id,sha256,parser_id,parser_version,payload_sha256,model,config_sha256,status,record,
+                report_id,index_id,task,task_version,output_version,input_sha256,created_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))""",
+            values,
+        )
+
+
+def validate_writable_schema(db: Path):
+    """Fail before evidence work or model calls if an explicit migration is needed."""
+    if not db.is_file():
+        return
+    with closing(_ro(db)) as con:
+        before = _columns(con)
+    if before == _OLD:
+        raise ValueError("legacy analysis schema: explicitly migrate an isolated copy before writing")
+    if before and before != _OLD + _NEW:
+        raise ValueError("unrecognized analysis schema")
+
+
+def listing(db: Path, *, phase=None):
+    if not db.is_file():
+        return []
+    with closing(_ro(db)) as con:
+        if not _columns(con):
+            return []
+        rows = [json.loads(row[0]) for row in con.execute(
+            "SELECT record FROM report_analysis ORDER BY created_at,rowid"
+        )]
+    return [row for row in rows if phase is None or row.get("labels", {}).get("phase", row["config"].get("phase")) == phase]

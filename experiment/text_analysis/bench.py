@@ -12,14 +12,15 @@ from uuid import uuid4
 from text_analysis.document_store import DocumentStore
 from text_analysis.analysis.model import BudgetError, MODEL, TransportError
 from text_analysis.analysis.reading import reading_client
-from text_analysis.analysis.store import listing, run
+from text_analysis.analysis.store import listing
+from text_analysis.analysis.pipeline import run_legacy
 
 CAL = {"0", "1", "23", "35"}
 FORMAL = {"3", "4", "5", "8", "11", "15", "18", "24", "26", "28", "29", "37"}
 HOLD = {"extra62", "extra75", "extra189"}
 FRESH = {"fresh203", "fresh208", "fresh220"}
 CONTRAST = {"4", "5", "8", "18", "28", "29"}
-MODEL_FILES = ("contract.py", "model.py", "reading.py", "inputs.py", "numbers.py", "store.py")
+MODEL_FILES = ("contract.py", "model.py", "reading.py", "inputs.py", "numbers.py", "store.py", "pipeline.py")
 CEILING = 5.0
 
 
@@ -151,9 +152,11 @@ def evaluate(work, action, *, retry=False, limit=CEILING):
                 return reading_client(settled, budget=limit, reserve=ledger.reserve)
 
             metadata = dict(chosen[sample], bench_config=active)
-            return run(db, DocumentStore(db), metadata, phase=phase, mode=mode, client=client,
-                       force=retry, chunk_chars=10_000_000 if action == "contrast" else 28_000,
-                       context=digest(json.dumps(active, sort_keys=True).encode()))
+            source = metadata.get("info_code") or metadata["sha256"]
+            snap = dict(report_id=f"evaluation:{source}", sha256=metadata["sha256"], metadata=metadata)
+            return run_legacy(db, DocumentStore(db), snap, mode=mode, client=client,
+                              force=True, chunk_chars=10_000_000 if action == "contrast" else 28_000,
+                              labels={"phase": phase})
 
         with ThreadPoolExecutor(max_workers=3) as pool:
             futures = [pool.submit(evaluate_one, sample, mode) for sample in sorted(samples) for mode in modes]
