@@ -41,6 +41,20 @@ FREQ_HINT = {
 MONEY_TABLES = ("m1_yoy", "m2_yoy", "m1_level", "m2_level")
 
 
+def sync_period_metadata(con: sqlite3.Connection) -> None:
+    """把已有表的频率、市场和发布宽限对齐到 FREQ_HINT，不扫描业务行。"""
+    columns = {row[1] for row in con.execute("PRAGMA table_info(metadata)")}
+    if not {"market", "lag_days"}.issubset(columns):
+        migrate_metadata(con, commit=False)
+    current = {row[0]: tuple(row[1:]) for row in con.execute(
+        "SELECT name, freq, market, lag_days FROM metadata")}
+    changes = [(freq, market, lag, name)
+               for name, (freq, market, lag) in FREQ_HINT.items()
+               if name in current and current[name] != (freq, market, lag)]
+    if changes:
+        con.executemany("UPDATE metadata SET freq=?, market=?, lag_days=? WHERE name=?", changes)
+
+
 def ensure_metadata(con: sqlite3.Connection, *, commit: bool = True) -> int:
     """给"有表但没有 metadata 行"的表补一条最小元数据。
 
@@ -58,16 +72,11 @@ def ensure_metadata(con: sqlite3.Connection, *, commit: bool = True) -> int:
         f"SELECT name FROM sqlite_master WHERE type='table'"
         f" AND name NOT IN ({ph})"
         f" AND name NOT LIKE 'ops_%' AND name NOT LIKE 'sqlite_%'", INFRA_TABLES)]
-    # 先纠正**已有表**的 market / lag：发布滞后和市场归属会变，
-    # 但这段逻辑以前只在新表分支里跑，老表永远修不到（周末被当缺口的根因）。
     # 登记为 EAV 的表：老库可能已被猜成 multi → 就地纠正（幂等）
     for name in EAV_TABLES:
         con.execute("UPDATE metadata SET kind='eav' WHERE name=? AND kind!='eav'", (name,))
 
-    for name, (freq, market, lag) in FREQ_HINT.items():
-        if name in have:
-            con.execute("UPDATE metadata SET lag_days=?, market=?, freq=?"
-                        " WHERE name=?", (lag, market, freq, name))
+    sync_period_metadata(con)
 
     n = 0
     for name in names:

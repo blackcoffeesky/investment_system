@@ -85,5 +85,5 @@ DECLARATIONS = (
 )
 
 PLANS = (
-    SyncPlan('gold_cot_net_long', 'series', release_lag_days=0, note='CFTC Legacy：非商业净多头/未平仓量（%）'),
+    SyncPlan('gold_cot_net_long', 'series', note='CFTC Legacy：非商业净多头/未平仓量（%）'),
 )

@@ -15,7 +15,7 @@ from datahub import ROOT, pipeline
 from datahub.core.conn import bind_database, connect
 from datahub.core.schema import DATA_DDL
 from datahub.core import write
-from datahub.core.metadata_maintenance import ensure_metadata, refresh_metadata
+from datahub.core.metadata_maintenance import ensure_metadata, refresh_metadata, sync_period_metadata
 from datahub.registration import BUSINESS_TARGET, FetchResult, Registry, SyncPlan, Source, load_registry
 from datahub.sources.feeds.ashare import QuotaExhausted
 
@@ -83,8 +83,6 @@ def _source_due(con: sqlite3.Connection, schedule: SyncPlan, tables: list[str],
             continue
         freq = str(row[0] or "D").upper()
         lag, end = int(row[1] or 0), row[2]
-        if schedule.release_lag_days is not None:
-            lag = schedule.release_lag_days
 
         if freq == "D":
             triggered.append(t)
@@ -255,6 +253,9 @@ def run(start: str | None = None, end: str | None = None,
         try:
             con.executescript(DATA_DDL)
             write.ensure_tables(con, sorted({table for _, dataset, _ in picked for table in dataset.tables}))
+            sync_period_metadata(con)
+            if con.in_transaction:
+                con.commit()
         except Exception:
             con.close()
             raise

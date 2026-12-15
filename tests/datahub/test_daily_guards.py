@@ -451,6 +451,53 @@ def test_cpi_daily_predicts_with_full_history_without_lookahead():
         assert len(overlap) and daily.loc[overlap].equals(later.loc[overlap])
 
 
+def test_cot_daily_sync_uses_one_release_lag_before_and_after_fetch():
+    from contextlib import closing
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from datahub.registration import load_registry
+    from datahub.sync import run
+
+    table = "gold_cot_net_long"
+    old, new, today = "2026-12-06", "2026-12-13", "2026-12-15"
+    with tempfile.TemporaryDirectory() as directory:
+        db = Path(directory) / "legacy.sqlite"
+        with closing(sqlite3.connect(db)) as con:
+            con.executescript(DATA_DDL)
+            con.execute(f'CREATE TABLE "{table}" (date TEXT PRIMARY KEY, value REAL)')
+            con.execute(f'INSERT INTO "{table}" VALUES (?, 1.0)', (old,))
+            con.execute(
+                "INSERT INTO metadata(name, kind, freq, market, lag_days, start_date, end_date, n_rows)"
+                " VALUES (?, 'single', 'W', 'NONE', 3, ?, ?, 1)", (table, old, old))
+            con.commit()
+
+        registry = load_registry(targets={"business": db})
+        fetch = Mock(__name__="cot_fixture", return_value=pd.Series([1.0], index=pd.to_datetime([old])))
+        registry = replace(registry, sources={**registry.sources,
+                                             table: replace(registry.sources[table], fetch=fetch)})
+
+        def daily(**kwargs):
+            return run(start=old, end=today, today=today, only=[table], registry=registry, **kwargs).iloc[0]
+
+        before = db.read_bytes()
+        daily(dry_run=True)
+        assert db.read_bytes() == before
+        fetch.reset_mock()
+
+        result = daily()
+        fetch.assert_called_once()
+        assert result["triggered_by"] == [table] and result["partial"] == [table]
+        assert not result["window_complete"]
+        with closing(sqlite3.connect(db)) as con:
+            assert con.execute("SELECT lag_days, end_date FROM metadata WHERE name=?",
+                               (table,)).fetchone() == (0, old)
+        fetch.return_value = pd.Series([2.0], index=pd.to_datetime([new]))
+        result = daily()
+        assert fetch.call_count == 2 and result["partial"] == [] and result["window_complete"]
+        assert daily()["window_complete"] and fetch.call_count == 2
+
+
 def test_cot_keeps_one_final_observation_per_completed_week():
     from datahub.sources.feeds.cftc import _weekly_gold
     series = pd.Series([1., 2., 3., 4.], index=pd.to_datetime(

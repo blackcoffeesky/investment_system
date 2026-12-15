@@ -225,6 +225,10 @@ writer 移入差异阶段，文件发现、发布、校验与实际提交行数�
 
 ### 5.4 同步记录、覆盖与窗口确认
 
+正式日更在抓取决策前将已有表的频率、市场及发布宽限从 `FREQ_HINT` 更新到 metadata，
+不扫描业务行，也不在预演写库。到期判断、写后覆盖复核及健康/完整性检查统一读取
+`metadata.lag_days`；抓取间隔仍由同步计划单独控制。
+
 日更写入成功后，sync 为每张目标表更新 `sync_log.last_at`，一并提交来源说明。
 此时轮末 metadata 尚未刷新，`_still_behind()` 直接检查可判断周期的实体表 `MAX(date)`，
 把仍未达期的表放入 `partial`。日频、稀疏事件和缺少频率信息的首次登记不靠这一项判断完整性。
@@ -317,7 +321,7 @@ DataHub 管理文件身份、出处和可用性。页文本、解析版本和内
 |---|---|
 | [conn.py](core/conn.py) | 解析实际路径、连接与事务管理。`bind_database()` 让来源内部的隐式查询继承本次库绑定。测试模式保护默认库 |
 | [schema.py](core/schema.py) | 公共表结构、EAV 和原件字段定义，维护已有库结构 |
-| [metadata_maintenance.py](core/metadata_maintenance.py) | `ensure_metadata()` 补登记，`refresh_metadata()` 更新覆盖起止和行数，原件按发布日期单独统计 |
+| [metadata_maintenance.py](core/metadata_maintenance.py) | `sync_period_metadata()` 对齐周期配置，`ensure_metadata()` 补登记，`refresh_metadata()` 更新覆盖起止和行数，原件按发布日期单独统计 |
 | [write.py](core/write.py) | 建表、补列、按业务键写入、通用差异比较及原件登记。日更抓取前的 `ensure_tables()` 使用空闲连接独立初始化 |
 | [read.py](core/read.py) | 表类型识别、长表和静态表字段定义、按条件读取、长表透视及原件文件校验 |
 

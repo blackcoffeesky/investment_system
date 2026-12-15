@@ -102,10 +102,6 @@ def run(path: Path | None = None, recent_days: int = 90,
     # 报出来只会和 `freshness` 的结论互相打脸。过滤**必须在**，别删。
     registry = load_registry()
     frozen = _frozen_tables(registry)
-    release_overrides = {table: plan.release_lag_days
-                         for _, ds, plan in registry.scheduled_sources()
-                         if plan.release_lag_days is not None and plan.enabled
-                         for table in ds.tables}
     skipped_frozen: list[str] = []
     rows = report_rows
     for m in meta.to_dict("records"):
@@ -188,7 +184,7 @@ def run(path: Path | None = None, recent_days: int = 90,
         recent = [d for d in missing if d >= cutoff]
         old = len(missing) - len(recent)
         actual = _txt(m.get("end_date"))
-        lag = release_overrides.get(name, _int(m.get("lag_days")))
+        lag = _int(m.get("lag_days"))
         # Internal holes are already published; tail gaps observe the source grace period.
         actionable = [d for d in recent if (actual and d < actual) or
                       _today.tz_localize(None) > pd.Timestamp(d) + pd.Timedelta(days=lag)]

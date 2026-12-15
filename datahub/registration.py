@@ -54,7 +54,6 @@ class SyncPlan:
     note: str = ""
     backfill: Callable[..., Any] | None = None
     freshness_from_sync: bool = False  # Current snapshot; change rows may be sparse.
-    release_lag_days: int | None = None  # Override metadata for scheduling only.
 
 
 @dataclass(frozen=True)
