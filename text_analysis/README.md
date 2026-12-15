@@ -61,8 +61,8 @@ python -m text_analysis.analysis --db migrated.sqlite migrate-copy --from-db old
 
 `migrate-copy` 只允许新目标，通过 SQLite backup 保留源库，迁移和对照只发生在副本。已有旧库可直接 list/export，尝试写入会提示先迁移副本。旧结果不补造新指纹。当前未实现新版评级、短卡与深读。
 
-固定样本工具在 `experiment.text_analysis`；`bench_report`、`contrast`、`baseline` 与下列回放命令是离线读取。付费 bench 须另行授权并使用新的隔离副本，不要覆盖冻结归档。
+固定样本工具在 `tests.text_analysis.evaluation`；`bench_report`、`contrast`、`baseline` 与下列回放命令是离线读取。付费 bench 须另行授权并使用新的隔离副本，不要覆盖冻结归档。
 
 ~~~powershell
-python -m experiment.text_analysis.replay_phase8 history/archive/tasks/2026-12-14-phase8
+python -m tests.text_analysis.evaluation.replay_phase8 history/archive/tasks/2026-12-14-phase8
 ~~~

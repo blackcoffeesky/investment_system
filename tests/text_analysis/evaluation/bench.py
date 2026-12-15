@@ -80,7 +80,7 @@ class Ledger:
 
 
 def snapshot(work):
-    module = Path(__file__).resolve().parents[2] / "text_analysis" / "analysis"
+    module = Path(__file__).resolve().parents[3] / "text_analysis" / "analysis"
     return dict(model=MODEL, manifest=digest((work / "manifest.json").read_bytes()),
                 code={name: digest((module / name).read_bytes()) for name in MODEL_FILES},
                 peak_usd_per_million=[.006, .30, 1.20])

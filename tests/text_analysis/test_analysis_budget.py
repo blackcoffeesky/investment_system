@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from experiment.text_analysis.bench import BudgetError, Ledger, TransportError
+from tests.text_analysis.evaluation.bench import BudgetError, Ledger, TransportError
 
 
 def test_cumulative_budget_keeps_interrupted_reservation():
