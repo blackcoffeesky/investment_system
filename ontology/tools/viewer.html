@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>金融概念图 · Quant</title>
+<style>
+:root{color-scheme:light;--ink:#17263c;--muted:#52647b;--line:#d9e3ee;--blue:#185d97;--teal:#08776d;--bg:#f4f7fb;--paper:#fff;--soft:#eaf3fb;--focus:#b94e1a}
+*{box-sizing:border-box} body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.48 system-ui,"Microsoft YaHei","PingFang SC",sans-serif}
+h1,h2,h3,p{margin:0} h1{font-size:30px;line-height:1.24;letter-spacing:.02em} h2{font-size:19px;overflow-wrap:anywhere} h3{font-size:13px;margin-bottom:.3rem}
+header{display:flex;justify-content:space-between;gap:16px;padding:20px 26px 16px;background:var(--paper);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:14px}.mark{display:grid;place-items:center;width:48px;height:48px;border-radius:13px;color:#e3f5ff;background:#123554;font-weight:800;font-size:21px}
+.dek,.hint,.meta{font-size:13px;color:var(--muted)} .stats{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.stats span,#version{border-radius:8px;padding:5px 9px;background:#edf3f8;color:#23425c;font-size:13px}#version{font:12px/1.5 ui-monospace,Consolas,monospace}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(310px,340px);gap:14px;padding:14px 24px 16px;min-width:0}
+.canvas-card,aside,.toolbar{background:white;border:1px solid var(--line);border-radius:13px}.canvas-card{overflow:hidden}.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:9px;padding:10px;border:0;border-radius:0;border-bottom:1px solid var(--line)} label{font-weight:650;font-size:13px;white-space:nowrap}.toolgroup{display:flex;align-items:center;gap:5px}
+button,select,input{font:inherit;color:inherit}button,select{background:#fff;border:1px solid #bdccd9;border-radius:7px;cursor:pointer;padding:5px 9px}button:disabled{color:#7a8a9b;cursor:not-allowed}button:hover,button:focus-visible{background:var(--soft);border-color:var(--blue)} input{border:1px solid #bdccd9;border-radius:7px;padding:5px 8px;min-width:0;width:100%}
+.search{flex:1;min-width:170px;position:relative}#results{position:absolute;z-index:3;top:100%;right:0;left:0;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 9px 22px #12355433;padding:5px;max-height:300px;overflow:auto}
+#results button{display:block;text-align:left;width:100%;border:0}#results small{margin-left:.5rem;color:var(--muted)} #results[hidden]{display:none}
+.stage{position:relative;height:clamp(540px,73vh,1000px);min-width:0;background-color:#f8fafc;background-image:radial-gradient(#c6d2df 1px,transparent 1px);background-size:18px 18px}
+svg{display:block;height:100%;width:100%;touch-action:none;cursor:grab}svg.dragging{cursor:grabbing}.node{cursor:pointer;outline:0}.node rect{fill:#fff;stroke:#9bb0c4;stroke-width:1.5}.node text{fill:#182c42;font-weight:650}.node.root rect{fill:#eaf3fa;stroke:#4d7394}.node.direct rect{fill:#e3f0fe;stroke:var(--blue);stroke-width:2.5}.node.inferred rect{fill:#e9f6f1;stroke:var(--teal);stroke-dasharray:4 2}.node.selected rect,.node:focus-visible rect{fill:#fff1e7;stroke:var(--focus);stroke-width:3}.node.dim{opacity:.64}.node .sub{font-weight:400;fill:#4b657e;font-size:11px}.edge{fill:none;stroke:#9aaec2;stroke-width:1.6}.edge.off{opacity:.4}.edge.direct{stroke:var(--blue);stroke-width:2.75}.edge.inferred{stroke:var(--teal);stroke-width:2;stroke-dasharray:5 4}.arrow{fill:#6b829b}
+.status{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:7px 11px;border-top:1px solid var(--line)}#view-status{font-variant-numeric:tabular-nums}aside{max-height:calc(clamp(540px,73vh,1000px) + 98px);overflow:auto;padding:16px;min-width:0}
+aside section+section{margin-top:12px;padding-top:11px;border-top:1px solid #e4ebf3}#summary p{margin-top:8px}.token{overflow-wrap:anywhere;font-family:ui-monospace,Consolas,monospace;color:#41617e}.relation-label{display:inline-flex;align-items:center;gap:6px}.legend{display:flex;gap:10px;flex-wrap:wrap}.chip{display:inline-block;margin:2px 4px 2px 0;padding:2px 6px;font-size:12px;border-radius:6px}.swatch{display:inline-block;width:11px;height:11px;border-radius:3px;border:1px solid var(--blue);background:#e3f0fe;vertical-align:-1px;margin-right:3px}.swatch.inferred{border:1px dashed var(--teal);background:#e9f6f1}.swatch.selected{border-color:var(--focus);background:#fff1e7}.path{padding:4px 0;overflow-wrap:anywhere;color:#29455f}
+@media(max-width:850px){main{grid-template-columns:minmax(0,1fr);padding:10px}header{padding:12px}.stage{height:58vh}aside{max-height:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="mark" aria-hidden="true">Q</span><div><h1>金融概念图</h1><p class="dek">QUANT ONTOLOGY · 离线审阅</p></div></div>
+  <div class="stats" aria-label="图统计"><span id="count-nodes"></span><span id="count-roots"></span><span id="count-edges"></span><code id="version"></code></div>
+</header>
+<main aria-label="金融概念图浏览器">
+  <div class="canvas-card">
+    <div class="toolbar">
+      <div class="toolgroup"><label for="root">领域</label><select id="root"><option value="">全部领域</option></select></div>
+      <div class="toolgroup search"><label for="query">查找</label><input type="search" id="query" placeholder="名称、ID 或别名" aria-controls="results" autocomplete="off"><div id="results" hidden aria-label="匹配节点"></div></div>
+      <div class="toolgroup" aria-label="图缩放"><button type="button" id="minus" aria-label="缩小">−</button><button type="button" id="plus" aria-label="放大">＋</button><button type="button" id="fit">适应画布</button><button type="button" id="focus" aria-pressed="false" disabled>仅看关联</button></div>
+    </div>
+    <div class="stage"><svg id="canvas" aria-label="分类图，箭头从子节点指向父节点"><defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="arrow" d="M0 0 L8 4 L0 8 Z"/></marker></defs><g id="world"></g></svg></div>
+    <div class="status hint"><span id="view-status" aria-live="polite"></span><span>拖动画布平移 · 滚轮或按钮缩放 · 箭头指向直接父节点</span></div>
+  </div>
+  <aside aria-label="节点与关系详情">
+    <section id="summary" aria-live="polite"><h2>选择一个概念</h2><p class="hint">点击图中节点，或搜索名称、标准 ID、别名。这里会显示直接关系、推导范围和到根路径。</p></section>
+    <section class="legend hint" aria-label="图例"><span><i class="swatch selected"></i>当前节点</span><span><i class="swatch"></i>直接关系</span><span><i class="swatch inferred"></i>推导关系</span></section>
+    <section id="relationships" hidden><h3>直接分类</h3><div id="parents"></div><div id="children"></div><h3>推导分类</h3><div id="ancestors"></div><div id="descendants"></div></section>
+    <section id="path-panel" hidden><h3>分类路径 · 子 → 根</h3><div id="paths"></div></section>
+    <section class="hint">分类边用于导航；不表示证券行业归属、供应链、数据可用时间或因果关系。推导高亮不会创建新边。</section>
+  </aside>
+</main>
+<script id="ontology-data" type="application/json"><!-- ONTOLOGY_DATA --></script>
+<script>
+"use strict";
+const data = JSON.parse(document.getElementById('ontology-data').textContent);
+const by = new Map(data.nodes.map(node => [node.id,node]));
+const next = new Map(data.nodes.map(node => [node.id,[]]));
+for (const node of data.nodes) for (const parent of node.parents) next.get(parent).push(node.id);
+const el = id => document.getElementById(id);
+const root = el('root'), query = el('query'), results = el('results'), svg = el('canvas'), world = el('world');
+let selected = '', focusOnly = false, visible = new Set(), positions = new Map(), bounds = {}, drag = null, moved = false;
+let camera = {x:0,y:0,k:1};
+const nodeW = 180, nodeH = 48, column = 226, row = 60, pad = 22;
+const ns = 'http://www.w3.org/2000/svg';
+function shape(tag, attrs = {}) {
+  const item = document.createElementNS(ns,tag);
+  for (const [key,value] of Object.entries(attrs)) item.setAttribute(key,value);
+  return item;
+}
+function html(tag, text, cls) {
+  const item = document.createElement(tag);
+  item.textContent = text;
+  if (cls) item.className = cls;
+  return item;
+}
+function button(text, action) {
+  const item = html('button',text,'chip');
+  item.type = 'button';
+  item.addEventListener('click',action);
+  return item;
+}
+const above = id => by.get(id).parents;
+const below = id => next.get(id);
+function traverse(seeds, link) {
+  const todo = [...seeds], seen = new Set();
+  while (todo.length) {
+    const id = todo.pop();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    todo.push(...link(id));
+  }
+  return seen;
+}
+const links = data.nodes.flatMap(n => n.parents.map(p => [n.id,p]));
+const ROOTS = new Set(data.roots);
+el('count-nodes').textContent = data.nodes.length+' 个节点';
+el('count-roots').textContent = data.roots.length+' 个根';
+el('count-edges').textContent = links.length+' 条边';
+el('version').textContent = data.version.slice(0,12);
+el('version').title = 'SHA-256: '+data.version;
+for (const id of data.roots) {
+  const option = html('option',by.get(id).name);
+  option.value = id;
+  root.append(option);
+}
+function layout() {
+  const scope = root.value;
+  visible = focusOnly && selected ? new Set([...traverse([selected],above),...traverse([selected],below)]) :
+    scope ? traverse([scope],below) : new Set(by.keys());
+  let level = new Map(), heightRank = new Map(), rows = new Map();
+  // Parent-first layer assignment in the induced subgraph. Every edge is leftwards.
+  let pending = new Map(), queue = [];
+  for (const id of visible) {
+    const count = above(id).filter(p=>visible.has(p)).length;
+    pending.set(id,count);
+    if (!count) { queue.push(id); level.set(id,0); }
+  }
+  for (let i=0;i<queue.length;i++) {
+    const id = queue[i], lv = level.get(id);
+    if (!rows.has(lv)) rows.set(lv,[]);
+    rows.get(lv).push(id);
+    for (const child of below(id)) if (visible.has(child)) {
+      level.set(child,Math.max(level.get(child)||0,lv+1));
+      const value = pending.get(child)-1;
+      pending.set(child,value);
+      if (!value) queue.push(child);
+    }
+  }
+  const sorted = [...rows].sort((a,b) => a[0]-b[0]);
+  // Fold dense levels into sibling subcolumns to keep the full overview legible.
+  // All subcolumns of a parent's level remain strictly left of each child level.
+  const capacity = Math.max(8,Math.ceil(Math.sqrt(visible.size*2.7)));
+  const maxRows = Math.min(capacity,Math.max(...sorted.map(([,ids])=>ids.length)));
+  positions = new Map();
+  let xColumn = 0;
+  for (const [,ids] of sorted) {
+    const weight = id => {
+      const rank = above(id).filter(p=>heightRank.has(p)).map(p=>heightRank.get(p));
+      return rank.length ? rank.reduce((a,b)=>a+b,0)/rank.length : 0;
+    };
+    ids.sort((a,b)=>weight(a)-weight(b)||a.localeCompare(b,'en'));
+    const columns = Math.ceil(ids.length/capacity);
+    const perColumn = Math.ceil(ids.length/columns);
+    for(let offset=0;offset<ids.length;offset+=perColumn) {
+      const slice=ids.slice(offset,offset+perColumn);
+      slice.forEach((id,i)=>{
+        const rank=i+(maxRows-slice.length)/2;
+        heightRank.set(id,rank);
+        positions.set(id,{x:pad+xColumn*column,y:pad+rank*row});
+      });
+      xColumn++;
+    }
+  }
+  bounds = {w:2*pad+(xColumn-1)*column+nodeW,h:2*pad+(maxRows-1)*row+nodeH};
+}
+function updateCamera() {
+  world.setAttribute('transform','translate('+camera.x+' '+camera.y+') scale('+camera.k+')');
+  el('view-status').textContent = '显示 '+visible.size+' / '+data.nodes.length+' · '+Math.round(camera.k*100)+'%';
+}
+function fit() {
+  const r = svg.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  camera.k = Math.min((r.width-12)/bounds.w,(r.height-12)/bounds.h,1.14);
+  camera.x = (r.width-bounds.w*camera.k)/2;
+  camera.y = (r.height-bounds.h*camera.k)/2;
+  updateCamera();
+}
+function zoom(factor,x,y) {
+  const k = Math.min(3,Math.max(.075,camera.k*factor));
+  camera = {x:x-(x-camera.x)*k/camera.k,y:y-(y-camera.y)*k/camera.k,k};
+  updateCamera();
+}
+function focusNode(id) {
+  const p = positions.get(id), r = svg.getBoundingClientRect();
+  if (!p) return;
+  camera.k = Math.max(camera.k,.95);
+  camera.x = r.width*.52-(p.x+nodeW/2)*camera.k;
+  camera.y = r.height*.47-(p.y+nodeH/2)*camera.k;
+  updateCamera();
+}
+function render() {
+  world.replaceChildren();
+  const ups = selected ? traverse(above(selected),above) : new Set();
+  const downs = selected ? traverse(below(selected),below) : new Set();
+  const direct = selected ? new Set([...above(selected),...below(selected)]) : new Set();
+  const used = id => id===selected || ups.has(id) || downs.has(id);
+  for (const [kid,parent] of links) {
+    if (!visible.has(kid) || !visible.has(parent)) continue;
+    const a=positions.get(kid), b=positions.get(parent);
+    const ax=a.x, ay=a.y+nodeH/2, bx=b.x+nodeW, byy=b.y+nodeH/2, mx=(ax+bx)/2;
+    const type = !selected ? '' : kid===selected||parent===selected ? ' direct' :
+      ((ups.has(kid)&&ups.has(parent))||(downs.has(kid)&&downs.has(parent))) ? ' inferred' : ' off';
+    world.append(shape('path',{class:'edge'+type,d:'M '+ax+' '+ay+' C '+mx+' '+ay+' '+mx+' '+byy+' '+bx+' '+byy,
+      'marker-end':'url(#arrow)','data-child':kid,'data-parent':parent}));
+  }
+  for (const [id,p] of positions) {
+    const n = by.get(id);
+    const kind = id===selected ? ' selected' : direct.has(id) ? ' direct' :
+      used(id) ? ' inferred' : selected ? ' dim' : '';
+    const g=shape('g',{class:'node'+(ROOTS.has(id)?' root':'')+kind,'data-id':id,
+      transform:'translate('+p.x+' '+p.y+')',tabindex:'0',role:'button','aria-label':n.name+' '+id,'aria-pressed':String(id===selected)});
+    g.append(shape('rect',{x:0,y:0,width:nodeW,height:nodeH,rx:9}));
+    const name=shape('text',{x:10,y:20,'font-size':n.name.length>11?11.5:14});
+    name.textContent = n.name.length>15 ? n.name.slice(0,14)+'…' : n.name;
+    g.append(name);
+    const sub=shape('text',{x:10,y:37,class:'sub'});
+    sub.textContent=id.length>25 ? id.slice(0,24)+'…' : id;
+    const title=shape('title'); title.textContent=n.name+' · '+id;
+    g.append(sub,title);
+    g.addEventListener('click',()=>{if(!moved) choose(id,false);});
+    g.addEventListener('keydown',e=>{
+      if (e.key==='Enter'||e.key===' ') {
+        e.preventDefault();
+        choose(id,false);
+        world.querySelector('[data-id="'+id+'"]').focus();
+      }
+    });
+    world.append(g);
+  }
+  detail(ups,downs,direct);
+}
+function detail(ups,downs,direct) {
+  el('focus').disabled = !selected;
+  el('focus').textContent = focusOnly ? '退出关联' : '仅看关联';
+  el('focus').setAttribute('aria-pressed',String(focusOnly));
+  el('relationships').hidden = !selected;
+  el('path-panel').hidden = !selected;
+  if (!selected) {
+    el('summary').replaceChildren(html('h2','选择一个概念'),html('p','点击图中节点，或搜索名称、标准 ID、别名。','hint'));
+    return;
+  }
+  const n=by.get(selected);
+  el('summary').replaceChildren(html('h2',n.name),html('div',n.id,'token'),html('p',n.description),
+    html('p','别名：'+(n.aliases.join('、')||'无'),'hint'));
+  function group(where,label,ids) {
+    const item = el(where), values = [...ids].sort();
+    item.replaceChildren(html('span',label+'（'+values.length+'）：','meta'));
+    if (!values.length) item.append(html('span','无','hint'));
+    else for (const id of values) item.append(button(by.get(id).name,()=>choose(id,true)));
+  }
+  group('parents','父节点',above(selected)); group('children','子节点',below(selected));
+  group('ancestors','间接祖先',[...ups].filter(x=>!direct.has(x)));
+  group('descendants','间接后代',[...downs].filter(x=>!direct.has(x)));
+  // Enumerate only paths from the selected node. Stop after a display cap.
+  const paths=el('paths'), todo=[[selected]], cap=24;
+  paths.replaceChildren();
+  let count=0;
+  while (todo.length && count<cap) {
+    const path=todo.pop(), end=path.at(-1);
+    if (!above(end).length) {
+      paths.append(html('p',path.map(id=>by.get(id).name).join(' → '),'path'));
+      count++;
+    } else for (const parent of [...above(end)].reverse()) todo.push([...path,parent]);
+  }
+  if (todo.length) paths.append(html('p','仅显示前 '+cap+' 条路径。','hint'));
+}
+function choose(id, focus) {
+  if (!visible.has(id)) { root.value=''; focusOnly=false; }
+  selected=id;
+  layout();
+  results.hidden=true;
+  render();
+  if (focusOnly) fit();
+  else if (focus) focusNode(id);
+}
+function setRoot() {
+  focusOnly=false;
+  layout();
+  if (!visible.has(selected)) selected='';
+  render(); fit();
+}
+root.addEventListener('change',setRoot);
+const norm = value => value.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
+function find() {
+  const q=norm(query.value);
+  results.replaceChildren();
+  if (!q) { results.hidden=true; return []; }
+  const matches=data.nodes.map(n=>{
+    const keys=[n.id,n.name,...n.aliases].map(norm);
+    const score=keys.includes(q)?0:keys.some(k=>k.startsWith(q))?1:keys.some(k=>k.includes(q))?2:3;
+    return [score,n];
+  }).filter(([score])=>score<3).sort((a,b)=>a[0]-b[0]||a[1].id.localeCompare(b[1].id,'en'));
+  for (const [,n] of matches.slice(0,18)) {
+    const b=button(n.name,()=>{query.value=n.name; choose(n.id,true);});
+    b.dataset.id=n.id;
+    b.append(html('small',n.id+(visible.has(n.id)?'':' · 范围外')));
+    results.append(b);
+  }
+  if (!matches.length) results.append(html('p','未找到匹配。','hint'));
+  results.hidden=false;
+  return matches;
+}
+query.addEventListener('input',find);
+query.addEventListener('keydown',e=>{
+  if(e.key==='Escape') results.hidden=true;
+  if(e.key==='ArrowDown') { e.preventDefault(); results.querySelector('button')?.focus(); }
+  if(e.key==='Enter') {
+    const match=find()[0];
+    if(match) { query.value=match[1].name; choose(match[1].id,true); }
+  }
+});
+document.addEventListener('click',e=>{if(!e.target.closest('.search')) results.hidden=true;});
+el('fit').addEventListener('click',fit);
+el('focus').addEventListener('click',()=>{
+  if(!selected) return;
+  focusOnly=!focusOnly;
+  if (!focusOnly && root.value && !traverse([root.value],below).has(selected)) root.value='';
+  layout(); render(); fit();
+});
+function byCenter(factor){const r=svg.getBoundingClientRect(); zoom(factor,r.width/2,r.height/2);}
+el('plus').addEventListener('click',()=>byCenter(1.23));
+el('minus').addEventListener('click',()=>byCenter(1/1.23));
+svg.addEventListener('wheel',e=>{
+  e.preventDefault(); const r=svg.getBoundingClientRect();
+  zoom(Math.exp(-e.deltaY*.0015),e.clientX-r.left,e.clientY-r.top);
+},{passive:false});
+svg.addEventListener('pointerdown',e=>{
+  moved=false;
+  if(e.button!==0 || e.target.closest('.node')) return;
+  drag={id:e.pointerId,px:e.clientX,py:e.clientY,x:camera.x,y:camera.y};
+  svg.setPointerCapture(e.pointerId); svg.classList.add('dragging');
+});
+svg.addEventListener('pointermove',e=>{
+  if(!drag || drag.id!==e.pointerId) return;
+  const dx=e.clientX-drag.px,dy=e.clientY-drag.py;
+  moved=moved||Math.abs(dx)+Math.abs(dy)>3;
+  camera.x=drag.x+dx; camera.y=drag.y+dy; updateCamera();
+});
+function stopDrag(){drag=null;svg.classList.remove('dragging');}
+svg.addEventListener('pointerup',stopDrag);
+svg.addEventListener('pointercancel',stopDrag);
+window.addEventListener('resize',()=>{fit(); if(selected)focusNode(selected);});
+layout(); render(); fit();
+</script>
+</body>
+</html>

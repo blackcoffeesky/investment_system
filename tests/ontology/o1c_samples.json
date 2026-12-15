@@ -1,0 +1,469 @@
+{
+  "reports": [
+    {
+      "info_code": "AP202612071832433036",
+      "title": "汽车行业周报：特斯拉召开年度股东大会，机器人量产指日可待",
+      "date": "2026-12-07",
+      "pages": [
+        1,
+        3
+      ],
+      "primary": [
+        "automotive",
+        "humanoid_robot"
+      ],
+      "secondary": [
+        "embodied_ai"
+      ],
+      "note": "汽车周报有销量/乘用车并有机器人量产、控制模型的独立论述；不在汽车与机器人之间建边。"
+    },
+    {
+      "info_code": "AP202612071832442029",
+      "title": "12月第1周立体投资策略周报：A股短期情绪指标重返历史高位",
+      "date": "2026-12-07",
+      "pages": [
+        2,
+        3,
+        4
+      ],
+      "primary": [
+        "capital_flows",
+        "market_sentiment"
+      ],
+      "secondary": [],
+      "note": "资金入市和短期/长期情绪各有数据或图表；情绪是研究量表不是未来涨跌。"
+    },
+    {
+      "info_code": "AP202612071832454029",
+      "title": "景观照明龙头，转型液冷+汽零业务双协同",
+      "date": "2026-12-07",
+      "pages": [
+        1
+      ],
+      "primary": [
+        "liquid_cooling"
+      ],
+      "secondary": [
+        "ai_computing",
+        "automotive",
+        "operating_revenue"
+      ],
+      "note": "公司主营和并购业务分别讨论；有数据中心液冷产品矩阵，汽车部件是独立新业务；不建液冷→算力通用边。"
+    },
+    {
+      "info_code": "AP202612081832475179",
+      "title": "证券Ⅱ行业跟踪报告：交投继续回暖，监管加强投资者合法权益保护",
+      "date": "2026-12-08",
+      "pages": [
+        1,
+        3,
+        4
+      ],
+      "primary": [
+        "securities"
+      ],
+      "secondary": [
+        "leveraged_fund_flows"
+      ],
+      "note": "券商行业是主轴，成交和两融有专段及图；保险、多元金融只作指数比较。"
+    },
+    {
+      "info_code": "AP202612081832479751",
+      "title": "近期铜行业点评：三层溢价集中出清，绝对价格与产业现实加速分离",
+      "date": "2026-12-08",
+      "pages": [
+        1,
+        2
+      ],
+      "primary": [
+        "copper"
+      ],
+      "secondary": [
+        "risk_appetite"
+      ],
+      "note": "沪铜价格与铜精矿处理费、供需拆解是主轴，亚洲股票配置与价格因果属于作者判断，不作为直接产业归属。"
+    },
+    {
+      "info_code": "AP202612081832487346",
+      "title": "资产配置跟踪周报：市场冲高回落，风格再平衡仍在进行",
+      "date": "2026-12-08",
+      "pages": [
+        1,
+        2
+      ],
+      "primary": [
+        "asset_allocation"
+      ],
+      "secondary": [
+        "risk_appetite"
+      ],
+      "note": "股、债、商品分别给出配置建议；风格轮动可作次主题，不等于只研究成长。"
+    },
+    {
+      "info_code": "AP202612081832488061",
+      "title": "A股投资策略周报告：市场需稳定的增量资金",
+      "date": "2026-12-08",
+      "pages": [
+        1,
+        4
+      ],
+      "primary": [
+        "capital_flows"
+      ],
+      "secondary": [
+        "leveraged_fund_flows"
+      ],
+      "note": "分析成交和融资买入、增量资金与反弹；不把资金面解释当可证因果。"
+    },
+    {
+      "info_code": "AP202612081832488064",
+      "title": "人形机器人行业专题研究周报：亚马逊、小米等多家公司发布机器人模型",
+      "date": "2026-12-08",
+      "pages": [
+        1,
+        2
+      ],
+      "primary": [
+        "humanoid_robot",
+        "embodied_ai"
+      ],
+      "secondary": [],
+      "note": "详细复述人形机器人动作模型、产能与具身技术进展；不能由AI泛词或厂商名推导液冷。"
+    },
+    {
+      "info_code": "AP202612081832494533",
+      "title": "环保行业跟踪周报：汇率、通胀短期影响粤海投资27-29年东江水每年基本水价-1.27%，未来有望恢复上行",
+      "date": "2026-12-08",
+      "pages": [
+        1
+      ],
+      "primary": [],
+      "secondary": [
+        "foreign_exchange",
+        "inflation"
+      ],
+      "note": "汇率、通胀实质用于特定水价公式，不足以做独立宏观专题；环保/水务主轴尚无精确节点，拒绝用碳或能源节点替代。"
+    },
+    {
+      "info_code": "AP202612091832525271",
+      "title": "宏观日报：中国11月进出口继续高增速",
+      "date": "2026-12-09",
+      "pages": [
+        1
+      ],
+      "primary": [
+        "foreign_trade"
+      ],
+      "secondary": [
+        "macro_liquidity"
+      ],
+      "note": "标题及正文点评总量和结构；铜金比、信用利差等监测行不标为直接主题。"
+    },
+    {
+      "info_code": "AP202612091832532770",
+      "title": "1-11月进出口数据点评：机械设备出口表现仍然较好",
+      "date": "2026-12-09",
+      "pages": [
+        1,
+        2,
+        3
+      ],
+      "primary": [
+        "exports",
+        "imports"
+      ],
+      "secondary": [
+        "machinery_equipment"
+      ],
+      "note": "详述地域、产品出口和进口数据，机械设备出口是独立重点之一，铜只列进口价格。"
+    },
+    {
+      "info_code": "AP202612091832533302",
+      "title": "机械设备行业周报：关注机器人热管理",
+      "date": "2026-12-09",
+      "pages": [
+        1,
+        2
+      ],
+      "primary": [
+        "machinery_equipment",
+        "robotics"
+      ],
+      "secondary": [
+        "liquid_cooling",
+        "humanoid_robot"
+      ],
+      "note": "有机器人热管理方案、液冷部件与人形场景的正文；应用关系不变分类边。泛机器人热管理不等于液冷。"
+    },
+    {
+      "info_code": "AP202612091832535696",
+      "title": "红利策略周报：消费红利的扩散",
+      "date": "2026-12-10",
+      "pages": [
+        1,
+        2,
+        3
+      ],
+      "primary": [
+        "high_dividend_investing"
+      ],
+      "secondary": [
+        "dividends"
+      ],
+      "note": "研究股息率筛选、消费红利表现，不可把行业表中工业金属等对比项当主标签。理财建议与历史表现分开。"
+    },
+    {
+      "info_code": "AP202612101832550796",
+      "title": "投资策略点评：加息落地，重视中国资产的相对收益窗口",
+      "date": "2026-12-10",
+      "pages": [
+        1
+      ],
+      "primary": [
+        "policy_rate_hike",
+        "risk_appetite"
+      ],
+      "secondary": [
+        "credit_spread"
+      ],
+      "note": "有利率下行的两种解释与利差验证；主要讨论相对权益配置，不是完整大类权重方案；ETF/融资只是解释语境。"
+    },
+    {
+      "info_code": "AP202612101832583793",
+      "title": "宏观深度报告：利润藏在亏损里：盈亏四因素框架下的工业利润结构",
+      "date": "2026-12-10",
+      "pages": [
+        1,
+        2
+      ],
+      "primary": [],
+      "secondary": [
+        "inflation"
+      ],
+      "note": "原材料价格传导与规上工业利润分解，缺精确工业部门利润总量节点；不能用工业生产或公司盈利能力替代。"
+    },
+    {
+      "info_code": "AP202612111832598070",
+      "title": "北交所配置策略报告：北交所26Q3个股质量评价模型更新",
+      "date": "2026-12-11",
+      "pages": [
+        1
+      ],
+      "primary": [
+        "equity"
+      ],
+      "secondary": [
+        "profitability"
+      ],
+      "note": "北交所个股质量模型更新；盈利是明确评估维度，分红仅指标清单，不当高股息投资；‘配置策略’标题不当大类配置。"
+    },
+    {
+      "info_code": "AP202612111832599423",
+      "title": "中国居民消费趋势报告（2026）：暨中国居民消费指数报告",
+      "date": "2026-12-11",
+      "pages": [
+        3,
+        4,
+        5,
+        6
+      ],
+      "primary": [
+        "household_consumption"
+      ],
+      "secondary": [],
+      "note": "居民消费与社零结构是主线；不误标为消费股票或消费主题基金。"
+    },
+    {
+      "info_code": "AP202612131832672571",
+      "title": "宏观简评：2026年12月中央经济工作会议简评",
+      "date": "2026-12-13",
+      "pages": [
+        1
+      ],
+      "primary": [
+        "fiscal_policy",
+        "monetary_policy"
+      ],
+      "secondary": [
+        "household_consumption",
+        "employment"
+      ],
+      "note": "有财政转移支付、货币工具、就业和需求各段；政策安排与已实现数据分开。"
+    },
+    {
+      "info_code": "AP202612131832672672",
+      "title": "宏观和大类资产配置周报：本周沪深300指数下跌0.40%",
+      "date": "2026-12-13",
+      "pages": [
+        1,
+        16
+      ],
+      "primary": [
+        "asset_allocation"
+      ],
+      "secondary": [
+        "inflation",
+        "monetary_policy"
+      ],
+      "note": "给大宗、债券、股票、货币排序及后续方案；资产配置排序是机构观点，不能当指数事实。"
+    },
+    {
+      "info_code": "AP202612131832673689",
+      "title": "机械设备行业跟踪周报：推荐全产业链国产化加速的半导体设备和耗材零部件；推荐下游景气周期开启&中国企业份额提高的矿山机械",
+      "date": "2026-12-13",
+      "pages": [
+        1,
+        3
+      ],
+      "primary": [
+        "machinery_equipment"
+      ],
+      "secondary": [
+        "semiconductor_equipment"
+      ],
+      "note": "机械设备跟踪有矿山装备与半导体设备分节；先进封装是管制范围背景，此处不打先进封装技术直标。"
+    },
+    {
+      "info_code": "AP202612131832676775",
+      "title": "非银金融行业跟踪周报：“稳市机制”首入年度部署；社保基金境内投资办法落地",
+      "date": "2026-12-13",
+      "pages": [
+        1,
+        2
+      ],
+      "primary": [
+        "nonbank_finance"
+      ],
+      "secondary": [
+        "securities",
+        "insurance"
+      ],
+      "note": "非银行业周报分券商、保险和多元金融；险企配置只属于行业子段。"
+    },
+    {
+      "info_code": "AP202612141832691258",
+      "title": "宏观周报：海外风险偏好持续走弱，国内政策聚焦扩内需与稳就业",
+      "date": "2026-12-14",
+      "pages": [
+        1,
+        3
+      ],
+      "primary": [
+        "risk_appetite",
+        "monetary_policy"
+      ],
+      "secondary": [
+        "inflation",
+        "household_consumption"
+      ],
+      "note": "海外风险偏好、多国政策与内需是实质论述；风险偏好判断不是可直接读取的市场事实，布油只是概览。"
+    },
+    {
+      "info_code": "AP202612151832716258",
+      "title": "资金跟踪系列之七十三：杠杆资金流入放缓，股票ETF重新大幅回流",
+      "date": "2026-12-15",
+      "pages": [
+        1,
+        2
+      ],
+      "primary": [
+        "etf_fund_flows",
+        "leveraged_fund_flows"
+      ],
+      "secondary": [
+        "market_liquidity",
+        "macro_liquidity"
+      ],
+      "note": "净申购与融资流向并列分析，银行间资金面与交易流动性在不同段，不能合并为一个无语境的‘流动性’。"
+    },
+    {
+      "info_code": "AP202612151832723505",
+      "title": "2026年11月金融数据点评：稳投资政策发力对金融数据的拉动效果显现，信用风险事件影响11月社融同比少增",
+      "date": "2026-12-15",
+      "pages": [
+        1,
+        2,
+        3
+      ],
+      "primary": [
+        "money_supply",
+        "credit_conditions"
+      ],
+      "secondary": [
+        "monetary_policy"
+      ],
+      "note": "M1/M2 与社融分别分析，宏观融资环境不等同交易流动性；预测社融不能写成已披露事实。"
+    }
+  ],
+  "queries": [
+    {
+      "target": "foreign_trade",
+      "intent": "进出口（含进、出口分项）",
+      "expected": [
+        "AP202612091832525271",
+        "AP202612091832532770"
+      ]
+    },
+    {
+      "target": "asset_allocation",
+      "intent": "有跨资产配置方案",
+      "expected": [
+        "AP202612081832487346",
+        "AP202612131832672672"
+      ]
+    },
+    {
+      "target": "capital_flows",
+      "intent": "可读的市场资金流向，允许具体资金渠道",
+      "expected": [
+        "AP202612081832488061",
+        "AP202612081832475179",
+        "AP202612151832716258",
+        "AP202612071832442029"
+      ]
+    },
+    {
+      "target": "robotics",
+      "intent": "机器人研究，含人形机器人",
+      "expected": [
+        "AP202612071832433036",
+        "AP202612091832533302",
+        "AP202612081832488064"
+      ]
+    },
+    {
+      "target": "semiconductors",
+      "intent": "半导体产业导航（接受独立二级主题）",
+      "expected": [
+        "AP202612131832673689"
+      ]
+    },
+    {
+      "target": "semiconductors",
+      "intent": "全报告以半导体产业为主（故意不给普通展开主次过滤）",
+      "expected": []
+    },
+    {
+      "target": "nonbank_finance",
+      "intent": "非银金融导航（允许专门券商报告）",
+      "expected": [
+        "AP202612131832676775",
+        "AP202612081832475179"
+      ]
+    },
+    {
+      "target": "style_investing",
+      "intent": "风格投资（含高股息）",
+      "expected": [
+        "AP202612091832535696"
+      ]
+    },
+    {
+      "target": "industrial_metals",
+      "intent": "工业金属研究（含铜）",
+      "expected": [
+        "AP202612081832479751"
+      ]
+    }
+  ]
+}

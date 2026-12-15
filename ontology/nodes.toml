@@ -86,8 +86,8 @@ parents = ["interest_rate"]
 
 [real_interest_rate]
 name = "实际利率"
-aliases = ["实际收益率","Real interest rate"]
-description = "经过通胀调整的资金价格；保留期限及观测模型口径。"
+aliases = ["通胀调整利率", "Real interest rate"]
+description = "扣除或考虑通胀后的利率；期限、预期或事后口径另记。笼统的实际收益率可能指扣通胀回报或已实现收益，不作确定别名。"
 parents = ["interest_rate"]
 
 [deposit_rate]
@@ -136,7 +136,7 @@ parents = ["asset"]
 name = "美国国债"
 aliases = ["美债"]
 description = "美国联邦政府发行的债务证券；收益率是该资产的指标，不是下位资产。"
-parents = ["bond"]
+parents = ["government_bond"]
 
 [commodity]
 name = "商品"
@@ -175,9 +175,9 @@ description = "电子相关产业研究范围，包括半导体。"
 parents = ["industry"]
 
 [semiconductors]
-name = "半导体"
-aliases = []
-description = "半导体器件与相关产业的研究范围。"
+name = "半导体产业研究"
+aliases = ["半导体", "半导体产业"]
+description = "半导体产业研究导航，包括器件和专用制造、封装、测试环节的研究；不是证券行业编码，也不把设备当作器件。"
 parents = ["electronics"]
 
 [memory_chip]
@@ -201,8 +201,8 @@ parents = ["semiconductors"]
 [semiconductor_equipment]
 name = "半导体设备"
 aliases = []
-description = "用于半导体制造、封装、测试的专用装备产业；设备不是半导体器件。"
-parents = ["industry"]
+description = "专门用于半导体制造、封装和测试的装备产业，既是机械装备制造的研究细分，也是半导体产业专用生产环节。"
+parents = ["machinery_equipment", "semiconductors"]
 
 [nonferrous]
 name = "有色金属产业"
@@ -268,13 +268,13 @@ parents = ["energy_storage"]
 name = "光伏发电"
 aliases = ["光伏"]
 description = "以光伏效应将光能转化为电能的技术与系统，不等于设备制造企业分类。"
-parents = ["technology"]
+parents = ["renewable_power_generation"]
 
 [wind_power]
 name = "风力发电"
 aliases = ["风电"]
 description = "通过风能获得电力的技术和系统，包括海上方案。"
-parents = ["technology"]
+parents = ["renewable_power_generation"]
 
 [offshore_wind]
 name = "海上风电"
@@ -303,8 +303,8 @@ parents = ["battery"]
 [advanced_packaging]
 name = "先进封装"
 aliases = []
-description = "涉及多芯片集成等的先进半导体封装技术研究，不直接构成供应商行业映射。"
-parents = ["technology"]
+description = "面向半导体的多芯片集成等先进封装工艺，既是技术研究类别，也是半导体制造链的专门研究范围；不代表证券归属。"
+parents = ["technology", "semiconductors"]
 
 [ai_computing]
 name = "AI 算力"
@@ -341,3 +341,273 @@ name = "行业配置"
 aliases = []
 description = "行业之间配置投资敞口的策略。"
 parents = ["strategy"]
+
+[economic_growth]
+name = "经济增长"
+aliases = ["经济增速"]
+description = "总量经济活动及增速；不等同于成长股风格。"
+parents = ["macro"]
+
+[household_consumption]
+name = "居民消费"
+aliases = []
+description = "居民最终消费支出及其结构，不等同于消费品行业。"
+parents = ["macro"]
+
+[fixed_asset_investment]
+name = "固定资产投资"
+aliases = []
+description = "形成固定资产的宏观投资活动，不是证券投资策略。"
+parents = ["macro"]
+
+[foreign_trade]
+name = "对外贸易"
+aliases = ["进出口贸易", "进出口"]
+description = "经济体间货物和服务的贸易活动。"
+parents = ["macro"]
+
+[exports]
+name = "出口"
+aliases = []
+description = "本经济体向其他经济体提供货物和服务的贸易活动。"
+parents = ["foreign_trade"]
+
+[imports]
+name = "进口"
+aliases = []
+description = "本经济体自其他经济体获得货物和服务的贸易活动。"
+parents = ["foreign_trade"]
+
+[industrial_production]
+name = "工业生产"
+aliases = []
+description = "工业部门生产活动及其产出，不等于一家企业的营收。"
+parents = ["macro"]
+
+[fiscal_policy]
+name = "财政政策"
+aliases = []
+description = "政府支出、税收及预算安排调节经济活动的政策。"
+parents = ["macro"]
+
+[credit_conditions]
+name = "信用环境"
+aliases = []
+description = "实体部门的融资可得性、融资约束与信用扩张条件。"
+parents = ["macro"]
+
+[money_supply]
+name = "货币供应"
+aliases = ["货币供应量"]
+description = "一定口径下的货币存量及其变化，例如 M1、M2。"
+parents = ["macro"]
+
+[risk_appetite]
+name = "风险偏好"
+aliases = []
+description = "市场参与者承担不确定性及风险敞口的意愿，不直接等于某项情绪指标。"
+parents = ["market"]
+
+[credit_spread]
+name = "信用利差"
+aliases = []
+description = "信用工具与指定基准的收益率差；比较需要期限与基准口径。"
+parents = ["market"]
+
+[market_sentiment]
+name = "市场情绪"
+aliases = []
+description = "市场参与者对价格或前景的情绪性预期，不等同于资金流事实。"
+parents = ["market"]
+
+[market_optimism]
+name = "市场乐观情绪"
+aliases = []
+description = "市场参与者倾向以正面预期看待后续价格或前景。"
+parents = ["market_sentiment"]
+
+[market_pessimism]
+name = "市场悲观情绪"
+aliases = []
+description = "市场参与者倾向以负面预期看待后续价格或前景。"
+parents = ["market_sentiment"]
+
+[etf_fund_flows]
+name = "ETF 资金流向"
+aliases = ["ETF申赎资金"]
+description = "通过 ETF 份额申赎等口径观测的资金流动，不等于 ETF 价格涨跌。"
+parents = ["capital_flows"]
+
+[leveraged_fund_flows]
+name = "杠杆资金流向"
+aliases = ["杠杆资金"]
+description = "以融资、杠杆仓位或相应代理观察的资金变化，度量口径需另行保留。"
+parents = ["capital_flows"]
+
+[foreign_exchange]
+name = "外汇"
+aliases = []
+description = "以外币计价的货币及其汇率研究类别，不将货币政策归为外汇资产。"
+parents = ["asset"]
+
+[crude_oil]
+name = "原油"
+aliases = []
+description = "未炼制石油的商品类别，不等同于石油开采或炼化行业。"
+parents = ["commodity"]
+
+[industrial_metals]
+name = "工业金属商品"
+aliases = []
+description = "以工业需求为主的金属商品，如铜或铝；不是东财工业金属板块成员身份。"
+parents = ["commodity"]
+
+[government_bond]
+name = "国债"
+aliases = ["主权国债"]
+description = "由主权政府发行的债券，币种与国家身份另外记录。"
+parents = ["bond"]
+
+[credit_bond]
+name = "信用债"
+aliases = []
+description = "通常需承担并定价非主权发行人信用风险的债券，具体发行人范围由市场口径定义。"
+parents = ["bond"]
+
+[operating_revenue]
+name = "营业收入"
+aliases = []
+description = "企业日常经营活动确认的收入，不等同于现金流或利润。"
+parents = ["corporate"]
+
+[cash_flow]
+name = "现金流"
+aliases = []
+description = "现金及现金等价物的流入流出，按经营、投资、筹资等口径观察。"
+parents = ["corporate"]
+
+[capital_expenditure]
+name = "资本开支"
+aliases = ["资本性支出", "CapEx"]
+description = "取得、更新或扩建长期生产性资产的支出。"
+parents = ["corporate"]
+
+[dividends]
+name = "股东分红"
+aliases = ["分红"]
+description = "企业向股东进行的利润分配，不是高股息投资策略。"
+parents = ["corporate"]
+
+[profitability]
+name = "盈利能力"
+aliases = []
+description = "企业持续生成利润或经营回报的能力，不是单期利润值。"
+parents = ["corporate"]
+
+[style_investing]
+name = "风格投资"
+aliases = []
+description = "按估值、成长、分红等特征选择并构建投资组合。"
+parents = ["strategy"]
+
+[growth_investing]
+name = "成长风格投资"
+aliases = ["成长风格"]
+description = "以持续经营成长预期作为主要选取特征的投资方式。"
+parents = ["style_investing"]
+
+[value_investing]
+name = "价值风格投资"
+aliases = ["价值风格"]
+description = "相对基本面估值作为筛选特征的投资风格，不涵盖所有名为价值投资的方法。"
+parents = ["style_investing"]
+
+[high_dividend_investing]
+name = "高股息投资"
+aliases = ["高股息风格", "红利风格"]
+description = "使用股息率和分红可持续性等选择证券的投资风格。"
+parents = ["style_investing"]
+
+[machinery_equipment]
+name = "机械设备产业"
+aliases = ["机械设备"]
+description = "按装备制造的经济活动及产业研究范围组织，不视为固定供应商分类。"
+parents = ["industry"]
+
+[computer]
+name = "计算机产业"
+aliases = ["计算机行业"]
+description = "计算机硬件、软件及相关服务产业研究，不等于使用计算机的一切活动。"
+parents = ["industry"]
+
+[communications]
+name = "通信产业"
+aliases = ["通信行业"]
+description = "通信服务、连接与通信设备的产业研究范围。"
+parents = ["industry"]
+
+[nonbank_finance]
+name = "非银金融"
+aliases = ["非银行金融"]
+description = "不以银行经营为主体的金融服务研究范围；多元金融不是同义词。"
+parents = ["industry"]
+
+[securities]
+name = "证券业"
+aliases = ["券商行业", "证券行业"]
+description = "券商及证券经纪、承销等行业活动，不是资产证券的泛称。"
+parents = ["nonbank_finance"]
+
+[insurance]
+name = "保险业"
+aliases = ["保险行业"]
+description = "保险及相关风险承保行业活动，不等同于一份保单。"
+parents = ["nonbank_finance"]
+
+[automotive]
+name = "汽车产业"
+aliases = ["汽车行业"]
+description = "整车及零部件的产业研究范围，不能直接替代供应商的汽车细分板块。"
+parents = ["industry"]
+
+[renewable_power_generation]
+name = "可再生能源发电"
+aliases = ["新能源发电"]
+description = "利用可再生一次能源进行发电的技术与系统，不包含设备厂的行业归属。"
+parents = ["technology"]
+
+[energy_storage_equipment]
+name = "电力储能设备"
+aliases = []
+description = "面向电力系统储能的专用设备及集成装备的产业研究；不等于所有储能技术。"
+parents = ["power_equipment"]
+
+[robotics]
+name = "机器人技术"
+aliases = ["机器人"]
+description = "设计和运行可执行任务的物理机器人及其系统的技术领域。"
+parents = ["technology"]
+
+[humanoid_robot]
+name = "人形机器人"
+aliases = []
+description = "以类人身体形态设计的机器人技术及产品；不等于所有具身智能。"
+parents = ["robotics"]
+
+[embodied_ai]
+name = "具身智能"
+aliases = []
+description = "借由实体与环境感知、交互和行动的智能技术，不以类人形态为定义。"
+parents = ["technology"]
+
+[liquid_cooling]
+name = "液冷技术"
+aliases = ["液冷"]
+description = "以液体作为主要换热介质的热管理技术，不等同数据中心或全部 AI 算力。"
+parents = ["technology"]
+
+[copper]
+name = "铜商品"
+aliases = ["商品铜"]
+description = "作为工业金属商品研究的铜，不等同于铜矿采选、冶炼、铜相关权益或全部有色金属行业。"
+parents = ["industrial_metals"]

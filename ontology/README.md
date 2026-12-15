@@ -30,3 +30,9 @@ python -m tests.ontology.test_navigation
 ```
 
 最后一条命令离线重放既有人工式复核标签与证据，不读生产数据库、不重新解析原件。见 [设计](DESIGN.md) 和 [O1-A 评审及证据页](reviews/O1-A.md)。
+
+## 离线审阅金融概念图
+
+运行 `python -m ontology.tools.render_graph`，然后在浏览器直接打开
+`scratch/ontology/graph.html`。可按根筛选、搜索中英文名称／ID／别名、查看直接与推导关系及多父级路径；
+这个 HTML 可以单独移动，不需要启动服务。[生成和操作说明](tools/README.md)。

@@ -161,3 +161,17 @@ def test_official_graph_keeps_verified_links_and_distinct_meanings():
         ("earnings_forecast", "profit"),
     ]:
         assert forbidden not in graph.ancestors(child)
+
+def test_reviewed_dual_parents_do_not_reuse_ambiguous_industry_or_return_aliases():
+    graph = load_ontology()
+    assert graph.parents("advanced_packaging") == ("semiconductors", "technology")
+    assert graph.parents("semiconductor_equipment") == ("machinery_equipment", "semiconductors")
+    for root in ("machinery_equipment", "semiconductors"):
+        assert "semiconductor_equipment" in graph.descendants(root)
+    for root in ("semiconductors", "technology"):
+        assert "advanced_packaging" in graph.descendants(root)
+    assert graph.ancestors("semiconductor_equipment").count("industry") == 1
+    assert graph.resolve("实际收益率") is None and graph.resolve("实际利率") == "real_interest_rate"
+    assert "energy_storage" not in graph.ancestors("energy_storage_equipment")
+    assert "ai_computing" not in graph.ancestors("liquid_cooling")
+    assert "embodied_ai" not in graph.ancestors("humanoid_robot")
