@@ -61,6 +61,7 @@ class FetchResult:
     data: Any
     warnings: tuple[str, ...]
     listing_preview: list[dict[str, str]] | None = None
+    source_stats: dict[str, int | dict[str, int]] | None = None
 
 
 @dataclass(frozen=True)

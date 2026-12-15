@@ -7,6 +7,7 @@ from datetime import date
 import json
 import re
 import sqlite3
+from typing import Any
 
 import pandas as pd
 
@@ -277,7 +278,7 @@ def run(start: str | None = None, end: str | None = None,
         # 失败时如实报"卡在哪一步"：source（还没拿到数据）→ data（写入）→ sync（同步记录）
         committed: dict[str, int] = {}     # 本次**真正 commit 成功**的表 → 行数
         stage = "source"
-        notices = {}
+        notices: dict[str, Any] = {}
         try:
             # transient 失败（网络抖动）**先重试 2 次**（1s/3s）再判失败
             from datahub.sources.retry import call_with_retry
@@ -294,6 +295,8 @@ def run(start: str | None = None, end: str | None = None,
 
             if isinstance(obj, FetchResult):
                 notices = {"warnings": list(obj.warnings)}
+                if obj.source_stats is not None:
+                    notices["source_stats"] = obj.source_stats
                 for warning in obj.warnings:
                     print(f"  [warn] {warning}")
                 if obj.listing_preview is not None:
@@ -322,7 +325,9 @@ def run(start: str | None = None, end: str | None = None,
                         except Exception:  # noqa: BLE001
                             pass
                         raise
-                    msg = "窗口处理完成，所有篇目均已跳过" if notices else "源确认无新增"
+                    stats = notices.get("source_stats", {})
+                    msg = ("窗口处理完成，无可登记篇目" if stats.get("discovered") or notices.get("warnings")
+                           else "源确认无新增")
                     print(f"  {tables[0]:22s} 无新增  {source.fetch.__name__}")
                     results.append({"table": table_group, "status": "无新增", "rows": 0,
                                     "msg": msg, "tables": tables,
@@ -432,6 +437,11 @@ def run(start: str | None = None, end: str | None = None,
             con.close()
 
     for row in results:
+        if "source_stats" in row:
+            stats = row["source_stats"]
+            if not dry_run:
+                stats["registered_changes"] = sum(row.get("committed", {}).values())
+            print(f"  [source_stats] {row['table']} {json.dumps(stats, ensure_ascii=False)}")
         row.setdefault("window_complete", row["status"] == "无新增"
                        or (row["status"] == "跳过" and not row.get("_called")))
     return pd.DataFrame(results)

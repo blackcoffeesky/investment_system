@@ -93,11 +93,30 @@ def test_research_preview_and_download_use_same_selection():
             assert all(code in preview for code in (FIRST, SECOND, unknown, coal, duplicate, stock, routine))
             assert downloaded == [] and not db.exists() and not originals.original_directory(db).exists()
 
-            assert sync.main(args) == 0
+            def run(**options):
+                return sync.run(start=DAY, end=DAY, only=["report_original"], registry=registry,
+                                force=True, **options).iloc[0]
+
+            dry = run(dry_run=True)
+            assert dry["source_stats"] == {
+                "discovered": 7, "allowed": 2, "skipped": 4, "review": 1,
+                "review_reasons": {"行业未映射（? / 缺名称）": 1},
+            }
+            assert not downloaded and not db.exists()
+            first = run()
+            assert first["source_stats"] == {**dry["source_stats"], "pdf_attempted": 2, "pdf_downloaded": 2,
+                                             "oversized": 0, "files_published": 2, "files_reused": 0,
+                                             "registered_changes": 2}
             assert len(downloaded) == 2 and FIRST in downloaded[0] and SECOND in downloaded[1]
             records = DataPort(db).list_report_originals()
             assert {item["origins"][0]["info_code"] for item in records} == {FIRST, SECOND}
             assert {DataPort(db).read_report_file(item["sha256"]) for item in records} == {body, body + b"\n"}
+
+            downloaded.clear()
+            replay = run()
+            assert replay["source_stats"] == {**first["source_stats"], "files_published": 0,
+                                              "files_reused": 2, "registered_changes": 0}
+            assert replay["window_complete"] and len(downloaded) == 2
 
             for code in (unknown, coal, duplicate, stock, routine):
                 detail = sync.run(only=["report_original"], start=DAY, end=DAY, force=True,
@@ -107,3 +126,45 @@ def test_research_preview_and_download_use_same_selection():
                               registry=registry, param_override={"info_code": stock}).iloc[0]
             assert detail["status"] == "dry" and detail["rows"] == 0
             assert detail["listing_preview"][0]["action"] == "skip"
+
+
+def test_macro_watchlist_recall_keeps_routine_exclusion():
+    policy = load_policy()
+    for title in ("美国CPI高于预期", "全球债务周期与财政空间", "联储政策周报",
+                  "大类资产配置", "外部风险偏好与信用周期"):
+        item = eastmoney.map_candidate({**_item(FIRST), "reportType": 4, "title": title}, 2)
+        assert decide(item, policy).action == "download", title
+    item = eastmoney.map_candidate({**_item(FIRST), "reportType": 4, "title": "宏观日报：美联储降息"}, 2)
+    assert decide(item, policy).action == "skip"
+
+
+def test_report_stats_separate_downloads_oversize_and_unique_files():
+    from datahub.core.conn import bind_database
+    from datahub.sources.reports.workflow import execute
+
+    first = eastmoney.map_candidate(_item(FIRST), 1)
+    oversize = eastmoney.map_candidate(_item(SECOND), 1)
+    duplicate_bytes = eastmoney.map_candidate(_item("AP202612021832300010"), 1)
+    unknown = eastmoney.map_candidate({**_item("AP202612021832300011"), "industryCode": "", "industryName": ""}, 1)
+    other_unknown = replace(unknown, origin=replace(unknown.origin, info_code="AP202612021832300012"))
+    attempted = []
+    body = _fixture()
+
+    def download(origin):
+        attempted.append(origin.info_code)
+        if origin.info_code == SECOND:
+            raise originals.PdfTooLarge("fixture oversize")
+        return originals.PdfInput(body, origin)
+
+    with TemporaryDirectory() as folder:
+        db = Path(folder) / "business.sqlite"
+        with bind_database(db):
+            result = execute([first, oversize, duplicate_bytes, unknown, other_unknown], load_policy(), download)
+            assert attempted == [FIRST, SECOND, duplicate_bytes.origin.info_code]
+            assert result.source_stats == {
+                "discovered": 5, "allowed": 3, "review": 2, "skipped": 0,
+                "review_reasons": {"行业未映射（? / 缺名称）": 2}, "pdf_attempted": 3,
+                "pdf_downloaded": 2, "oversized": 1, "files_published": 1, "files_reused": 0,
+            }
+            assert len(result.warnings) == 1 and SECOND in result.warnings[0]
+            assert len(list(originals.original_directory(db).glob("*.pdf"))) == 1

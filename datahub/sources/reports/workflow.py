@@ -1,4 +1,5 @@
 """Shared report selection and PDF publication, without provider knowledge."""
+from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, replace
 import json
@@ -33,25 +34,43 @@ def plan(candidates: Iterable[Candidate], policy: Policy) -> tuple[tuple[Candida
 
 
 def execute(candidates: Iterable[Candidate], policy: Policy, download: Callable[[ReportSource], PdfInput],
-            *, dry_run: bool = False) -> pd.DataFrame | FetchResult:
+            *, dry_run: bool = False) -> FetchResult:
     decisions = plan(candidates, policy)
+    actions = Counter(decision.action for _, decision in decisions)
+    reasons = Counter(
+        f"{decision.reason}（{candidate.industry_code or '?'} / {candidate.industry_name or '缺名称'}）"
+        if decision.reason == "行业未映射" else decision.reason
+        for candidate, decision in decisions if decision.action == "review"
+    )
+    major_reasons = dict(sorted(reasons.items(), key=lambda item: (-item[1], item[0]))[:8])
+    other_reasons = actions["review"] - sum(major_reasons.values())
+    if other_reasons:
+        major_reasons["其他待确认原因"] = other_reasons
+    stats: dict[str, int | dict[str, int]] = {
+        "discovered": len(decisions), "allowed": actions["download"],
+        "skipped": actions["skip"], "review": actions["review"], "review_reasons": major_reasons,
+    }
     if dry_run:
         preview = [{**asdict(candidate.origin), "kind": candidate.kind, "industry": candidate.industry,
                     "industry_code": candidate.industry_code, "industry_name": candidate.industry_name,
                     "provider_type": candidate.provider_type, "column": candidate.column,
                     "action": decision.action, "reason": decision.reason} for candidate, decision in decisions]
-        return FetchResult([row for row in preview if row["action"] == "download"], (), listing_preview=preview)
+        return FetchResult([row for row in preview if row["action"] == "download"], (),
+                           listing_preview=preview, source_stats=stats)
 
     rows = []
     originals: dict[str, bytes] = {}
     warnings = []
+    attempted = oversized = 0
     for candidate, decision in decisions:
         if decision.action != "download":
             continue
         origin = candidate.origin
+        attempted += 1
         try:
             data, digest, name = _original(download(origin))
         except PdfTooLarge as exc:
+            oversized += 1
             warnings.append(f"{origin.info_code}（{origin.date}）：{exc}")
             continue
         except Exception as exc:
@@ -60,9 +79,14 @@ def execute(candidates: Iterable[Candidate], policy: Policy, download: Callable[
                      json.dumps([asdict(origin)], ensure_ascii=False)))
         originals.setdefault(name, data)
 
+    published = 0
     if originals:
         db = database_path()
         for name, data in originals.items():
-            _publish_original(db, name, data)
+            if _publish_original(db, name, data):
+                published += 1
+    stats.update({"pdf_attempted": attempted, "pdf_downloaded": len(rows),
+                  "oversized": oversized, "files_published": published,
+                  "files_reused": len(originals) - published})
     batch = pd.DataFrame(rows, columns=REPORT_COLUMNS["report_original"])
-    return FetchResult(batch, tuple(warnings)) if warnings else batch
+    return FetchResult(batch, tuple(warnings), source_stats=stats)

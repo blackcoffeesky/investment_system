@@ -3,7 +3,6 @@
 from datetime import date as Date, timedelta
 import re
 
-import pandas as pd
 import requests
 
 from datahub.registration import FetchResult, Source, SyncPlan
@@ -115,6 +114,87 @@ def map_candidate(record: dict, category: int) -> Candidate:
     return Candidate(origin, kind, industry=by_code or by_name, **common)
 
 
+_LIST_PAGE_SIZE = 50
+
+
+class _MovingListing(ValueError):
+    """Two otherwise valid pages describe different snapshots."""
+
+
+def _page_counts(payload: object, page: int) -> tuple[int, int, list[dict]]:
+    if not isinstance(payload, dict):
+        raise ValueError("研报名单响应不是 JSON 对象")
+    records = payload.get("data")
+    if not isinstance(records, list):
+        raise ValueError("研报名单响应缺少 data 列表")
+    counts = []
+    for key in ("hits", "TotalPage", "pageNo", "size"):
+        value = payload.get(key)
+        if type(value) is not int or value < 0:
+            raise ValueError(f"研报名单分页字段 {key} 缺失或无效")
+        counts.append(value)
+    hits, pages, actual_page, size = counts
+    if actual_page != page:
+        raise ValueError(f"研报名单返回页码 {actual_page}，请求页码 {page}")
+    if pages != (hits + _LIST_PAGE_SIZE - 1) // _LIST_PAGE_SIZE:
+        raise ValueError(f"研报名单 hits={hits} 与 TotalPage={pages} 不一致")
+    if size != len(records):
+        raise ValueError(f"研报名单 size={size} 与 data 数量 {len(records)} 不一致")
+    if not all(isinstance(record, dict) for record in records):
+        raise ValueError("研报名单 data 存在非对象条目")
+    return hits, pages, records
+
+
+def _category_pages(first: Date, last: Date, category: int, limit: int) -> list[dict]:
+    records: list[dict] = []
+    seen: set[str] = set()
+    declared: tuple[int, int] | None = None
+    for page in range(1, limit + 1):
+        params = {"industryCode": "*", "industry": "*", "pageNo": page,
+                  "pageSize": _LIST_PAGE_SIZE, "qType": category, "beginTime": first.isoformat(),
+                  "endTime": last.isoformat()}
+        response = requests.get("https://reportapi.eastmoney.com/report/list", params=params,
+                                headers={"User-Agent": "Mozilla/5.0"}, timeout=(10, 30))
+        response.raise_for_status()
+        hits, pages, items = _page_counts(response.json(), page)
+        if declared is not None and declared != (hits, pages):
+            raise _MovingListing(f"研报名单计数在分页时变化：{declared} → {(hits, pages)}")
+        declared = hits, pages
+        if pages > limit:
+            raise ValueError(f"超过分页上限 {limit}（声明 {pages} 页），未完成日期窗口")
+        expected = min(_LIST_PAGE_SIZE, max(0, hits - (page - 1) * _LIST_PAGE_SIZE))
+        if len(items) != expected:
+            raise ValueError(f"研报名单第 {page} 页应有 {expected} 条，实得 {len(items)} 条")
+        for record in items:
+            code = record.get("infoCode")
+            published = record.get("publishDate")
+            if not isinstance(code, str) or not re.fullmatch(r"AP[0-9]{8,24}", code):
+                raise ValueError("研报名单缺少有效 infoCode")
+            if not isinstance(published, str):
+                raise ValueError("研报名单缺少有效 publishDate")
+            Date.fromisoformat(published[:10])
+            if code in seen:
+                raise _MovingListing(f"研报名单同栏目重复 infoCode：{code}")
+            seen.add(code)
+            records.append(record)
+        if page >= pages:
+            return records
+    raise AssertionError("已验证的总页数不应超过分页上限")
+
+
+def _read_category(first: Date, last: Date, category: int, limit: int) -> list[dict]:
+    for attempt in range(2):
+        try:
+            return _category_pages(first, last, category, limit)
+        except _MovingListing as exc:
+            if attempt == 0:
+                continue  # Never mix old and new pages after a count drift or duplicate.
+            raise ValueError(f"{first} 至 {last} 类别 {category} 重读仍不完整：{exc}") from exc
+        except ValueError as exc:
+            raise ValueError(f"{first} 至 {last} 类别 {category}：{exc}") from exc
+    raise AssertionError("研报名单重读次数失控")
+
+
 def discover(start: str, end: str, *, info_code: str | None = None,
              max_pages: int | str = 30) -> list[Candidate]:
     first, last = Date.fromisoformat(start), Date.fromisoformat(end)
@@ -124,37 +204,15 @@ def discover(start: str, end: str, *, info_code: str | None = None,
     if info_code is not None:
         report_source(info_code)
     candidates: list[Candidate] = []
-    page_size = 50
     segment_start = first
     while segment_start <= last:
         segment_end = min(segment_start + timedelta(days=6), last)
         for category in _CATEGORIES:
-            for page in range(1, limit + 1):
-                params = {"industryCode": "*", "industry": "*", "pageNo": page,
-                          "pageSize": page_size, "qType": category, "beginTime": segment_start.isoformat(),
-                          "endTime": segment_end.isoformat()}
-                response = requests.get("https://reportapi.eastmoney.com/report/list", params=params,
-                                        headers={"User-Agent": "Mozilla/5.0"}, timeout=(10, 30))
-                response.raise_for_status()
-                payload = response.json()
-                records = payload.get("data")
-                if not isinstance(records, list):
-                    raise ValueError("东方财富研报清单响应缺少 data 列表")
-                for record in records:
-                    code = record["infoCode"]
-                    published = Date.fromisoformat(record["publishDate"][:10])
-                    if segment_start <= published <= segment_end and (info_code is None or code == info_code):
-                        candidates.append(map_candidate(record, category))
-                raw_pages = payload.get("TotalPage", payload.get("totalPage"))
-                pages = int(raw_pages) if raw_pages is not None else None
-                if not records and pages is not None and page < pages:
-                    raise ValueError("东方财富研报清单在分页结束前返回空页")
-                if not records or (pages is not None and page >= pages) or (
-                    pages is None and len(records) < page_size
-                ):
-                    break
-            else:
-                raise ValueError(f"东方财富研报{segment_start} 至 {segment_end} 类别 {category} 超过分页上限，未完成日期窗口")
+            # Check the raw provider window before local date and targeted-ID selection.
+            for record in _read_category(segment_start, segment_end, category, limit):
+                published = Date.fromisoformat(record["publishDate"][:10])
+                if segment_start <= published <= segment_end and (info_code is None or record["infoCode"] == info_code):
+                    candidates.append(map_candidate(record, category))
         segment_start = segment_end + timedelta(days=1)
     if info_code is not None and not candidates:
         raise ValueError(f"指定研报 {info_code} 未出现在 {start} 至 {end} 的清单")
@@ -162,7 +220,7 @@ def discover(start: str, end: str, *, info_code: str | None = None,
 
 
 def fetch(start: str, end: str, table: str, *, info_code: str | None = None,
-          max_pages: int | str = 30, dry_run: bool = False) -> pd.DataFrame | FetchResult:
+          max_pages: int | str = 30, dry_run: bool = False) -> FetchResult:
     """Discover all candidates, then use the shared selection and publication workflow."""
     if table != ORIGINAL_DATASET.tables[0]:
         raise ValueError("研报目标表无效")

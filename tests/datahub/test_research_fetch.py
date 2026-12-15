@@ -31,7 +31,8 @@ def _item(code, day=DAY):
 def _response(data=None, body=None, **meta):
     response = MagicMock()
     response.__enter__.return_value = response
-    response.json.return_value = {"data": data, **meta}
+    pagination = {"hits": len(data), "size": len(data), "pageNo": 1, "TotalPage": int(bool(data))} if isinstance(data, list) else {}
+    response.json.return_value = {"data": data, **pagination, **meta}
     response.iter_content.return_value = iter((body,))
     return response
 
@@ -51,10 +52,11 @@ def test_research_daily_pagination_failure_replay_and_empty():
                 requests.append(params)
                 if empty:
                     return _response([], TotalPage=0)
-                pages = {1: [_item(FIRST), _item("AP202612011832308713", "2026-12-01")],
+                pages = {1: [_item(FIRST)] + [_item(f"AP202612010000{i:04d}", "2026-12-01") for i in range(49)],
                          2: [_item(SECOND), _item("AP202612041832308713", "2026-12-04")]}
                 if params["qType"] == 1:
-                    return _response(pages[params["pageNo"]], TotalPage=2)
+                    page = params["pageNo"]
+                    return _response(pages[page], hits=52, pageNo=page, TotalPage=2)
                 return _response([], TotalPage=0)
             return _response(body=b"<html>" if fail and SECOND in url else payload)
 

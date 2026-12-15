@@ -56,7 +56,8 @@ def _original(request: PdfInput) -> tuple[bytes, str, str]:
     return data, digest, f"{digest}.pdf"
 
 
-def publish_pdf(directory: Path, filename: str, data: bytes) -> Path:
+def publish_pdf(directory: Path, filename: str, data: bytes) -> bool:
+    """True if written; False if the existing file was verified and reused."""
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / filename
     if path.exists():
@@ -64,7 +65,7 @@ def publish_pdf(directory: Path, filename: str, data: bytes) -> Path:
             actual = pdf.read(len(data) + 1)
         if len(actual) != len(data) or sha256(actual).hexdigest() != filename.removesuffix(".pdf"):
             raise ValueError(f"原件哈希不符：{path}")
-        return path
+        return False
     temporary = NamedTemporaryFile(dir=directory, delete=False)
     name = Path(temporary.name)
     try:
@@ -75,14 +76,14 @@ def publish_pdf(directory: Path, filename: str, data: bytes) -> Path:
         os.replace(name, path)
     finally:
         name.unlink(missing_ok=True)
-    return path
+    return True
 
 
-def _publish_original(db: Path, name: str, data: bytes) -> None:
+def _publish_original(db: Path, name: str, data: bytes) -> bool:
     from datahub.pipeline import IntakeError
 
     try:
-        publish_pdf(original_directory(db.resolve()), name, data)
+        return publish_pdf(original_directory(db.resolve()), name, data)
     except (OSError, ValueError) as exc:
         raise IntakeError("write", str(exc)) from exc
 

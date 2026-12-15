@@ -149,3 +149,60 @@ def test_oversized_research_is_nonblocking_but_network_failure_is_incomplete():
             progress = manager.store.fetch_progress()
             assert progress["confirmed_end"] == "2026-12-04"
             assert progress["request"]["completed"] is False
+
+
+def test_incomplete_research_never_advances_service_or_sync_log():
+    import sqlite3
+    from contextlib import closing
+    from datahub.sources.reports import eastmoney
+    from tests.datahub.test_research_fetch import FIRST, SECOND, _item, _response
+
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        db = root / "data.sqlite"
+        registry = registration.load_registry(targets={"business": db})
+        registry = replace(registry, plans={"eastmoney_research": registry.plans["eastmoney_research"]})
+        port = DataPort(db)
+        manager = Manager([FetchState()], ServiceBag({"datahub": port}), db_path=root / "ops.sqlite")
+        mode = "empty"
+
+        def request(url, **kwargs):
+            assert "reportapi" in url  # All three modes must make zero PDF requests.
+            params = kwargs["params"]
+            if params["qType"] != 1 or mode == "empty":
+                return _response([])
+            day = params["endTime"]
+            if mode == "broken":
+                if params["pageNo"] == 1:
+                    items = [_item(FIRST, day), _item(SECOND, day)]
+                    return _response(items, hits=3, TotalPage=2)
+                return _response([], hits=3, TotalPage=2, pageNo=2)
+            return _response([{**_item(FIRST, day), "industryCode": "99999", "industryName": "未映射行业"},
+                              {**_item(SECOND, day), "industryCode": "1250", "industryName": "煤炭开采"}])
+
+        def execute(day):
+            manager.store.set_status("fetch", "pending")
+            with patch("service.ops.states.data._business_date", return_value=day):
+                return manager.run()["fetch"]
+
+        def log_time():
+            with closing(sqlite3.connect(db)) as con:
+                return con.execute("SELECT last_at FROM sync_log WHERE name='report_original'").fetchone()[0]
+
+        with (patch("datahub.registration.load_registry", return_value=registry),
+              patch.object(eastmoney, "_LIST_PAGE_SIZE", 2),
+              patch.object(eastmoney.requests, "get", side_effect=request),
+              patch.object(sync, "MISSING_DIR", root / "logs"),
+              patch.object(port, "data_health", return_value=[])):
+            assert execute("2026-12-03")["status"] == "done"
+            assert manager.store.fetch_progress()["confirmed_end"] == "2026-12-03"
+            before = log_time()
+            mode = "broken"
+            assert execute("2026-12-04")["status"] != "done"
+            progress = manager.store.fetch_progress()
+            assert progress["confirmed_end"] == "2026-12-03" and not progress["request"]["completed"]
+            assert log_time() == before
+            mode = "excluded"
+            assert execute("2026-12-05")["status"] == "done"  # Review is not a Service warning.
+            assert manager.store.fetch_progress()["confirmed_end"] == "2026-12-05"
+            assert port.list_report_originals() == []
