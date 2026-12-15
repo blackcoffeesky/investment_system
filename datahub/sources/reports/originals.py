@@ -1,22 +1,25 @@
-"""Eastmoney report discovery, PDF intake, and research dataset contracts."""
+"""Provider-independent PDF publication, intake and original registration."""
 
 from dataclasses import asdict, dataclass
-from datetime import date as Date, timedelta
 from hashlib import sha256
 import json
 import os
 from tempfile import NamedTemporaryFile
 from pathlib import Path
-import re
 import sqlite3
 
 import pandas as pd
-import requests
 
-from datahub.core.conn import database_path
 from datahub.core.schema import REPORT_COLUMNS, REPORT_TABLES
 from datahub.core.write import write_reports
-from datahub.registration import BUSINESS_TARGET, Dataset, FetchResult, IntakeOptions, Parser, Source, SyncPlan
+from datahub.registration import BUSINESS_TARGET, Dataset, IntakeOptions, Parser
+
+
+MAX_PDF_BYTES = 30 * 1024 * 1024
+
+
+class PdfTooLarge(ValueError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -140,106 +143,6 @@ def original_input(content, db: Path | None = None):
 PARSER = Parser("research_pdf", ("pdf",), DATASET.id, original_input, original_input)
 
 
-SOURCE_NAME = "东方财富"
-MAX_PDF_BYTES = 30 * 1024 * 1024
-
-
-def report_source(info_code: str, *, title: str = "", org: str = "", date: str = "") -> ReportSource:
-    if not re.fullmatch(r"AP[0-9]{8,24}", info_code):
-        raise ValueError(f"无效的东方财富研报 ID：{info_code!r}")
-    url = f"https://data.eastmoney.com/report/info/{info_code}.html"
-    return ReportSource(SOURCE_NAME, info_code, title, org, date, url)
-
-
-class PdfTooLarge(ValueError):
-    pass
-
-
-def _download(origin: ReportSource) -> PdfInput:
-    url = f"https://pdf.dfcfw.com/pdf/H3_{origin.info_code}_1.pdf"
-    headers = {"Referer": origin.url, "Accept": "application/pdf", "User-Agent": "Mozilla/5.0"}
-    payload = bytearray()
-    with requests.get(url, headers=headers, timeout=(10, 30), stream=True) as response:
-        response.raise_for_status()
-        for chunk in response.iter_content(chunk_size=65536):
-            payload.extend(chunk)
-            if len(payload) >= 5 and not payload.startswith(b"%PDF-"):
-                raise ValueError("下载响应不是 PDF")
-            if len(payload) > MAX_PDF_BYTES:
-                raise PdfTooLarge("研报 PDF 超过 30 MiB")
-    if not payload.startswith(b"%PDF-"):
-        raise ValueError("下载响应不是 PDF")
-    return PdfInput(bytes(payload), origin)
-
-
-def fetch(start: str, end: str, table: str, *, info_code: str | None = None,
-          max_pages: int | str = 30, dry_run: bool = False) -> pd.DataFrame | FetchResult:
-    """Discover and download a complete inclusive publication window."""
-    first, last = Date.fromisoformat(start), Date.fromisoformat(end)
-    if first > last or table != DATASET.tables[0] or int(max_pages) < 1:
-        raise ValueError("研报日期范围、目标表或分页上限无效")
-    if info_code is not None:
-        report_source(info_code)
-    reports: dict[str, ReportSource] = {}
-    page_size = 50
-    segment_start = first
-    while segment_start <= last:
-        segment_end = min(segment_start + timedelta(days=6), last)
-        for category in (0, 1, 2):
-            for page in range(1, int(max_pages) + 1):
-                params = {"industryCode": "*", "industry": "*", "pageNo": page,
-                          "pageSize": page_size, "qType": category, "beginTime": segment_start.isoformat(), "endTime": segment_end.isoformat()}
-                response = requests.get("https://reportapi.eastmoney.com/report/list", params=params,
-                                        headers={"User-Agent": "Mozilla/5.0"}, timeout=(10, 30))
-                response.raise_for_status()
-                payload = response.json()
-                records = payload.get("data")
-                if not isinstance(records, list):
-                    raise ValueError("东方财富研报清单响应缺少 data 列表")
-                for record in records:
-                    code = record["infoCode"]
-                    published = Date.fromisoformat(record["publishDate"][:10])
-                    if not segment_start <= published <= segment_end or (info_code is not None and code != info_code):
-                        continue
-                    if code not in reports:
-                        reports[code] = report_source(code, title=record.get("title") or "",
-                                                      org=record.get("orgSName") or record.get("orgName") or "",
-                                                      date=published.isoformat())
-                pages = payload.get("TotalPage") or payload.get("totalPage")
-                if not records and pages is not None and page < int(pages):
-                    raise ValueError("东方财富研报清单在分页结束前返回空页")
-                if not records or (pages is not None and page >= int(pages)) or (
-                    pages is None and len(records) < page_size
-                ):
-                    break
-            else:
-                raise ValueError(f"东方财富研报{segment_start} 至 {segment_end} 类别 {category} 超过分页上限，未完成日期窗口")
-        segment_start = segment_end + timedelta(days=1)
-    if info_code is not None and not reports:
-        raise ValueError(f"指定研报 {info_code} 未出现在 {start} 至 {end} 的清单")
-    rows = []
-    originals: dict[str, bytes] = {}
-    warnings = []
-    for code, origin in reports.items():
-        try:
-            request = _download(origin)
-            data, digest, name = _original(request)
-        except PdfTooLarge as exc:
-            warnings.append(f"{code}（{origin.date}）：{exc}")
-            continue
-        except Exception as exc:
-            raise ValueError(f"研报 {code} 下载失败：{exc}") from exc
-        rows.append((digest, name, len(data), origin.date or None,
-                     json.dumps([asdict(origin)], ensure_ascii=False)))
-        if not dry_run:
-            originals.setdefault(name, data)
-    db = database_path()
-    for name, data in originals.items():
-        _publish_original(db, name, data)
-    batch = pd.DataFrame(rows, columns=REPORT_COLUMNS["report_original"])
-    return FetchResult(batch, tuple(warnings)) if warnings else batch
-
-
 def _write_original_batch(con: sqlite3.Connection, table: str, batch: pd.DataFrame) -> int:
     return write_reports(con, {table: batch}).get(table, 0)
 
@@ -248,8 +151,3 @@ ORIGINAL_DATASET = Dataset("report_original", (BUSINESS_TARGET,), ("report_origi
                            validate=lambda frame: frame, inputs=("standard",),
                            write_table=_write_original_batch, differences=differences,
                            difference_modes=("daily",))
-
-
-DECLARATIONS = ((ORIGINAL_DATASET, Source("eastmoney_research", ORIGINAL_DATASET.id, "web",
-                                          "standard", fetch, accepts_dry_run=True)),)
-PLANS = (SyncPlan("eastmoney_research", "documents", declares_unchanged=True, min_interval_days=0),)

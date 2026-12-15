@@ -13,8 +13,8 @@ from datahub.check import data_health, freshness
 from datahub.core.conn import bind_database, connection
 from datahub.core.schema import REPORT_TABLES
 from datahub.port import DataPort
-from datahub.sources.crawlers import eastmoney
-from datahub.sources.crawlers.eastmoney import PdfInput
+from datahub.sources.reports import eastmoney, originals
+from datahub.sources.reports.originals import PdfInput
 from tests.datahub.test_pdf_text import _fixture
 
 DAY = "2026-12-02"
@@ -24,7 +24,8 @@ SECOND = "AP202612021832307210"
 
 
 def _item(code, day=DAY):
-    return {"infoCode": code, "publishDate": f"{day} 00:00:00", "title": code, "orgSName": "broker"}
+    return {"infoCode": code, "publishDate": f"{day} 00:00:00", "title": code, "orgSName": "broker",
+            "reportType": 3, "industryCode": "1036", "industryName": "半导体"}
 
 
 def _response(data=None, body=None, **meta):
@@ -52,9 +53,9 @@ def test_research_daily_pagination_failure_replay_and_empty():
                     return _response([], TotalPage=0)
                 pages = {1: [_item(FIRST), _item("AP202612011832308713", "2026-12-01")],
                          2: [_item(SECOND), _item("AP202612041832308713", "2026-12-04")]}
-                if params["qType"] == 0:
+                if params["qType"] == 1:
                     return _response(pages[params["pageNo"]], TotalPage=2)
-                return _response([_item(FIRST)], TotalPage=1)
+                return _response([], TotalPage=0)
             return _response(body=b"<html>" if fail and SECOND in url else payload)
 
         def execute(today, **kwargs):
@@ -74,7 +75,7 @@ def test_research_daily_pagination_failure_replay_and_empty():
         digest = sha256(payload).hexdigest()
         port = DataPort(db)
         assert not port.list_report_originals(digest)
-        assert not eastmoney.original_directory(db).exists()
+        assert not originals.original_directory(db).exists()
         with closing(sqlite3.connect(db)) as con, con:
             assert con.execute("SELECT name,last_at FROM sync_log").fetchall() == []
             con.execute("""CREATE TRIGGER reject_scan BEFORE INSERT ON sync_log
@@ -82,11 +83,12 @@ def test_research_daily_pagination_failure_replay_and_empty():
         fail = False
         before_preview = db.read_bytes()
         detail, downloads = execute(NEXT, start=DAY, end=NEXT, dry_run=True)
-        assert detail["status"] == "dry" and len(downloads) == 2
+        assert detail["status"] == "dry" and not downloads
+        assert [r["info_code"] for r in detail["listing_preview"]] == [FIRST, SECOND]
         assert db.read_bytes() == before_preview
-        assert not port.list_report_originals(digest) and not eastmoney.original_directory(db).exists()
+        assert not port.list_report_originals(digest) and not originals.original_directory(db).exists()
 
-        with patch.object(eastmoney, "publish_pdf", side_effect=OSError("fixture publication refused")):
+        with patch.object(originals, "publish_pdf", side_effect=OSError("fixture publication refused")):
             detail, _ = execute(NEXT, start=DAY, end=NEXT)
         assert detail["stage"] == "source" and "fixture publication refused" in detail["msg"]
         assert not port.list_report_originals(digest)
@@ -107,7 +109,7 @@ def test_research_daily_pagination_failure_replay_and_empty():
         assert failing.rejected and detail["stage"] == "data"
         assert "fixture original commit refused" in detail["msg"] and detail["committed"] == {}
         assert not port.list_report_originals(digest)
-        published = eastmoney.original_directory(db) / f"{digest}.pdf"
+        published = originals.original_directory(db) / f"{digest}.pdf"
         before_retry = published.stat().st_mtime_ns
 
         detail, _ = execute(NEXT, start=DAY, end=NEXT)
@@ -129,7 +131,7 @@ def test_research_daily_pagination_failure_replay_and_empty():
         detail, _ = execute(NEXT, start=DAY, end=NEXT)
         assert detail["status"] == "ok" and detail["rows"] == 0
         assert all(call["beginTime"] == DAY and call["endTime"] == NEXT for call in requests)
-        assert [call["pageNo"] for call in requests if call["qType"] == 0] == [1, 2]
+        assert [call["pageNo"] for call in requests if call["qType"] == 1] == [1, 2]
         detail, downloads = execute(NEXT, start=DAY, end=DAY, param_override={"info_code": FIRST})
         assert detail["rows"] == 0 and len(downloads) == 1
         detail, downloads = execute(NEXT, start=DAY, end=DAY,
@@ -206,7 +208,7 @@ def test_research_and_financial_sync_share_bound_db_without_metadata_crossing():
         assert "vix" in response.json() and set(REPORT_TABLES) <= set(response.json())
 
         assert port.check().empty or "document_state" not in port.check()
-        from datahub.sources.crawlers.eastmoney import original_directory
+        from datahub.sources.reports.originals import original_directory
 
         (original_directory(db) / f"{digest}.pdf").write_bytes(b"corrupt")
         assert set(port.check()["document_state"].dropna()) == {"hash_mismatch"}
@@ -233,7 +235,7 @@ def test_research_scans_every_segment_and_preserves_existing_sync_log():
                 windows.append((params["beginTime"], params["endTime"]))
                 if fail_second and params["beginTime"] == "2026-12-08":
                     raise ValueError("fixture later segment failed")
-                data = [_item(FIRST)] if params["qType"] == 0 and params["beginTime"] == "2026-12-01" else []
+                data = [_item(FIRST)] if params["qType"] == 1 and params["beginTime"] == "2026-12-01" else []
                 return _response(data, TotalPage=int(bool(data)))
 
             with (patch.object(eastmoney.requests, "get", side_effect=request),
@@ -272,7 +274,7 @@ def test_research_same_filename_different_content():
             result = intake.submit_file("research", pdf, load=True, registry=registry)
             assert result.written_rows == 1
             digest = sha256(payload).hexdigest()
-            assert (eastmoney.original_directory(db) / f"{digest}.pdf").read_bytes() == payload
+            assert (originals.original_directory(db) / f"{digest}.pdf").read_bytes() == payload
         assert len(DataPort(db).list_report_originals()) == 2
 
 
@@ -285,8 +287,11 @@ def test_research_sync_honors_report_dir_and_reserves_dry_run():
         payload = _fixture()
 
         def request(url, **kwargs):
-            return (_response([_item(FIRST)], TotalPage=1) if "reportapi" in url
-                    else _response(body=payload))
+            if "reportapi" not in url:
+                return _response(body=payload)
+            if kwargs["params"]["qType"] == 1:
+                return _response([_item(FIRST)], TotalPage=1)
+            return _response([], TotalPage=0)
 
         with (patch.dict("os.environ", {"DATAHUB_REPORT_DIR": str(store)}),
               patch.object(eastmoney.requests, "get", side_effect=request) as get):

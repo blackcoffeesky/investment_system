@@ -60,6 +60,7 @@ class SyncPlan:
 class FetchResult:
     data: Any
     warnings: tuple[str, ...]
+    listing_preview: list[dict[str, str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,7 @@ def provider_source(source_id: str, tables: tuple[str, ...], fetch: Callable[...
 def source_declarations() -> tuple[tuple[tuple[Dataset, Source], ...], tuple[SyncPlan, ...]]:
     from datahub.sources.api import akshare, ashare, cftc, eastmoney as structured_em, fred, fuyao, world_tension, xaus
 
-    from datahub.sources.crawlers import eastmoney
+    from datahub.sources.reports import eastmoney
 
     providers = (fred, akshare, ashare, fuyao, cftc, world_tension, xaus, eastmoney, structured_em)
     return (tuple(entry for provider in providers for entry in provider.DECLARATIONS),
@@ -196,13 +197,13 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
                   parsers: Iterable[Parser] | None = None,
                   plans: Iterable[SyncPlan] | None = None) -> Registry:
     """装配并校验数据集、目标库、源与解析器之间的引用。"""
-    from datahub.sources.crawlers import eastmoney
+    from datahub.sources.reports import originals
     from datahub.sources.manual import monthly, wgc
 
     paths = {key: Path(path) for key, path in
              ({BUSINESS_TARGET: DB_PATH} if targets is None else targets).items()}
     declarations, default_plans = source_declarations() if datasets is None or sources is None else ((), ())
-    ds = _index((*wgc.DATASETS, *(d for d, _ in declarations), *monthly.DECLARATIONS, eastmoney.DATASET)
+    ds = _index((*wgc.DATASETS, *(d for d, _ in declarations), *monthly.DECLARATIONS, originals.DATASET)
                 if datasets is None else datasets)
     src = _index((s for _, s in declarations)
                  if sources is None else sources)
@@ -220,7 +221,7 @@ def load_registry(*, targets: Mapping[str, str | Path] | None = None,
         if set(plan_map) != set(_PLAN_ORDER):
             raise ValueError("同步计划与生产顺序清单不一致")
         plan_map = {key: plan_map[key] for key in _PLAN_ORDER}
-    ps = _index((parser for parser in (*wgc.PARSERS, eastmoney.PARSER) if parser.dataset in ds)
+    ps = _index((parser for parser in (*wgc.PARSERS, originals.PARSER) if parser.dataset in ds)
                 if parsers is None else parsers)
     for entry in ds.values():
         if not entry.targets or any(not target for target in entry.targets):

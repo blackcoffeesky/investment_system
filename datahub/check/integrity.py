@@ -342,7 +342,7 @@ def find_gaps(table: str, *, lookback: int | None = None,
 
 def _research_checks(con, db: Path) -> list[dict]:
     from datahub.core.read import report_original_status
-    from datahub.sources.crawlers.eastmoney import original_directory
+    from datahub.sources.reports.originals import original_directory
 
     if not con.execute(
         "SELECT 1 FROM sqlite_master WHERE name='report_original'"

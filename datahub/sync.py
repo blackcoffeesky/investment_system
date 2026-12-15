@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import date
+import json
 import re
 import sqlite3
 
@@ -295,6 +296,12 @@ def run(start: str | None = None, end: str | None = None,
                 notices = {"warnings": list(obj.warnings)}
                 for warning in obj.warnings:
                     print(f"  [warn] {warning}")
+                if obj.listing_preview is not None:
+                    if not dry_run:
+                        raise ValueError("候选清单预演只能在 --dry-run 下返回")
+                    results.append({**_dry_report(source, schedule, tables, obj.data, triggered),
+                                    **notices, "listing_preview": obj.listing_preview})
+                    continue
                 obj = obj.data
 
             # 源合法地"今天没数据"会返回空表。
@@ -556,6 +563,15 @@ def main(argv: list[str] | None = None) -> int:
              only=[x.strip() for x in a.only.split(",")] if a.only else None,
              dry_run=a.dry_run, force=a.force,
              param_override=params or None)
+    if a.dry_run and "listing_preview" in df:
+        for preview in df["listing_preview"]:
+            if not isinstance(preview, list):
+                continue
+            for action, name in (("download", "会下载"), ("review", "待确认"), ("skip", "跳过")):
+                items = [row for row in preview if row["action"] == action]
+                print(f"\n研报{name}（{len(items)}）：")
+                for row in items:
+                    print(json.dumps(row, ensure_ascii=False))
     print("\n汇总：")
     print(df.groupby("status").size().to_string())
     return int((df["status"] == "失败").any())

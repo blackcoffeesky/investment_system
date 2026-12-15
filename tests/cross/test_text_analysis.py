@@ -80,7 +80,7 @@ def test_pdf_intake_cli_registry_and_failed_commit():
     from unittest.mock import patch
 
     from datahub import pipeline
-    from datahub.sources.crawlers import eastmoney
+    from datahub.sources.reports import originals
 
     class RejectCommit(sqlite3.Connection):
         rejected = False
@@ -117,7 +117,7 @@ def test_pdf_intake_cli_registry_and_failed_commit():
             return intake.submit_file("research", pdf, registry=registry, load=True)
 
         with patch.dict(environ, {"DATAHUB_REPORT_DIR": str(store)}):
-            with patch.object(eastmoney, "publish_pdf", side_effect=OSError("fixture publication rejected")):
+            with patch.object(originals, "publish_pdf", side_effect=OSError("fixture publication rejected")):
                 try:
                     register()
                 except pipeline.IntakeError as exc:

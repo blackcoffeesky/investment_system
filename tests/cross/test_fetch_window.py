@@ -92,7 +92,7 @@ def test_first_failed_fetch_restarts_from_next_business_date():
 def test_oversized_research_is_nonblocking_but_network_failure_is_incomplete():
     import requests
 
-    from datahub.sources.crawlers import eastmoney
+    from datahub.sources.reports import eastmoney
     from tests.datahub.test_research_fetch import FIRST, SECOND, _item, _response
     from tests.datahub.test_pdf_text import _fixture
 
@@ -112,7 +112,8 @@ def test_oversized_research_is_nonblocking_but_network_failure_is_incomplete():
         def request(url, **kwargs):
             if "reportapi" in url:
                 day = kwargs["params"]["endTime"]
-                return _response([_item(code, day) for code in codes], TotalPage=1)
+                data = [_item(code, day) for code in codes] if kwargs["params"]["qType"] == 1 else []
+                return _response(data, TotalPage=int(bool(data)))
             code = next(code for code in codes if code in url)
             attempted.append(code)
             if mode == "network" and code == SECOND:
