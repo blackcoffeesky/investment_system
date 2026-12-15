@@ -402,3 +402,58 @@ def test_sparse_table_uses_its_own_max_age():
     assert find_gaps("t", max_age_days=180, today="2026-11-28 16:00",
                      path=db)["stale"] is None
     db.unlink()
+
+
+
+def test_completed_week_and_us_close_guards():
+    from shared.utils.trading_calendar import last_closed_trading_day
+    db = _db_with(["2026-11-29", "2026-12-06"], freq="W")
+    try:
+        gap = find_gaps("t", today="2026-12-15 15:30", path=db)
+        assert gap["expected_latest"] == "2026-12-13", gap
+        assert gap["missing"] == ["2026-12-13"], gap
+    finally:
+        db.unlink()
+    assert last_closed_trading_day(pd.Timestamp("2026-12-15 15:30", tz="Asia/Shanghai"), "US") == "2026-12-14"
+    assert last_closed_trading_day(pd.Timestamp("2026-12-16 05:01", tz="Asia/Shanghai"), "US") == "2026-12-15"
+
+
+def test_month_start_is_same_coverage_period():
+    from datahub.check.coverage import data_health, freshness
+    db = _db_with(["2026-11-01"], freq="M")
+    try:
+        for result in (data_health("2026-12-15", path=db), freshness(today="2026-12-15", path=db)):
+            row = next(row for row in result if row["table"] == "t")
+            assert row["actual"] == "2026-11-01"
+            assert row["expect"] == "2026-11-30" and not row["stale"], row
+    finally:
+        db.unlink()
+
+
+def test_cpi_daily_predicts_with_full_history_without_lookahead():
+    from unittest.mock import patch
+    import numpy as np
+    from datahub.sources.feeds import fred
+
+    def fake_fred(_series, start, end):
+        dates = pd.date_range(start, end, freq="MS")
+        months = (dates.year - 1990) * 12 + dates.month
+        return pd.Series(100 + months * .22 + np.sin(months / 9), index=dates)
+
+    def fake_history(start, end, _tables, *, days):
+        return min(start, str((pd.Timestamp(end) - pd.Timedelta(days=days)).date()))
+
+    with patch.object(fred, "fred", fake_fred), patch.object(fred, "history_start", fake_history):
+        daily = fred.us_cpi_surprise("2026-12-07", "2026-12-15", table="gold_cpi_surprise")
+        later = fred.us_cpi_surprise("2026-12-20", "2027-01-15", table="gold_cpi_surprise")
+        assert pd.Timestamp("2026-11-30") in daily.index
+        overlap = daily.index.intersection(later.index)
+        assert len(overlap) and daily.loc[overlap].equals(later.loc[overlap])
+
+
+def test_cot_keeps_one_final_observation_per_completed_week():
+    from datahub.sources.feeds.cftc import _weekly_gold
+    series = pd.Series([1., 2., 3., 4.], index=pd.to_datetime(
+        ["2026-12-08", "2026-12-14", "2026-12-16", "2026-12-21"]))
+    assert list(_weekly_gold(series, "2026-12-18", today="2026-12-18")) == [1.]
+    assert list(_weekly_gold(series, "2026-12-20", today="2026-12-22")) == [1., 3.]

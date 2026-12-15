@@ -113,7 +113,7 @@ def _manager():
 def ops_page(request: Request):
     mgr = _manager()
     status = mgr.status()
-    msgs = mgr.store.messages(unacked_only=True)
+    msgs = mgr.pending_messages()
     defaults = {s.name: s.default_snooze for s in mgr.states.values()}
     for m in msgs:
         m["default_snooze"] = defaults.get(m.get("state", ""), "once")
@@ -152,21 +152,31 @@ def ops_page(request: Request):
 
 @app.post("/task/confirm")
 async def confirm(msg_id: str = Form(...), action: str = Form("retry"),
-                  remind_at: str = Form("")):
-    mgr = _manager()          # 确认本身很快，不占运行锁
-    res = mgr.ack(msg_id, action=action, remind_at=remind_at or None)
-    if not res.get("ok"):
-        raise HTTPException(400, res.get("reason", "确认失败"))
+                  remind_at: str = Form(""), scope: str = Form("message")):
+    if scope not in ("message", "state"):
+        raise HTTPException(400, "未知确认范围")
+    if not RUN_LOCK.acquire(blocking=False):
+        raise HTTPException(409, "状态机还在运行，请结束后再处理")
+    handed_off = False
+    try:
+        res = _manager().ack(msg_id, action=action, remind_at=remind_at or None,
+                             all_in_state=scope == "state")
+        if not res.get("ok"):
+            raise HTTPException(400, res.get("reason", "确认失败"))
+        if res.get("result") == "rerun" or res.get("resume"):
+            resume_after = res.get("state") if res.get("resume") else None
+            # 当前请求已持有运行锁：直接交给续跑线程，不在确认和续跑间留并发缺口。
+            threading.Thread(target=_run_job, args=("run", resume_after), daemon=True).start()
+            handed_off = True
+            return RedirectResponse("/ops?started=1", status_code=303)
+        return RedirectResponse("/ops", status_code=303)
+    finally:
+        if not handed_off:
+            RUN_LOCK.release()
 
-    # 确认完自动继续跑：用户刚表过态，不该再让他点一次"运行"
-    if action in ("retry", "skip"):
-        _start_run("run")
-        return RedirectResponse("/ops?started=1", status_code=303)
-    return RedirectResponse("/ops", status_code=303)
 
-
-def _run_job(mode: str) -> None:
-    """后台跑一轮。**不占 HTTP 请求**——fetch 可能跑好几分钟。"""
+def _run_job(mode: str, resume_after: str | None = None) -> None:
+    """后台跑一轮（不占 HTTP 请求）；由线程释放运行锁。"""
     import logging
 
     log = logging.getLogger("service.web")
@@ -177,18 +187,21 @@ def _run_job(mode: str) -> None:
             if not r.get("ok"):
                 log.warning("重跑被拒：%s", r.get("reason"))
                 return
-        mgr.run()
+        mgr.run(resume_after=resume_after)
     except Exception:  # noqa: BLE001
         log.exception("后台运行失败")
     finally:
         RUN_LOCK.release()
 
 
-def _start_run(mode: str = "run") -> bool:
-    """抢锁并起后台线程。抢不到返回 False。"""
+def _start_run(mode: str) -> bool:
     if not RUN_LOCK.acquire(blocking=False):
         return False
-    threading.Thread(target=_run_job, args=(mode,), daemon=True).start()
+    try:
+        threading.Thread(target=_run_job, args=(mode,), daemon=True).start()
+    except Exception:
+        RUN_LOCK.release()
+        raise
     return True
 
 

@@ -26,7 +26,7 @@ from service.ops.context import Context, ServiceBag
 from service.ops.states.base_state import BaseState
 from service.ops.messages import (ALLOWED_ACTIONS, PASSABLE_VALUES, AckAction, Message,
                                   MessageLevel, StateResult, StateStatus)
-from service.ops.store import OPS_DB_PATH, OpsStore
+from service.ops.store import OPS_DB_PATH, OpsStore, matches_snooze
 
 
 class Manager:
@@ -121,7 +121,7 @@ class Manager:
             self.store.ack_message(m["id"], by="system", action="superseded")
         return len(gone)
 
-    def run(self, only: list[str] | None = None) -> dict:
+    def run(self, only: list[str] | None = None, *, resume_after: str | None = None) -> dict:
         self.recover()
         self.purge_orphan_messages()       # 上次崩溃遗留的 running 先折算成 blocked
         self.run_id = f"r-{uuid.uuid4().hex[:10]}"
@@ -129,8 +129,13 @@ class Manager:
         self._refresh()
         results: dict[str, Any] = {"run_id": self.run_id}
 
-        for name in self.order:
+        # 确认后的续跑从该状态开始，不重跑更早的（可能 snoozed 的）前置状态。
+        resume_index = self.order.index(resume_after) if resume_after in self.order else 0
+        for index, name in enumerate(self.order):
             if only and name not in only:
+                continue
+            if index < resume_index:
+                results[name] = {"status": "already_done"}
                 continue
             st = self.states[name]
 
@@ -140,6 +145,10 @@ class Manager:
 
             row = self._snap.get(name, {})
             cur = row.get("status", StateStatus.PENDING.value)
+            if cur == StateStatus.SNOOZED.value and name == resume_after:
+                # 网页确认后的这一次续跑不再执行刚跳过的状态；独立的下一轮照常检查。
+                results[name] = {"status": "skipped"}
+                continue
             if cur == StateStatus.DONE.value:
                 results[name] = {"status": "already_done"}
                 continue
@@ -190,17 +199,27 @@ class Manager:
             m.state = name
             m.run_id = self.run_id
 
-        # INFO 只是通知，永远不留在待办里；静音中的 WARNING 同样自动已读。
-        auto_ids = {m.id for m in result.messages if m.level == MessageLevel.INFO}
+        # 已静音的告警和普通通知与本轮结果一起落盘，不留在待办中。
         snoozed_ids = {m.id for m in result.messages
-                       if m.level == MessageLevel.WARNING and self._snoozed(name, m)}
+                       if m.level == MessageLevel.WARNING and self._snoozed(name, m.to_dict())}
+        now = datetime.now().isoformat(timespec="seconds")
+
+        def serialized() -> list[dict]:
+            rows = []
+            for msg in result.messages:
+                row = msg.to_dict()
+                if msg.id in snoozed_ids or msg.level == MessageLevel.INFO:
+                    row.update(acked_at=now, ack_by="system",
+                               ack_action="snoozed" if msg.id in snoozed_ids else "info")
+                rows.append(row)
+            return rows
 
         level = result.level
         if level == MessageLevel.ERROR:
             err = result.error_message
             self.store.save_result(
                 name, StateStatus.BLOCKED.value,
-                messages=[m.to_dict() for m in result.messages],
+                messages=serialized(),
                 blocking_msg_id=err.id if err else None, touch=False,
                 attempts=prev_attempts + 1)
             self._set(name, StateStatus.BLOCKED.value, err.id if err else None)
@@ -210,7 +229,7 @@ class Manager:
         if level == MessageLevel.WARNING:
             # **逐条**判静音：静音一张表不该把整个状态也静音
             warnings = [m for m in result.messages if m.level == MessageLevel.WARNING]
-            live = [m for m in warnings if not self._snoozed(name, m)]
+            live = [m for m in warnings if m.id not in snoozed_ids]
             if not live:
                 note = Message(
                     MessageLevel.INFO,
@@ -220,130 +239,101 @@ class Manager:
                 result.messages.append(note)
                 self.store.save_result(
                     name, StateStatus.SNOOZED.value,
-                    messages=[m.to_dict() for m in result.messages],
+                    messages=serialized(),
                     blocking_msg_id=None, touch=False)
-                for mid in (snoozed_ids | auto_ids):
-                    self.store.ack_message(mid, by="system", action="snoozed")
                 self._set(name, StateStatus.SNOOZED.value, None)
                 return {"status": "snoozed", "snoozed": True,
                         "messages": [m.text for m in result.messages]}
-            warn = live[0]
-            if not getattr(warn, "blocking", True):
+            warn = next((m for m in live if m.blocking), live[0])
+            if not warn.blocking:
                 # 数据源抖动但数据仍在保鲜期内：记下来，但别挡住后面的状态
                 self.store.save_result(
                     name, StateStatus.WARNED.value,
-                    messages=[m.to_dict() for m in result.messages],
+                    messages=serialized(),
                     blocking_msg_id=None, touch=False,
                     attempts=prev_attempts + 1)
                 self._set(name, StateStatus.WARNED.value, None)
                 return {"status": "warned", "text": warn.text}
             self.store.save_result(
                 name, StateStatus.WAITING_ACK.value,
-                messages=[m.to_dict() for m in result.messages],
+                messages=serialized(),
                 blocking_msg_id=warn.id if warn else None, touch=False,
                 attempts=prev_attempts + 1)
-            for mid in auto_ids:
-                self.store.ack_message(mid, by="system", action="info")
             self._set(name, StateStatus.WAITING_ACK.value, warn.id if warn else None)
             return {"status": "waiting_ack", "msg_id": warn.id if warn else None,
                     "text": warn.text if warn else ""}
 
         self.store.save_result(
             name, StateStatus.DONE.value,
-            messages=[m.to_dict() for m in result.messages],
+            messages=serialized(),
             blocking_msg_id=None, touch=False)
-        for mid in auto_ids:
-            self.store.ack_message(mid, by="system", action="info")
         self._set(name, StateStatus.DONE.value, None)
         return {"status": "done", "messages": [m.text for m in result.messages]}
 
     # ---------------- 静音
-    def _snoozed(self, state: str, msg) -> bool:
-        """这条警告是否还在静音期。
-
-        - days 模式：到点就清掉，恢复提醒
-        - period 模式：数据期变了（有新一期）就清掉，恢复提醒
-        """
+    def _snoozed(self, state: str, msg: dict) -> bool:
+        now = datetime.now().isoformat(timespec="seconds")
+        key = msg.get("key") or state
         for row in self.store.snoozes(state):
-            if row["key"] != msg.key:
+            if row["key"] != key:
                 continue
-            if row["mode"] == "days":
-                if row["remind_at"] and row["remind_at"] <= datetime.now().isoformat(timespec="seconds"):
-                    self.store.clear_snooze(state, row["key"])
-                    return False
+            if matches_snooze(row, msg, now):
                 return True
-            if row["mode"] == "period":
-                if msg.period and row["period"] != msg.period:
-                    self.store.clear_snooze(state, row["key"])
-                    return False
-                return True
+            self.store.clear_snooze(state, key)
         return False
+
+    def pending_messages(self) -> list[dict]:
+        """读待办时也隐藏旧版本遗留的、已经静音的告警。"""
+        now = datetime.now().isoformat(timespec="seconds")
+        mutes = {(row["state"], row["key"]): row for row in self.store.snoozes()}
+        return [m for m in self.store.messages(unacked_only=True)
+                if m["state"] in self.states and (m["level"] != "warning" or not matches_snooze(
+                    mutes.get((m["state"], m["key"] or m["state"]), {}), m, now))]
 
     # ---------------- 确认
     def ack(self, msg_id: str, action: str = "retry", by: str = "user",
-            remind_at: str | None = None) -> dict:
-        """用户确认。规则见 `service.ops.messages.ALLOWED_ACTIONS`。
-
-        注意：**INFO 只记录确认，不改状态**——它的状态早已是 DONE，
-        任何改状态的操作都会让一个已完成的状态被重跑或被标成跳过。
-        """
+            remind_at: str | None = None, *, all_in_state: bool = False) -> dict:
+        """逐条确认；仅 warning 的 skip 可以应用到本状态当前整批。"""
         try:
             act = AckAction(action)
         except ValueError:
             return {"ok": False, "reason": f"未知操作：{action}"}
 
-        msgs = [m for m in self.store.messages() if m["id"] == msg_id]
-        if not msgs:
-            return {"ok": False, "reason": "消息不存在"}
-        msg = msgs[0]
+        msg = next((m for m in self.store.messages(unacked_only=True) if m["id"] == msg_id), None)
+        if not msg:
+            return {"ok": False, "reason": "消息不存在或已处理"}
         level = msg["level"]
-
+        state = msg.get("state") or ""
         allowed = ALLOWED_ACTIONS.get(level, set())
         if act not in allowed:
             return {"ok": False, "reason": f"{level.upper()} 不允许 {act.value}",
                     "allowed": sorted(a.value for a in allowed)}
+        if all_in_state and (level != "warning" or act != AckAction.SKIP):
+            return {"ok": False, "reason": "只有警告可整组跳过"}
 
+        if level == "warning" and act in (AckAction.SKIP, AckAction.ACK_ONLY):
+            mode = self._parse_snooze(remind_at, state) if act == AckAction.SKIP else "once"
+            until = None
+            if mode.startswith("days:"):
+                until = (datetime.now() + timedelta(days=int(mode.split(":")[1]))).isoformat(timespec="seconds")
+            result = self.store.resolve_warnings(msg_id, by=by, action=act.value, mode=mode,
+                                                 all_in_state=all_in_state, until=until)
+            if not result["ok"]:
+                return result
+            self._set(state, result["status"], result["msg_id"])
+            return {**result, "result": "skip" if mode == "once" else "snooze",
+                    "snooze": mode, "level": level, "action": act.value}
+
+        current = self.store.state(state)
+        if act == AckAction.RETRY and (not current or current["status"] not in (
+                StateStatus.BLOCKED.value, StateStatus.WAITING_ACK.value, StateStatus.WARNED.value)):
+            return {"ok": False, "reason": "该状态已变化，请刷新后再处理"}
         self.store.ack_message(msg_id, by=by, action=act.value)
-        state = msg.get("state") or ""
-
-        if level == MessageLevel.INFO.value:
-            return {"ok": True, "state": state, "level": level,
-                    "action": act.value, "result": "ack_only"}
-
         if act == AckAction.RETRY:
             self.store.set_status(state, StateStatus.PENDING.value, blocking_msg_id=None)
             self._set(state, StateStatus.PENDING.value, None)
-            return {"ok": True, "state": state, "level": level,
-                    "action": act.value, "result": "rerun"}
-
-        if act == AckAction.ACK_ONLY:
-            return {"ok": True, "state": state, "level": level,
-                    "action": act.value, "result": "ack_only"}
-
-        # SKIP：按 remind_at 决定"跳过多久"
-        mode = self._parse_snooze(remind_at, state)
-        if mode == "once":
-            # 只跳过本次：不写静音记录，下次仍会重新检查并再提醒
-            self.store.set_status(state, StateStatus.SNOOZED.value, blocking_msg_id=None)
-            self._set(state, StateStatus.SNOOZED.value, None)
-            return {"ok": True, "state": state, "level": level, "action": "skip",
-                    "result": "skip", "snooze": "once"}
-
-        # 带静音：检查照跑，只是不打断 → 状态记为 SNOOZED（下次仍会重新检查）
-        self.store.set_status(state, StateStatus.SNOOZED.value, blocking_msg_id=None)
-        self._set(state, StateStatus.SNOOZED.value, None)
-        key = msg.get("key") or state
-        if mode.startswith("days:"):
-            n = int(mode.split(":")[1])
-            until = (datetime.now() + timedelta(days=n)).isoformat(timespec="seconds")
-            self.store.snooze(state, key, "days", remind_at=until)
-            return {"ok": True, "state": state, "level": level, "action": "skip",
-                    "result": "snooze", "snooze": mode, "remind_at": until}
-        # period_change
-        self.store.snooze(state, key, "period", period=msg.get("period") or "")
-        return {"ok": True, "state": state, "level": level, "action": "skip",
-                "result": "snooze", "snooze": "period_change",
-                "until_period": msg.get("period") or ""}
+            return {"ok": True, "state": state, "level": level, "action": act.value, "result": "rerun"}
+        return {"ok": True, "state": state, "level": level, "action": act.value, "result": "ack_only"}
 
     def _parse_snooze(self, remind_at: str | None, state: str) -> str:
         """归一化静音参数：once / days:N / period_change。
@@ -355,7 +345,7 @@ class Manager:
         v = str(remind_at).strip().lower()
         if v in ("once", "period_change"):
             return v
-        if v.startswith("days:"):
+        if v.startswith("days:") and v[5:].isdecimal() and 1 <= int(v[5:]) <= 365:
             return v
         return "once"
 

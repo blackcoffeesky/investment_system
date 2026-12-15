@@ -83,6 +83,8 @@ def _source_due(con: sqlite3.Connection, schedule: SyncPlan, tables: list[str],
             continue
         freq = str(row[0] or "D").upper()
         lag, end = int(row[1] or 0), row[2]
+        if schedule.release_lag_days is not None:
+            lag = schedule.release_lag_days
 
         if freq == "D":
             triggered.append(t)

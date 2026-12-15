@@ -99,15 +99,18 @@ def last_closed_trading_day(now: pd.Timestamp | None = None,
                             market: str = "CN") -> str:
     """**最后一个已经收盘的交易日**（`YYYY-MM-DD`）。
 
-    收盘（15:30）之前 → 上一个交易日（今天的数据还不完整）；
+    收盘（中国 15:30 数据就绪时点；美国纽约时间 16:00）之前 → 上一个交易日（今天的数据还不完整）；
     今天不是交易日（周末/节假日）→ 上一个交易日。
     """
     now = now or pd.Timestamp.now(tz="Asia/Shanghai")
+    us = market.upper() in ("US", "NYSE", "NASDAQ")
+    if us:
+        now = (now.tz_localize("Asia/Shanghai") if now.tzinfo is None else now).tz_convert("America/New_York")
     today = now.strftime("%Y-%m-%d")
     days = trading_days(str((now - pd.Timedelta(days=30)).date()), today, market)
     if len(days) == 0:
         return today
-    closed = now.hour * 60 + now.minute >= 15 * 60 + 30
+    closed = now.hour * 60 + now.minute >= (16 * 60 if us else 15 * 60 + 30)
     last = str(days[-1].date())
     # 只有"今天开市、但还没收盘"才退回上一个交易日。
     # ⚠️ 只会回退到上一个**已收盘**交易日：原实现把"不是交易日"也一起退回了 `days[-2]`，

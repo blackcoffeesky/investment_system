@@ -119,6 +119,7 @@ class ValidateState(BaseState):
             return r
 
         structural, recent = [], []
+        by_table = {h["table"]: h for h in health}
         if issues is not None and len(issues):
             for _, row in issues.iterrows():
                 text = str(row.get("issues", ""))
@@ -126,11 +127,24 @@ class ValidateState(BaseState):
                 if "读取失败" in text or "空表" in text or "日历失败" in text:
                     structural.append(f"{name}：{text}")
                     claimed.add(name)
+                elif isinstance(row.get("actionable_missing"), list):
+                    dates = row["actionable_missing"]
+                    if not dates:
+                        continue
+                    claimed.add(name)
+                    item = by_table.get(name, {})
+                    more = " …" if len(dates) > 5 else ""
+                    note = f"{name}：近期缺 {len(dates)} 期（{', '.join(dates[:5])}{more}）"
+                    if item.get("category") == "manual" and item.get("text"):
+                        note += f"；{item['text']}"
+                    r.messages.append(Message(MessageLevel.WARNING, note, self.name,
+                                              key=f"gap:{name}", period=dates[-1]))
                 elif "近期" in text:
                     recent.append(f"{name}：{text}")
                     claimed.add(name)
 
         if structural:
+            r.messages.clear()
             r.messages.append(Message(
                 MessageLevel.ERROR, "数据不可用：" + "；".join(structural[:3]),
                 self.name, key="structural"))

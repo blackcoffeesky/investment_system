@@ -74,6 +74,15 @@ def transaction(path: Path):
         yield con
 
 
+def matches_snooze(row: dict, msg: dict, now: str) -> bool:
+    """判断单条告警是否静音；读取展示时不清除或修改记录。"""
+    if row.get("key") != (msg.get("key") or msg.get("state")):
+        return False
+    if row.get("mode") == "days":
+        return bool(row["remind_at"] and row["remind_at"] > now)
+    return row.get("mode") == "period" and (row.get("period") or "") == (msg.get("period") or "")
+
+
 class OpsStore:
     def __init__(self, db_path: Path | None = None, *, legacy_path: Path | None = None):
         self.db_path = Path(db_path or OPS_DB_PATH).resolve()
@@ -252,6 +261,66 @@ class OpsStore:
             out.update({"acked_at": now, "ack_by": by, "ack_action": action})
             return out
 
+
+    def resolve_warnings(self, msg_id: str, *, by: str, all_in_state: bool,
+                         mode: str, action: str, until: str | None = None) -> dict:
+        """一次事务确认本轮告警、写每条静音并选定下一条阻塞消息。"""
+        now = datetime.now().isoformat(timespec="seconds")
+        with connection(self.db_path) as con, con:
+            con.execute("BEGIN IMMEDIATE")
+            anchor = con.execute(
+                "SELECT * FROM ops_messages WHERE id=? AND level='warning' AND acked_at IS NULL",
+                (msg_id,)).fetchone()
+            if anchor is None:
+                return {"ok": False, "reason": "该警告已处理或已被新一轮替换"}
+            state, run_id = anchor["state"], anchor["run_id"]
+            current = con.execute("SELECT status,blocking_msg_id FROM ops_state WHERE state=?",
+                                  (state,)).fetchone()
+            if current is None or current["status"] not in ("waiting_ack", "warned"):
+                return {"ok": False, "reason": "该状态已变化，请刷新后再处理"}
+            if current["blocking_msg_id"]:
+                blocker = con.execute("SELECT run_id FROM ops_messages WHERE id=?",
+                                      (current["blocking_msg_id"],)).fetchone()
+                if blocker is None or blocker["run_id"] != run_id:
+                    return {"ok": False, "reason": "该警告不属于当前等待确认的结果"}
+            pending = [dict(row) for row in con.execute(
+                "SELECT * FROM ops_messages WHERE state=? AND run_id IS ?"
+                " AND level='warning' AND acked_at IS NULL ORDER BY created_at,rowid", (state, run_id))]
+            snoozes = [dict(row) for row in con.execute(
+                "SELECT * FROM ops_snooze WHERE state=?", (state,))]
+            already_muted = {row["id"] for row in pending
+                             if any(matches_snooze(mute, row, now) for mute in snoozes)}
+            if msg_id in already_muted:
+                return {"ok": False, "reason": "该警告已静音，请刷新后再处理"}
+            chosen = [row for row in pending if row["id"] not in already_muted
+                      and (all_in_state or row["id"] == msg_id)]
+            excluded = already_muted | {row["id"] for row in chosen}
+            con.executemany("UPDATE ops_messages SET acked_at=?,ack_by=?,ack_action=? WHERE id=?",
+                            [(now, "system", "snoozed", mid) for mid in already_muted]
+                            + [(now, by, action, row["id"]) for row in chosen])
+            for row in chosen:
+                if mode == "once":
+                    continue
+                # 没有期标签时不能永久静音；按天静音仍然可用。
+                key, period = row["key"] or state, row["period"]
+                mute_mode = "days" if until is not None else "period"
+                if mute_mode == "period" and not period:
+                    continue
+                con.execute(
+                    "INSERT OR REPLACE INTO ops_snooze"
+                    "(state,key,mode,remind_at,period,created_at) VALUES (?,?,?,?,?,?)",
+                    (state, key, mute_mode, until, period if mute_mode == "period" else None, now))
+            remaining = [row["id"] for row in pending if row["id"] not in excluded]
+            resume = current["status"] == "waiting_ack" and not remaining
+            status = "snoozed" if resume else current["status"]
+            next_id = None
+            if status == "waiting_ack":
+                blocker_id = current["blocking_msg_id"]
+                next_id = blocker_id if blocker_id in remaining else remaining[0]
+            con.execute("UPDATE ops_state SET status=?,blocking_msg_id=? WHERE state=?",
+                        (status, next_id, state))
+            return {"ok": True, "state": state, "status": status, "msg_id": next_id,
+                    "resolved": len(chosen), "remaining": len(remaining), "resume": resume}
 
     # ---------------- 静音
     def snooze(self, state: str, key: str, mode: str, *,

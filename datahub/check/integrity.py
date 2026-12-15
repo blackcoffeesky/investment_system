@@ -19,6 +19,9 @@ from datahub.check.coverage import (
     _announce_frozen,
     _as_now,
     _frozen_tables,
+    _int,
+    _txt,
+    _week_end,
 )
 from shared.utils.trading_calendar import expected_periods, last_closed_trading_day
 
@@ -97,7 +100,12 @@ def run(path: Path | None = None, recent_days: int = 90,
     cutoff = str((_today - pd.Timedelta(days=recent_days)).date())
     # **有意冻结的表**（`Source.frozen=True`）不参与 check：它们不是"忘了跑"，
     # 报出来只会和 `freshness` 的结论互相打脸。过滤**必须在**，别删。
-    frozen = _frozen_tables()
+    registry = load_registry()
+    frozen = _frozen_tables(registry)
+    release_overrides = {table: plan.release_lag_days
+                         for _, ds, plan in registry.scheduled_sources()
+                         if plan.release_lag_days is not None and plan.enabled
+                         for table in ds.tables}
     skipped_frozen: list[str] = []
     rows = report_rows
     for m in meta.to_dict("records"):
@@ -179,6 +187,11 @@ def run(path: Path | None = None, recent_days: int = 90,
         missing = unacked(gaps["missing"], ack_map.get(name, set()), freq)
         recent = [d for d in missing if d >= cutoff]
         old = len(missing) - len(recent)
+        actual = _txt(m.get("end_date"))
+        lag = release_overrides.get(name, _int(m.get("lag_days")))
+        # Internal holes are already published; tail gaps observe the source grace period.
+        actionable = [d for d in recent if (actual and d < actual) or
+                      _today.tz_localize(None) > pd.Timestamp(d) + pd.Timedelta(days=lag)]
         # ③ 低频表的"同月多行"（重复，不是缺口）
         per = _PERIOD.get(freq.upper())
         if per and len(dates):
@@ -209,6 +222,7 @@ def run(path: Path | None = None, recent_days: int = 90,
                           and not gaps["stale"] and len(issues) == 1)
             rows.append({"name": name, "freq": freq, "market": market,
                          "n": len(obj), "issues": "；".join(issues),
+                         "actionable_missing": actionable,
                          "status": "warning" if only_dirty else "data"})
     _announce_frozen(frozen, skipped_frozen)
     df = pd.DataFrame(rows)
@@ -317,8 +331,8 @@ def find_gaps(table: str, *, lookback: int | None = None,
 
         # ---- W/M/Q/Y：**按周期**比（数据日期是披露日/月末，逐日比会整月误报）----
         per = {"W": "W", "M": "M", "Q": "Q", "Y": "Y"}[freq]
-        last_ok_p = (pd.Timestamp(end).to_period(per) - 1) if freq != "W" \
-            else pd.Timestamp(end).to_period(per)
+        last_ok_p = _week_end(now.tz_localize(None)).to_period(per) if freq == "W" \
+            else (now.tz_localize(None).to_period(per) - 1)
         window_p = pd.period_range(pd.Timestamp(start).to_period(per), last_ok_p, freq=per)
         window_p = window_p[-n:] if len(window_p) > n else window_p
         period_ends = [str(p.end_time.date()) for p in window_p]

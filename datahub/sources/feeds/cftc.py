@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pandas as pd
 
 from datahub.sources.base import _clip, history_start
@@ -61,10 +63,20 @@ def cot_gold_net(start: str, end: str, timeout: int = 60, table: str = "", **_) 
                 .set_index("date").sort_index())
     net = (pd.to_numeric(gold["pct_of_oi_noncomm_long_all"], errors="coerce")
            - pd.to_numeric(gold["pct_of_oi_noncomm_short_all"], errors="coerce"))
-    # 周二 → 当周周日
-    net.index = net.index + pd.to_timedelta(6 - net.index.dayofweek, unit="D")
+    net = _weekly_gold(net, end)
     net.name = "gold_cot_net_long"
-    return _clip(net.dropna(), start, end)
+    return _clip(net, start, end)
+
+
+def _weekly_gold(net: pd.Series, end: str, *, today: str | None = None) -> pd.Series:
+    """Last valid observation per completed Sunday-labelled week."""
+    current = pd.Timestamp(today) if today else pd.Timestamp.now(tz="Asia/Shanghai")
+    last_sunday = current - pd.Timedelta(days=current.weekday() + 1)
+    net = net.dropna().sort_index().loc[:end]
+    net.index = net.index + pd.to_timedelta(6 - net.index.dayofweek, unit="D")
+    cutoff = min(end, last_sunday.date().isoformat())
+    return net.loc[~net.index.duplicated(keep="last")].loc[:cutoff]
+
 
 
 DECLARATIONS = (
@@ -73,5 +85,5 @@ DECLARATIONS = (
 )
 
 PLANS = (
-    SyncPlan('gold_cot_net_long', 'series', note='CFTC Legacy：非商业净多头/未平仓量（%）'),
+    SyncPlan('gold_cot_net_long', 'series', release_lag_days=0, note='CFTC Legacy：非商业净多头/未平仓量（%）'),
 )

@@ -124,6 +124,12 @@ def _sync_health(name, stamp, now: pd.Timestamp, lag: int) -> dict:
                 stale=stale, overdue=overdue, text=text)
 
 
+def _covered_through(actual: pd.Timestamp, freq: str) -> pd.Timestamp:
+    """Low-frequency dates label a period; keep the original date for display."""
+    rule = {"M": "M", "Q": "Q", "Y": "Y"}.get(freq)
+    return actual.to_period(rule).end_time.normalize() if rule else actual
+
+
 def freshness(tables=None, *, today: str | pd.Timestamp | None = None,
               path: Path | None = None) -> list[dict]:
     """每张表一行：**是否过期（stale）** 与 **是否超出宽限（overdue）**。
@@ -193,13 +199,14 @@ def freshness(tables=None, *, today: str | pd.Timestamp | None = None,
         if not actual_s:
             continue
         actual = pd.Timestamp(str(actual_s))
-        stale = bool(actual < expect)
+        covered_through = _covered_through(actual, freq)
+        stale = bool(covered_through < expect)
         # 宽限：**严格大于**才算"该到了"。
         # `expect + lag` 那天是**发布截止日**——数据可能当天收盘后才进库，
         # 把截止日当天算 overdue，会在"数据其实已经到了、只是还没抓"时误报；
         # 多宽限一天更稳（发布日晚入算正常）。
         overdue = bool(stale and now > expect + pd.Timedelta(days=lag))
-        behind = max(0, (expect - actual).days)
+        behind = max(0, (expect - covered_through).days)
         if not stale:
             text = ""
         elif overdue:
@@ -262,7 +269,7 @@ def data_health(today: "str | pd.Timestamp | None" = None,
     con = connect(path, timeout=5.0, readonly=True)
     try:
         meta = pd.read_sql(
-            "SELECT name, freq, lag_days, end_date, kind FROM metadata", con)
+            "SELECT * FROM metadata", con)
         sync_times = _sync_times(con)
     finally:
         con.close()
@@ -364,13 +371,17 @@ def data_health(today: "str | pd.Timestamp | None" = None,
             if overdue:
                 item["text"] = f"{name} 已 {behind} 天没有新增（SPARSE 上限 {max_age} 天）"
         else:
-            expect = _week_end(now) if freq == "W" else _period_end(freq, now)
+            market = _txt(row.get("market")) or "CN"
+            market = "CN" if market == "NONE" else market
+            if freq == "D":
+                expect = pd.Timestamp(last_closed_trading_day(raw_now, market))
+            else:
+                expect = _week_end(now) if freq == "W" else _period_end(freq, now)
             if expect is None:
                 item["text"] = f"{name} 的频率 {freq!r} 没有'该有'的定义"
                 out.append(item)
                 continue
-            # 手工月表可用月初或月末标记同一观测期，展示仍用库中的原日期。
-            covered_through = actual + pd.offsets.MonthEnd(0) if freq == "M" and category == "manual" else actual
+            covered_through = _covered_through(actual, freq)
             behind = max(0, (expect - covered_through).days)
             stale = bool(covered_through < expect)
             if freq == "D":
@@ -385,13 +396,13 @@ def data_health(today: "str | pd.Timestamp | None" = None,
                 # ——后者只排周末，会把交易所休市的工作日算成"该有数据"。
                 # 必须用**未归一化**的 now：归一化会把 16:00 变成 00:00，
                 # 于是"当天未收盘"→ 退回上一交易日，少算一天。
-                last_closed = pd.Timestamp(last_closed_trading_day(raw_now))
+                last_closed = expect
                 if last_closed < actual:
                     bdays = 0
                 else:
                     bdays = len(trading_days(
                         str((actual + pd.Timedelta(days=1)).date()),
-                        str(last_closed.date())))
+                        str(last_closed.date()), market))
                 allow_bd = -(-lag * 5 // 7) + 2      # 向上取整 + 2 个交易日余量
                 overdue = bool(stale and bdays > allow_bd)
             elif freq == "W":

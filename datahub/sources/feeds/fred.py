@@ -48,7 +48,9 @@ def us_cpi_surprise(start: str, end: str, table: str = "", **_) -> pd.Series:
 
     if table:
         start = history_start(start, end, (table,), days=120)
-    hist_start = str((pd.Timestamp(start) - pd.Timedelta(days=800)).date())
+    # Use a stable expanding training history, independent of the daily request window.
+    # The 12 months needed for YoY plus 24 regressors exceed the old 800-day window.
+    hist_start = min("1990-01-01", str((pd.Timestamp(start) - pd.DateOffset(years=4)).date()))
     cpi = fred("CPIAUCSL", start=hist_start, end=end)
     yoy = (cpi / cpi.shift(12) - 1.0) * 100.0
     yoy.index = yoy.index + pd.offsets.MonthEnd(0)

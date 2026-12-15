@@ -198,7 +198,7 @@ service **不再定义**"多久算过期"：`FRESH_DAYS` / `EXPECTED_BY_FREQ` / 
 `UpdateReport.ok/failed` 按**源**计数（一个源可能写多张表），`details` 每源一条，带 `tables` / `triggered_by` / `partial`；状态仍是 `ok` / `跳过` / `失败` / `dry`，新增 `无新增`（源明确确认没有新数据）。`success`、`all_transient` 的判据未变。
 
 `check()`（历史缺口 / 结构错误）仍是独立一件事，不并入 `data_health`；两者同时命中一张表时
-**以缺口告警为准**（`validate` 里先收集缺口涉及的表明，再发健康告警时跳过它们）。
+Validate 只把数据层返回的已到期近期缺口作为待确认警告，仍保留原始缺口用于诊断。缺口按表建消息和静音键，期标签取最后一个缺失期；同表不重复报鲜度。普通发布滞后不挡后续状态，结构性检查失败仍是 ERROR。
 
 ## 5. 状态机
 
@@ -283,7 +283,7 @@ cards.generate(asset, panel, date=date, state=view, freshness=rows)
 | `/data/upload`、`/data/manual` | POST | 文件导入与已开放标准输入的单表补录 |
 | `/ops` | GET | 运维页（service 自己） |
 | `/task/run` | POST | 触发一轮（后台线程） |
-| `/task/confirm` | POST | 确认消息，确认后**自动续跑** |
+| `/task/confirm` | POST | 逐条确认、重跑此状态，或提交 scope=state 一次跳过该状态本轮全部待处理 WARNING；处理完最后一条再续跑 |
 | `/health` | GET | `{ok, modules, ports, journal_mode, busy_timeout}` |
 
 ---

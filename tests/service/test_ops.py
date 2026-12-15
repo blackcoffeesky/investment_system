@@ -429,7 +429,9 @@ def test_ops_page_renders_with_grouped_messages():
             blocking_msg_id="m-grp0")
         r = TestClient(app_mod.app).get("/ops")
         assert r.status_code == 200, r.status_code
-        assert "展开全部" in r.text
+        assert r.text.count("仅确认此条") == 3
+        assert r.text.count("跳过此状态全部警告") == 1
+        assert 'name="scope" value="state"' in r.text
         assert r.text.count("告警") >= 3
     finally:
         app_mod.OPS_DB_PATH = old
@@ -542,3 +544,98 @@ def test_ops_store_copies_legacy_once():
         new.set_status("fetch", "done")
         assert OpsStore(target, legacy_path=legacy).load_all()["fetch"]["status"] == "done"
         assert legacy.read_bytes() == before
+
+def test_confirm_one_then_skip_state_without_running_it_again():
+    from unittest.mock import patch
+    from fastapi.testclient import TestClient
+    import service.app as web
+
+    p = _tmp()
+    mgr = _mgr(p)
+    mgr.store.set_status("fetch", "done")
+    assert mgr.run()["validate"]["status"] == "waiting_ack"
+    mgr.store.set_status("fetch", "snoozed")
+    before = mgr.store.state("validate")
+    warnings = mgr.pending_messages()
+    assert len(warnings) == 2
+    jobs = []
+
+    def fake_job(mode, resume_after=None):
+        try:
+            jobs.append(mgr.run(resume_after=resume_after))
+        finally:
+            web.RUN_LOCK.release()
+
+    class InlineThread:
+        def __init__(self, target, args, daemon):
+            self.target, self.args = target, args
+
+        def start(self):
+            self.target(*self.args)
+
+    app = TestClient(web.app, follow_redirects=False)
+    with patch.object(web, "_manager", return_value=mgr), patch.object(web, "threading",
+             type("InlineThreadModule", (), {"Thread": InlineThread})), patch.object(web, "_run_job", fake_job):
+        first, second = warnings
+        response = app.post("/task/confirm", data={"msg_id": second["id"], "action": "ack"})
+        assert response.status_code == 303 and response.headers["location"] == "/ops"
+        assert not jobs and mgr.status()["validate"]["state"] == "waiting_ack"
+        assert mgr.status()["validate"]["blocking_msg_id"] == first["id"]
+        response = app.post("/task/confirm", data={
+            "msg_id": first["id"], "action": "skip", "scope": "state", "remind_at": "once"})
+        assert response.status_code == 303 and response.headers["location"] == "/ops?started=1"
+    assert len(jobs) == 1 and jobs[0]["validate"]["status"] == "skipped"
+    assert jobs[0]["fetch"]["status"] == "already_done"
+    assert not mgr.pending_messages() and not mgr.store.snoozes("validate")
+    after = mgr.store.state("validate")
+    assert before and after and before["attempts"] == after["attempts"]
+    assert mgr.run()["validate"]["status"] == "waiting_ack"
+
+
+def test_skip_group_uses_individual_keys_and_does_not_skip_other_states():
+    mgr = _mgr(_tmp())
+    mgr.store.set_status("fetch", "done")
+    mgr.run()
+    mgr.store.save_result("generate_cards", "blocked", blocking_msg_id="m-error-other",
+                          messages=[{"id": "m-error-other", "state": "generate_cards",
+                                     "level": "error", "text": "留在原状态"}])
+    warns = [row for row in mgr.pending_messages() if row["state"] == "validate"]
+    assert len(warns) == 2
+    result = mgr.ack(warns[0]["id"], "skip", remind_at="days:3", all_in_state=True)
+    assert result["resolved"] == 2 and result["remaining"] == 0 and result["resume"]
+    assert {m["key"] for m in mgr.store.snoozes("validate")} == {w["key"] for w in warns}
+    assert not mgr.ack("m-error-other", "skip", all_in_state=True)["ok"]
+    assert [m["id"] for m in mgr.pending_messages()] == ["m-error-other"]
+
+
+def test_existing_muted_warning_is_not_in_pending_group():
+    mgr = _mgr(_tmp())
+    mgr.store.set_status("fetch", "done")
+    mgr.run()
+    warn, other = mgr.pending_messages()
+    mgr.store.snooze("validate", warn["key"], "period", period=warn["period"])
+    assert [m["id"] for m in mgr.pending_messages()] == [other["id"]]
+    assert not mgr.ack(warn["id"], "skip", all_in_state=True)["ok"]
+    result = mgr.ack(other["id"], "ack")
+    assert result["resume"] and not mgr.pending_messages()
+    assert len(mgr.store.snoozes("validate")) == 1
+
+
+def test_validate_only_blocks_actionable_recent_dates_and_keys_each_table():
+    class Partial(FakeDS):
+        def check(self):
+            return pd.DataFrame([
+                {"name": "not_due", "issues": "近期缺 1 期 / 2026-12-20", "actionable_missing": []},
+                {"name": "due", "issues": "近期缺 2 期 / 2026-12-13, 2026-12-20",
+                 "actionable_missing": ["2026-12-13"]},
+            ])
+
+    port = Partial()
+    port.force_overdue = False
+    mgr = _mgr(_tmp(), ds=port)
+    mgr.store.set_status("fetch", "done")
+    assert mgr.run()["validate"]["status"] == "waiting_ack"
+    warnings = mgr.pending_messages()
+    assert len(warnings) == 1
+    assert warnings[0]["key"] == "gap:due" and warnings[0]["period"] == "2026-12-13"
+    assert "2026-12-20" not in warnings[0]["text"]
