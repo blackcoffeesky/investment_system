@@ -18,7 +18,7 @@
 - `service/**`（框架层本身就是装配层）
 
 禁止：`*/port.py`、`*/pipeline.py`、`*/features.py`、`*/analysis/*.py`。
-`tests/` 与 `experiment/` 不在检查范围（前者本来就该直接调，后者是试验场）。
+`tests/` 与 `scratch/` 不在检查范围（前者本来就该直接调，后者是试验场）。
 """
 
 from __future__ import annotations

@@ -14,6 +14,8 @@
 
 ## 1. 模块地图
 
+项目级规范见 [文档与归档流程](readme/DOCUMENTATION.md)。
+
 ```
 quant/
 ├── AGENTS.md        多代理协作的硬约束（先读这个）
@@ -24,8 +26,9 @@ quant/
 ├── service/         框架层：注册表 + 共享模板 + 运维状态机
 ├── tests/           跨模块测试（按模块分目录）
 ├── task/            任务日志与决策（归档在 history/archive/tasks/）
-├── experiment/      试验场——**不进版本库**（.gitignore），磁盘上保留
-└── history/         历史文档与退役代码，见 DOCUMENTATION.md
+├── readme/         项目级文档，包括文档与归档规范
+├── scratch/        本地试验、虚拟环境和临时产物（不进 Git）
+└── history/        本地历史记录、冻结证据与退役代码（不进 Git）
 ```
 
 | 模块 | 一句话 | 文档 |
@@ -187,7 +190,7 @@ python -c "import sqlite3;s=sqlite3.connect('datahub/datahub.sqlite');d=sqlite3.
 | `datahub/datahub.sqlite` | `python -m datahub.sync` |
 | `state_layer/saved_models/` | `python -m state_layer.cli fit --asset {ashare,gold}` |
 | `causual/data/`（边快照、卡片） | `cli edges` 再 `cli daily` |
-| `experiment/` | 试验场，不进版本库；换机器从旧机器拷 |
+| `scratch/` | 本地试验场；不进 Git、不随部署同步 |
 
 ---
 
