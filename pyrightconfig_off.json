@@ -3,6 +3,7 @@
   // pandas 密集的数值代码不做类型检查——那里的报错 90% 是 stub 噪声，
   // 而真正的 bug 都出在签名对不上（我们已经踩过三次）。
   "include": [
+    "ontology",
     "service/app.py",
     "service/registry.py",
     "service/ops",

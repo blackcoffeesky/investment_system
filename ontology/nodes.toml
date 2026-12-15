@@ -1,0 +1,343 @@
+# Stable concept IDs. Edges point from child to direct parent.
+
+[macro]
+name = "宏观经济"
+aliases = []
+description = "总量经济、价格、货币条件与宏观政策的研究范围。"
+parents = []
+
+[market]
+name = "金融市场"
+aliases = []
+description = "交易市场的运行、定价、估值、资金和交易行为；不是研报类型。"
+parents = []
+
+[industry]
+name = "行业与产业"
+aliases = []
+description = "按经济活动组织的产业研究概念；不代表任何证券的供应商行业编码。"
+parents = []
+
+[asset]
+name = "资产类别"
+aliases = []
+description = "按标的性质区分的金融资产与实物资产研究类别。"
+parents = []
+
+[corporate]
+name = "企业与财务"
+aliases = []
+description = "企业经营、会计指标与财务预测。"
+parents = []
+
+[strategy]
+name = "投资策略"
+aliases = []
+description = "投资组合构建与投资决策方法；不指策略研报文档类型。"
+parents = []
+
+[technology]
+name = "技术与基础设施主题"
+aliases = []
+description = "具有独立研究意义的技术、工程方法和支撑设施，不是通用标签桶。"
+parents = []
+
+[inflation]
+name = "通胀"
+aliases = ["通货膨胀"]
+description = "总体价格水平的变化，不等同于个别资产价格上涨。"
+parents = ["macro"]
+
+[monetary_policy]
+name = "货币政策"
+aliases = []
+description = "央行通过利率、数量或沟通等工具调节货币环境。"
+parents = ["macro"]
+
+[policy_rate_hike]
+name = "政策加息"
+aliases = ["加息"]
+description = "央行政策利率上调；不是市场债券收益率上升。"
+parents = ["monetary_policy"]
+
+[policy_rate_cut]
+name = "政策降息"
+aliases = ["降息"]
+description = "央行政策利率下调；不是市场债券收益率下跌。"
+parents = ["monetary_policy"]
+
+[macro_liquidity]
+name = "宏观流动性"
+aliases = []
+description = "总量层面的货币、信用与融资条件；不同于交易流动性。"
+parents = ["macro"]
+
+[interest_rate]
+name = "利率"
+aliases = []
+description = "资金的借贷或贴现价格口径；可区分名义与实际。"
+parents = ["macro"]
+
+[nominal_interest_rate]
+name = "名义利率"
+aliases = []
+description = "未按通胀调整的利率或名义债券收益率。"
+parents = ["interest_rate"]
+
+[real_interest_rate]
+name = "实际利率"
+aliases = ["实际收益率","Real interest rate"]
+description = "经过通胀调整的资金价格；保留期限及观测模型口径。"
+parents = ["interest_rate"]
+
+[deposit_rate]
+name = "存款挂牌利率"
+aliases = []
+description = "银行公布的名义存款挂牌利率，不是实际收益率。"
+parents = ["nominal_interest_rate"]
+
+[employment]
+name = "就业"
+aliases = []
+description = "劳动市场中的就业、失业及相关指标。"
+parents = ["macro"]
+
+[market_liquidity]
+name = "市场交易流动性"
+aliases = ["市场流动性"]
+description = "成交深度、价差和订单价格冲击所体现的交易便利度。"
+parents = ["market"]
+
+[capital_flows]
+name = "资金流向"
+aliases = []
+description = "市场或类别的资金流动及来源分布，不等同成交量。"
+parents = ["market"]
+
+[market_valuation]
+name = "市场估值"
+aliases = []
+description = "面向市场与资产的定价指标及估值变化。"
+parents = ["market"]
+
+[equity]
+name = "股票"
+aliases = []
+description = "企业权益证券及其研究类别。"
+parents = ["asset"]
+
+[bond]
+name = "债券"
+aliases = []
+description = "债务证券研究类别。"
+parents = ["asset"]
+
+[us_treasury]
+name = "美国国债"
+aliases = ["美债"]
+description = "美国联邦政府发行的债务证券；收益率是该资产的指标，不是下位资产。"
+parents = ["bond"]
+
+[commodity]
+name = "商品"
+aliases = []
+description = "实物商品及其价格的资产研究类别。"
+parents = ["asset"]
+
+[precious_metals]
+name = "贵金属"
+aliases = []
+description = "作为商品研究的黄金、白银等贵金属，不指采矿行业。"
+parents = ["commodity"]
+
+[gold]
+name = "商品黄金"
+aliases = ["黄金","Gold"]
+description = "作为商品研究的黄金，不等于黄金矿业、ETF 或黄金相关证券。"
+parents = ["precious_metals"]
+
+[silver]
+name = "商品白银"
+aliases = ["白银"]
+description = "作为商品研究的白银，不等于白银矿企。"
+parents = ["precious_metals"]
+
+[fund]
+name = "基金"
+aliases = []
+description = "集合投资工具；持有某类标的不意味着该基金也是该类资产。"
+parents = ["asset"]
+
+[electronics]
+name = "电子产业"
+aliases = ["电子"]
+description = "电子相关产业研究范围，包括半导体。"
+parents = ["industry"]
+
+[semiconductors]
+name = "半导体"
+aliases = []
+description = "半导体器件与相关产业的研究范围。"
+parents = ["electronics"]
+
+[memory_chip]
+name = "存储芯片"
+aliases = []
+description = "用于存储数据的半导体芯片；不能泛化为所有存储设备。"
+parents = ["semiconductors"]
+
+[hbm]
+name = "高带宽内存"
+aliases = ["HBM","High Bandwidth Memory"]
+description = "以堆叠与高带宽接口为特征的存储器技术及产品。"
+parents = ["memory_chip"]
+
+[power_semiconductors]
+name = "功率半导体"
+aliases = []
+description = "用于电能控制和转换的半导体器件。"
+parents = ["semiconductors"]
+
+[semiconductor_equipment]
+name = "半导体设备"
+aliases = []
+description = "用于半导体制造、封装、测试的专用装备产业；设备不是半导体器件。"
+parents = ["industry"]
+
+[nonferrous]
+name = "有色金属产业"
+aliases = ["有色金属"]
+description = "有色金属相关采选与冶炼等经济活动，不等同于商品资产分类。"
+parents = ["industry"]
+
+[gold_mining]
+name = "黄金矿业"
+aliases = []
+description = "黄金采选及矿业企业研究，不继承商品黄金。"
+parents = ["nonferrous"]
+
+[coal]
+name = "煤炭产业"
+aliases = ["煤炭"]
+description = "煤炭开采等产业活动，不把与储能的政策比较定义成产业继承。"
+parents = ["industry"]
+
+[power_equipment]
+name = "电力设备"
+aliases = []
+description = "电力生产、传输及转换相关设备的产业研究范围。"
+parents = ["industry"]
+
+[solar_equipment]
+name = "光伏设备"
+aliases = []
+description = "光伏系统相关设备的产业活动，不等同光伏发电运营。"
+parents = ["power_equipment"]
+
+[grid_equipment]
+name = "电网设备"
+aliases = []
+description = "输变电、配电及电网运行所用设备的产业范围。"
+parents = ["power_equipment"]
+
+[banks]
+name = "银行业"
+aliases = ["银行"]
+description = "以银行经营活动划定的行业研究概念。"
+parents = ["industry"]
+
+[pharma]
+name = "医药产业"
+aliases = ["医药"]
+description = "医药相关产业的广义研究范围，不替代具体行业标准。"
+parents = ["industry"]
+
+[energy_storage]
+name = "储能"
+aliases = []
+description = "吸收能量并在之后释放或转换的技术与系统研究，不等同电池行业。"
+parents = ["technology"]
+
+[compressed_air_energy_storage]
+name = "压缩空气储能"
+aliases = ["CAES"]
+description = "以压缩空气形式储存、释放能量的技术路线。"
+parents = ["energy_storage"]
+
+[solar_power]
+name = "光伏发电"
+aliases = ["光伏"]
+description = "以光伏效应将光能转化为电能的技术与系统，不等于设备制造企业分类。"
+parents = ["technology"]
+
+[wind_power]
+name = "风力发电"
+aliases = ["风电"]
+description = "通过风能获得电力的技术和系统，包括海上方案。"
+parents = ["technology"]
+
+[offshore_wind]
+name = "海上风电"
+aliases = []
+description = "部署于海上环境的风力发电。"
+parents = ["wind_power"]
+
+[power_grid]
+name = "电网系统"
+aliases = ["电网"]
+description = "传输、调配与分配电力的基础设施系统；与电网设备产业区分。"
+parents = ["technology"]
+
+[battery]
+name = "电池技术"
+aliases = ["电池"]
+description = "借助电化学过程储存、供给电能的技术；不等同储能行业与应用。"
+parents = ["technology"]
+
+[solid_state_battery]
+name = "固态电池"
+aliases = []
+description = "以固态电解质为特征的电池技术。"
+parents = ["battery"]
+
+[advanced_packaging]
+name = "先进封装"
+aliases = []
+description = "涉及多芯片集成等的先进半导体封装技术研究，不直接构成供应商行业映射。"
+parents = ["technology"]
+
+[ai_computing]
+name = "AI 算力"
+aliases = ["AI算力"]
+description = "支撑 AI 训练和推理的计算能力与基础设施主题；不是 HBM 的父类。"
+parents = ["technology"]
+
+[earnings_forecast]
+name = "盈利预测"
+aliases = []
+description = "对未来盈利的预测或预测汇总，不是已披露实际利润。"
+parents = ["corporate"]
+
+[profit]
+name = "实际利润"
+aliases = []
+description = "已形成的财务损益指标，不含盈利预测。"
+parents = ["corporate"]
+
+[gross_margin]
+name = "毛利率"
+aliases = []
+description = "营业收入中毛利润所占比例，不是利率。"
+parents = ["corporate"]
+
+[asset_allocation]
+name = "资产配置"
+aliases = []
+description = "不同资产类别之间的投资权重配置。"
+parents = ["strategy"]
+
+[sector_allocation]
+name = "行业配置"
+aliases = []
+description = "行业之间配置投资敞口的策略。"
+parents = ["strategy"]

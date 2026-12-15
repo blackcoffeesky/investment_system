@@ -10,6 +10,8 @@
 | state-layer-agent | `state_layer/` | 特征、模型、状态标签与状态页面 |
 | causual-agent | `causual/` | 边模型、信号与卡片 |
 | service-agent | `service/` | 注册表、状态机、共享模板与运行时装配 |
+| ontology-agent | `ontology/` | 概念身份、分类图、版本与查询契约 |
+| text-analysis-agent | `text_analysis/` | 文档解析、证据、研报索引与分析阅读 |
 | orchestrator | 根目录和公共区 | 协调接口、验收与合并 |
 
 模块代理只修改本模块。涉及其他模块或公共区（`shared/`、`tests/`、`AGENTS.md`）时，先向 orchestrator 说明文件、原因和调用影响。端口方法、参数和返回契约的变化必须先报告。
@@ -34,7 +36,7 @@
 
 ## 4. 文档与归档
 
-目录、记录字段和复查流程见 [文档与归档流程](readme/DOCUMENTATION.md)。
+目录、记录字段和复查流程以仓库根目录的 `DOCUMENTATION.md` 为准；尚未迁移文档的检出见[原归档规范](readme/DOCUMENTATION.md)。
 
 - 改动前读所属模块的 DESIGN。行为变化更新 DESIGN，用法变化更新 README。新增文件同步登记职责。
 - 代码注释与 docstring只描述当前调用、契约和实现等必要内容。历史、迁移、兼容依据与退出条件进入独立设计记录。迁移结束或兼容退出时归档对应记录。orchestrator 在阶段收尾复查并定期归档已结束的记录。
@@ -47,6 +49,8 @@
 | state_layer | `state_layer/DESIGN.md` | `state_layer/README.md` |
 | causual | `causual/doc/DESIGN.md` | `causual/doc/readme.md` |
 | service | `service/DESIGN.md` | `service/README.md` |
+| ontology | `ontology/DESIGN.md` | `ontology/README.md` |
+| text_analysis | `text_analysis/DESIGN.md`（分析契约另见 `text_analysis/ANALYSIS_DESIGN.md`） | `text_analysis/README.md` |
 
 ## 5. 提交与部署
 
