@@ -8,7 +8,7 @@ from datahub.sources.base import _clip, history_start
 from datahub.sources.base import series_dataset
 from datahub.registration import SyncPlan, provider_source
 
-from datahub.sources.api._http import _get
+from datahub.sources.feeds._http import _get
 
 def xaus_gold(start: str, end: str, table: str = "", **_) -> pd.Series:
     """XAUS Gold Data API：伦敦金日频收盘（USD/oz），约 5 年历史，无需 key。"""

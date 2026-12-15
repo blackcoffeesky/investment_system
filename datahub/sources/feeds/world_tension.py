@@ -8,7 +8,7 @@ from datahub.sources.base import _clip, history_start
 from datahub.sources.base import series_dataset
 from datahub.registration import SyncPlan, provider_source
 
-from datahub.sources.api._http import _get
+from datahub.sources.feeds._http import _get
 
 def world_tension(start: str, end: str, index: str = "world_tension", table: str = "", **_) -> pd.Series:
     """World Tension Meter：地缘紧张指数（0–100）。CC BY 4.0，需注明出处。

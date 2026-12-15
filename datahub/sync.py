@@ -16,7 +16,7 @@ from datahub.core.schema import DATA_DDL
 from datahub.core import write
 from datahub.core.metadata_maintenance import ensure_metadata, refresh_metadata
 from datahub.registration import BUSINESS_TARGET, FetchResult, Registry, SyncPlan, Source, load_registry
-from datahub.sources.api.ashare import QuotaExhausted
+from datahub.sources.feeds.ashare import QuotaExhausted
 
 MISSING_DIR = ROOT / "data" / "missing"
 

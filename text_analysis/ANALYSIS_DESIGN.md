@@ -57,7 +57,7 @@ baseline -> listing + git show 固定旧版本 + 旧响应离线回放
 
 ## 3. 来源字段和预解析索引
 
-证据范围：当前 `datahub/port.py`、`core/{read,schema}.py`、`sources/crawlers/eastmoney.py`；历史 DataPort 导出的 `history/archive/tasks/2026-12-12-report-text-batch/manifest.json`；仓库外旧东方财富采集的 `research_reports/data/domestic.csv` 与 `crawl_reports.py`。后两者都是历史材料，CSV 是清单字段的采集留档，不是原始 HTTP JSON。本轮不重新请求端点。当前代码证明字段被读，留档证明字段曾有覆盖；没有找到某字段的原始记录不证明上游一定没有该字段。
+证据范围：当前 `datahub/port.py`、`datahub/core/{read,schema}.py`、`datahub/sources/reports/{eastmoney,originals}.py`；历史 DataPort 导出的 `history/archive/tasks/2026-12-12-report-text-batch/manifest.json`；仓库外旧东方财富采集的 `research_reports/data/domestic.csv` 与 `crawl_reports.py`。后两者都是历史材料，CSV 是清单字段的采集留档，不是原始 HTTP JSON。本轮不重新请求端点。当前代码证明字段被读，留档证明字段曾有覆盖；没有找到某字段的原始记录不证明上游一定没有该字段。
 
 | 字段 | 当前公开端口/主要观察 | 设计结论 |
 | --- | --- | --- |

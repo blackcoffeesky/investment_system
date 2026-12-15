@@ -253,7 +253,7 @@ def stock_daily_backfill(*, start: str, end: str,
     为什么放在这里：**日更缺口不能靠 snapshot 补**——快照只有"当前"，
     错过一天就永远补不回来（快照源不给历史）。
     """
-    from datahub.sources.api.ashare import _all_codes
+    from datahub.sources.feeds.ashare import _all_codes
 
     codes = _all_codes()
     if max_codes:
@@ -427,7 +427,7 @@ def finances_delta(*, table: str = "finances", reports: list[str] | None = None,
     `reports` 不传时只抓 `2026-4` 以来（下一期是年报）；已有行由
     `ON CONFLICT … DO UPDATE` 覆盖，重复跑不会写重。
     """
-    from datahub.sources.api.ashare import _all_codes
+    from datahub.sources.feeds.ashare import _all_codes
 
     want = reports or ["2026-4"]
     todo = list(codes) if codes else _all_codes()
@@ -473,7 +473,7 @@ def adj_factor_delta(*, table: str = "adj_factor", max_codes: int = 0,
     `enabled=False`，用 `--backfill adj_factor --max-calls N` 分批跑。
     事件是稀疏的（一只票一年 1~2 次），一周刷一次足够。
     """
-    from datahub.sources.api.ashare import _all_codes
+    from datahub.sources.feeds.ashare import _all_codes
 
     todo = list(codes) if codes else _all_codes()
     if max_codes:

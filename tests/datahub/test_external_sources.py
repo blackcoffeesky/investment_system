@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import inspect
 
-from datahub.sources.api import _http, world_tension
+from datahub.sources.feeds import _http, world_tension
 
 
 def test_browser_ua_is_defined_once():

@@ -3,6 +3,9 @@
 DataHub 负责金融数据与研报原件的获取、登记、查询和检查。以下命令从仓库根目录运行，使用项目 Python 环境。
 默认业务库为 `datahub/datahub.sqlite`，来源所需的本地配置见项目根目录 `.env`。架构与事务约定见 [DESIGN](DESIGN.md)。
 
+来源按处理流程分组：[feeds/](sources/feeds/) 自动获取结构化记录，[manual/](sources/manual/) 接收人工导入，
+[reports/](sources/reports/) 处理研报发现、筛选及 PDF 原件。东财一致预期在 `feeds/`，东财研报在 `reports/`。
+
 | 要做的事 | 入口 | 执行前注意 |
 |---|---|---|
 | 按来源更新数据 | `python -m datahub.sync` | 默认实际执行全部启用来源，包括研报下载 |

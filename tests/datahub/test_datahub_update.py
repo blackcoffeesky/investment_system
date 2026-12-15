@@ -62,7 +62,7 @@ def test_real_registry_selects_stock_and_adjustment_backfill_callbacks():
 
     from datahub.sync import backfill
     from datahub.registration import load_registry
-    from datahub.sources.api import ashare, fuyao
+    from datahub.sources.feeds import ashare, fuyao
 
     with TemporaryDirectory() as directory:
         path = Path(directory) / "backfill.sqlite"

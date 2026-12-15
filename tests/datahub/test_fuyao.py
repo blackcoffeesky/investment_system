@@ -14,7 +14,7 @@ import sqlite3
 
 import pandas as pd
 
-from datahub.sources.api import fuyao as F
+from datahub.sources.feeds import fuyao as F
 from datahub.core.write import write_eav
 
 

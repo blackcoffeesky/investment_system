@@ -21,7 +21,7 @@ from datahub.core.schema import DATA_DDL
 
 U = importlib.import_module("datahub.sync")
 W = importlib.import_module("datahub.core.write")
-A = importlib.import_module("datahub.sources.api.akshare")
+A = importlib.import_module("datahub.sources.feeds.akshare")
 
 
 def _fresh_db(with_company: bool = True) -> Path:

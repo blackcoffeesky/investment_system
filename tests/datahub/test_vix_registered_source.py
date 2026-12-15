@@ -15,7 +15,7 @@ import pandas as pd
 from datahub import registration
 from datahub.core.schema import DATA_DDL
 from datahub import sync as update
-from datahub.sources.api.fred import fred
+from datahub.sources.feeds.fred import fred
 from datahub.intake import IntakeError, submit
 
 PARAMS = {"start": "2024-06-01", "end": "2024-06-30"}
@@ -33,7 +33,7 @@ def test_vix_registration_preserves_update_and_supports_independent_run():
     from pandas_datareader import data
 
     subprocess.run(
-        [sys.executable, "-c", "from datahub.sources.api.fred import DECLARATIONS; "
+        [sys.executable, "-c", "from datahub.sources.feeds.fred import DECLARATIONS; "
          "assert any(source.id == 'vix' for _, source in DECLARATIONS)"],
         cwd=Path(__file__).resolve().parents[2], check=True, timeout=20,
     )

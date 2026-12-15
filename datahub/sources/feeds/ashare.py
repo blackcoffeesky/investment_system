@@ -200,7 +200,7 @@ def ashare_company(start: str = "", end: str = "", table: str = "", **_) -> pd.D
 def _trade_calendar() -> pd.DatetimeIndex | None:
     """A 股交易日历（akshare，**免费、不占 ashareapi 额度**）。拿不到返回 None。"""
     try:
-        from datahub.sources.api import akshare as AK
+        from datahub.sources.feeds import akshare as AK
 
         df = AK._ak().tool_trade_date_hist_sina()
         return pd.DatetimeIndex(pd.to_datetime(df["trade_date"]))

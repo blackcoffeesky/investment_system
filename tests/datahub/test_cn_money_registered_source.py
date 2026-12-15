@@ -14,7 +14,7 @@ from datahub.core.schema import DATA_DDL
 from datahub import sync as update
 from datahub.intake import IntakeError, submit
 from datahub.registration import load_registry
-from datahub.sources.api.akshare import MONEY_TABLES
+from datahub.sources.feeds.akshare import MONEY_TABLES
 
 TABLES = MONEY_TABLES
 PARAMS = {"start": "2024-05-01", "end": "2024-06-30"}

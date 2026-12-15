@@ -20,7 +20,7 @@ import pandas as pd
 from datahub.core.schema import DATA_DDL
 from datahub.check import find_gaps
 from datahub.sources.guard import write_guard
-from datahub.sources.api import fuyao as F
+from datahub.sources.feeds import fuyao as F
 from shared.utils.trading_calendar import is_trading_day, trading_days
 
 

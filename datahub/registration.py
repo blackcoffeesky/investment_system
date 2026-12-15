@@ -85,7 +85,7 @@ def provider_source(source_id: str, tables: tuple[str, ...], fetch: Callable[...
 
 
 def source_declarations() -> tuple[tuple[tuple[Dataset, Source], ...], tuple[SyncPlan, ...]]:
-    from datahub.sources.api import akshare, ashare, cftc, eastmoney as structured_em, fred, fuyao, world_tension, xaus
+    from datahub.sources.feeds import akshare, ashare, cftc, eastmoney as structured_em, fred, fuyao, world_tension, xaus
 
     from datahub.sources.reports import eastmoney
 

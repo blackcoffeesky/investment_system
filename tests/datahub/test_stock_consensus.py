@@ -13,7 +13,7 @@ import requests
 
 from datahub import pipeline, registration, sync
 from datahub.port import DataPort
-from datahub.sources.api import eastmoney as em
+from datahub.sources.feeds import eastmoney as em
 
 CODES = ("000001.SZ", "000002.SZ", "600000.SH", "920001.BJ")
 

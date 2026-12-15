@@ -67,7 +67,7 @@ def test_scheduled_dataset_without_differences_is_not_open_for_intake():
 
 
 def test_intake_commit_failure_rolls_back_rows_and_metadata_on_borrowed_connection():
-    from datahub.sources.api.akshare import MONEY_TABLES
+    from datahub.sources.feeds.akshare import MONEY_TABLES
 
     class RejectCommit(sqlite3.Connection):
         reject = False
