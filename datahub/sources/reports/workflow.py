@@ -1,7 +1,7 @@
 """Shared report selection and PDF publication, without provider knowledge."""
 from collections import Counter
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, replace
+from dataclasses import replace
 import json
 
 import pandas as pd
@@ -10,7 +10,7 @@ from datahub.core.conn import database_path
 from datahub.core.schema import REPORT_COLUMNS
 from datahub.registration import FetchResult
 
-from .originals import PdfInput, PdfTooLarge, ReportSource, _original, _publish_original
+from .originals import PdfInput, PdfTooLarge, ReportSource, _original, _publish_original, source_fields
 from .policy import Candidate, Decision, Policy, decide
 
 
@@ -51,10 +51,10 @@ def execute(candidates: Iterable[Candidate], policy: Policy, download: Callable[
         "skipped": actions["skip"], "review": actions["review"], "review_reasons": major_reasons,
     }
     if dry_run:
-        preview = [{**asdict(candidate.origin), "kind": candidate.kind, "industry": candidate.industry,
+        preview = [{**source_fields(candidate.origin), "kind": candidate.kind, "industry": candidate.industry,
                     "industry_code": candidate.industry_code, "industry_name": candidate.industry_name,
                     "provider_type": candidate.provider_type, "column": candidate.column,
-                    "action": decision.action, "reason": decision.reason} for candidate, decision in decisions]
+                    "concept_issue": candidate.concept_issue, "action": decision.action, "reason": decision.reason} for candidate, decision in decisions]
         return FetchResult([row for row in preview if row["action"] == "download"], (),
                            listing_preview=preview, source_stats=stats)
 
@@ -76,7 +76,7 @@ def execute(candidates: Iterable[Candidate], policy: Policy, download: Callable[
         except Exception as exc:
             raise ValueError(f"研报 {origin.info_code} 下载失败：{exc}") from exc
         rows.append((digest, name, len(data), origin.date or None,
-                     json.dumps([asdict(origin)], ensure_ascii=False)))
+                     json.dumps([source_fields(origin)], ensure_ascii=False)))
         originals.setdefault(name, data)
 
     published = 0

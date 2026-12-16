@@ -21,6 +21,7 @@ class Candidate:
     provider_type: str = ""
     column: str = ""
     issue: str = ""
+    concept_issue: str = ""
 
 
 @dataclass(frozen=True)

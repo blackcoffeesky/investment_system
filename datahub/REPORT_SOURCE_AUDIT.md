@@ -67,3 +67,37 @@
 **下载前发现、完整来源修订记录确有需求才做二期：** 另行评审不可变的轻量来源观测记录。逻辑外键 `source+info_code`，追加独立的观测/修订身份、有效载荷摘要、明确字段证据和 UTC 可见时间；`sha256` 允许为空，登记 PDF 后追加或绑定该次验证，不篡改旧观测。重复观测不产生无谓内容修订，同时有办法保存 A→B→A 的有效变化。这样可留未下载/失败/超限报告，也可保留每次修订的先后证据。若该能力确立，再单独评审分页或增量的只读观察端口；不要用空 SHA 或伪造路径复用原件表。
 
 **对 9C 的建议：** DataHub 补字段另行实施前，可按 9B 已登记 PDF 与少量已明确定位的原文做评级验证。有带证据的 `sRatingName` 时也先作为候选；机构原文评级、明确评级动作、历史推导变化和平台映射分开；无确证、前值为空、缺时间或标的冲突就弃权。新旧两批抽样不能替代覆盖率/误报及 as-of 因子验收。
+
+## 9C-1A：采集分组到标准概念的落地清单
+
+以下依据是东财行业清单的 `industryCode/industryName`（代码先译回已核实源标签）。
+「上位」是可以可靠确认的较粗研究范围，不是证券行业等价。仅保存直接采用的目标，
+不自动展开祖先，不读取标题推断细分概念。不改变原有下载决定。
+
+| 采集键 | 东财行业标签及正式存值 |
+| --- | --- |
+| semiconductors | 半导体 → `semiconductors`；半导体设备 → `semiconductor_equipment`；代码和名称若只在采集桶一致、概念不同，标准概念留空 |
+| nonferrous | 有色金属、工业金属、贵金属、小金属、能源金属 → 行业研究上位 `nonferrous`；金属新材料范围更广，空；不映射为商品 |
+| grid_equipment | 电网设备、输变电设备、配电设备 → `grid_equipment` |
+| storage | 储能 → `energy_storage`；储能设备未证实是电力系统专用，空 |
+| renewable_power | 光伏设备 → `solar_equipment`；绿色电力、新能源发电及风电设备暂空，发电与制造不互代 |
+| banks | 银行及明确的银行细类 → `banks` |
+| securities | 证券Ⅱ等证券行业标签 → `securities` |
+| insurance | 保险Ⅱ等保险行业标签 → `insurance` |
+| electronics | 电子、消费电子、电子元件、电子化学品Ⅱ等已列入适配表的标签 → `electronics` |
+| computer | 计算机、IT 服务、设备、软件 → 上位 `computer` |
+| communications | 通信、设备、服务 → 上位 `communications` |
+| utilities | 电力、公用事业 → 空；不能都视作新能源发电 |
+| power_equipment | 电力设备、电源设备及其已列细项 → `power_equipment`；电池涵盖其他应用，空 |
+| special_equipment | 专用设备、通用设备 → 上位 `machinery_equipment` |
+| diversified_financials | 非银金融、多元金融 → `nonbank_finance`，后者仅是较宽的研究范围 |
+| coal | 煤炭、煤炭开采 → `coal`，不是商品序列 |
+| pharma | 医药生物、化药、生物制品、中药Ⅱ → `pharma`；器械、医疗服务边界未确认，空 |
+| media | 传媒、数字媒体、游戏 → 空 |
+| consumer | 服饰家居、电商、饮料、旅游等跨多个概念 → 空 |
+| agriculture | 养殖业及农业综合 → 空 |
+| transport | 物流及航空机场 → 空 |
+| construction | 基础建设 → 空，不等于固定资产投资指标 |
+| real_estate | 房地产开发 → 空 |
+| automotive | 乘用车、汽车零部件 → 上位 `automotive` |
+| chemicals | 化学制品 → 空，不混用电子化学品 |

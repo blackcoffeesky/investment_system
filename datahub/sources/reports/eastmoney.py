@@ -1,11 +1,14 @@
 """Eastmoney lists, report classification mapping and PDF transport."""
 
+from dataclasses import replace
 from datetime import date as Date, timedelta
+from functools import cache
 import re
 
 import requests
 
 from datahub.registration import FetchResult, Source, SyncPlan
+from ontology import Ontology, load_ontology
 
 from .originals import MAX_PDF_BYTES, ORIGINAL_DATASET, PdfInput, PdfTooLarge, ReportSource
 from .policy import Candidate, Kind, load_policy, normalized
@@ -91,7 +94,7 @@ def _text(record: dict, key: str) -> str:
     return str(value).strip() if isinstance(value, (str, int)) and not isinstance(value, bool) else ""
 
 
-def map_candidate(record: dict, category: int) -> Candidate:
+def _policy_candidate(record: dict, category: int) -> Candidate:
     raw_type = _text(record, "reportType")
     industry_code = _text(record, "industryCode")
     industry_name = _text(record, "industryName")
@@ -112,6 +115,99 @@ def map_candidate(record: dict, category: int) -> Candidate:
     if by_code and industry_name and by_code != by_name:
         return Candidate(origin, kind, issue="东方财富行业代码与名称不一致或名称未识别", **common)
     return Candidate(origin, kind, industry=by_code or by_name, **common)
+
+
+
+# Exact provider labels, independent of the watchlist buckets.
+_CONCEPT_LABELS = {
+    "semiconductors": ("半导体",),
+    "semiconductor_equipment": ("半导体设备",),
+    "nonferrous": ("有色金属", "工业金属", "贵金属", "小金属", "能源金属"),
+    "grid_equipment": ("电网设备", "输变电设备", "配电设备"),
+    "energy_storage": ("储能",),
+    "solar_equipment": ("光伏设备",),
+    "banks": ("银行", "银行Ⅱ", "国有大型银行Ⅱ", "股份制银行Ⅱ", "城商行Ⅱ", "农商行Ⅱ"),
+    "securities": ("证券", "证券Ⅱ"),
+    "insurance": ("保险", "保险Ⅱ"),
+    "electronics": ("电子", "其他电子Ⅱ", "消费电子", "电子元件", "电子化学品Ⅱ"),
+    "computer": ("计算机", "IT服务Ⅱ", "计算机设备", "软件开发"),
+    "communications": ("通信", "通信设备", "通信服务"),
+    "power_equipment": ("电力设备", "电源设备", "其他电源设备Ⅱ"),
+    "machinery_equipment": ("专用设备", "通用设备"),
+    "nonbank_finance": ("非银金融", "多元金融"),
+    "coal": ("煤炭", "煤炭开采"),
+    "pharma": ("医药生物", "化学制药", "生物制品", "中药Ⅱ"),
+    "automotive": ("汽车零部件", "乘用车"),
+}
+_CONCEPT_NAMES = {normalized(label): target for target, labels in _CONCEPT_LABELS.items() for label in labels}
+
+
+def _validate_concept_targets(graph: Ontology) -> None:
+    for target in _CONCEPT_LABELS:
+        try:
+            graph.get(target)
+        except KeyError as exc:
+            raise ValueError(f"东方财富研报映射配置指向不存在的 Ontology 节点：{target}") from exc
+
+
+@cache
+def _concept_graph() -> Ontology:
+    graph = load_ontology()
+    _validate_concept_targets(graph)
+    return graph
+
+
+def _concept_id(candidate: Candidate) -> tuple[str | None, str]:
+    if candidate.kind != "industry":
+        return None, ""
+    if candidate.issue:
+        return None, "来源行业字段冲突"
+    known_label = _CODE_NAMES.get(candidate.industry_code, "")
+    if known_label and candidate.industry_name:
+        # The same policy bucket can contain different concept meanings.
+        code_node = _CONCEPT_NAMES.get(normalized(known_label))
+        name_node = _CONCEPT_NAMES.get(normalized(candidate.industry_name))
+        if code_node != name_node:
+            return None, "来源代码与名称的标准概念不一致"
+    label = candidate.industry_name or known_label
+    node = _CONCEPT_NAMES.get(normalized(label))
+    return (node, "") if node else (None, "来源行业暂无可靠标准节点" if label else "来源缺少可识别的行业字段")
+
+
+def _name(value: str) -> str:
+    return value if value.casefold() not in {"", "-", "--", "none", "null", "nan", "暂无", "佚名"} else ""
+
+
+def _authors(record: dict) -> tuple[str, ...]:
+    structured = record.get("author")
+    names = set()
+    if isinstance(structured, list):
+        for item in structured:
+            if isinstance(item, str):
+                name = _name(re.sub(r"^\d+\.", "", item.strip()).strip())
+                if name:
+                    names.add(name)
+    if not names:
+        names = {name for item in re.split(r"[,，、;；/]", _text(record, "researcher"))
+                 if (name := _name(item.strip()))}
+    return tuple(sorted(names))
+
+
+def map_candidate(record: dict, category: int) -> Candidate:
+    candidate = _policy_candidate(record, category)
+    graph = _concept_graph()
+    expected = _CATEGORIES.get(category)
+    known_type = expected if (expected is not None and
+                              _TYPES.get(candidate.provider_type) == expected == candidate.kind) else None
+    security = _text(record, "stockCode")
+    stock_code = security if known_type == "stock" and re.fullmatch(r"[0-9]{6}", security) else None
+    concept, concept_issue = _concept_id(candidate)
+    origin = replace(candidate.origin, authors=_authors(record), report_type=known_type,
+                     stock_code=stock_code,
+                     stock_name=(_name(_text(record, "stockName")) or None) if stock_code else None,
+                     concept_ids=(concept,) if concept else (),
+                     ontology_version=graph.version if concept else None)
+    return replace(candidate, origin=origin, concept_issue=concept_issue)
 
 
 _LIST_PAGE_SIZE = 50

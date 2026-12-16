@@ -1,12 +1,13 @@
 """Provider-independent PDF publication, intake and original registration."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 import json
 import os
 from tempfile import NamedTemporaryFile
 from pathlib import Path
 import sqlite3
+from typing import Literal
 
 import pandas as pd
 
@@ -22,6 +23,10 @@ class PdfTooLarge(ValueError):
     pass
 
 
+ReportType = Literal["stock", "ipo", "industry", "macro", "strategy", "market",
+                     "fixed_income", "commodity", "quant", "other", "unknown"]
+
+
 @dataclass(frozen=True)
 class ReportSource:
     source: str
@@ -30,6 +35,22 @@ class ReportSource:
     org: str
     date: str
     url: str
+    authors: tuple[str, ...] = ()
+    report_type: ReportType | None = None
+    concept_ids: tuple[str, ...] = ()
+    stock_code: str | None = None
+    stock_name: str | None = None
+    observed_at: str | None = None
+    ontology_version: str | None = None
+
+
+def source_fields(source: ReportSource) -> dict:
+    data = asdict(source)
+    data["authors"] = sorted({author.strip() for author in source.authors if author.strip()})
+    data["concept_ids"] = sorted(set(source.concept_ids))
+    optional = ("authors", "report_type", "concept_ids", "stock_code", "stock_name",
+                "observed_at", "ontology_version")
+    return {key: value for key, value in data.items() if key not in optional or value}
 
 
 @dataclass(frozen=True)
@@ -131,9 +152,9 @@ def original_input(content, db: Path | None = None):
     data, digest, name = _original(request)
     source = request.source or ReportSource("manual", digest, "", "", "", "")
     if not source.info_code:
-        source = ReportSource(source.source, digest, source.title, source.org, source.date, source.url)
+        source = replace(source, info_code=digest)
     frames = {"report_original": pd.DataFrame(
-        [(digest, name, len(data), source.date or None, json.dumps([asdict(source)], ensure_ascii=False))],
+        [(digest, name, len(data), source.date or None, json.dumps([source_fields(source)], ensure_ascii=False))],
         columns=REPORT_COLUMNS["report_original"])}
 
     if db is not None:
