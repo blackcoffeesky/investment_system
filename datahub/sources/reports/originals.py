@@ -1,6 +1,7 @@
 """Provider-independent PDF publication, intake and original registration."""
 
 from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import os
@@ -44,12 +45,28 @@ class ReportSource:
     ontology_version: str | None = None
 
 
+def _source_sets(entry: dict) -> dict:
+    result = dict(entry)
+    for key in ("authors", "concept_ids"):
+        if result.get(key):
+            result[key] = sorted({value.strip() for value in result[key] if value.strip()})
+        if not result.get(key):
+            result.pop(key, None)
+    return result
+
+
 def source_fields(source: ReportSource) -> dict:
-    data = asdict(source)
-    data["authors"] = sorted({author.strip() for author in source.authors if author.strip()})
-    data["concept_ids"] = sorted(set(source.concept_ids))
+    """Serialize known source fields; absent extensions are unknown on read."""
+    data = _source_sets(asdict(source))
     optional = ("authors", "report_type", "concept_ids", "stock_code", "stock_name",
                 "observed_at", "ontology_version")
+    if bool(source.concept_ids) != bool(source.ontology_version):
+        raise ValueError("研报直接概念和 Ontology 版本必须一起提供")
+    if source.observed_at:
+        instant = datetime.fromisoformat(source.observed_at)
+        if instant.tzinfo is None:
+            raise ValueError("研报观察时间须包含时区")
+        data["observed_at"] = instant.astimezone(timezone.utc).isoformat()
     return {key: value for key, value in data.items() if key not in optional or value}
 
 
@@ -109,12 +126,47 @@ def _publish_original(db: Path, name: str, data: bytes) -> bool:
         raise IntakeError("write", str(exc)) from exc
 
 
+def _merge_source(previous: dict | None, incoming: dict, *, registered: bool) -> dict:
+    incoming = _source_sets(incoming)
+    old = previous or {}
+    fields = dict(incoming)
+    for key in ("observed_at", "concept_ids", "ontology_version"):
+        fields.pop(key, None)
+    merged = {**fields, **old, **{key: value for key, value in fields.items() if value}}
+
+    # A legacy registration proves an earlier observation existed, not when.
+    if registered or "observed_at" in old:
+        if not old.get("observed_at"):
+            merged.pop("observed_at", None)
+    elif incoming.get("observed_at"):
+        merged["observed_at"] = incoming["observed_at"]
+
+    # An unchanged direct assignment retains the graph that originally stamped it.
+    concepts = incoming.get("concept_ids")
+    if concepts and concepts != old.get("concept_ids"):
+        merged["concept_ids"] = concepts
+        merged["ontology_version"] = incoming["ontology_version"]
+
+    kind = incoming.get("report_type")
+    if old.get("report_type") and kind and kind != old["report_type"]:
+        if not concepts:
+            merged.pop("concept_ids", None)
+            merged.pop("ontology_version", None)
+        if not incoming.get("stock_code"):
+            merged.pop("stock_code", None)
+            merged.pop("stock_name", None)
+    if incoming.get("stock_code") and incoming["stock_code"] != old.get("stock_code"):
+        if not incoming.get("stock_name"):
+            merged.pop("stock_name", None)
+    return merged
+
+
 def differences(con: sqlite3.Connection | None,
                 frames: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
     originals = frames["report_original"]
-    if originals.empty or con is None:
+    if originals.empty:
         return frames
-    exists = con.execute("SELECT 1 FROM sqlite_master WHERE name='report_original'").fetchone()
+    exists = con is not None and con.execute("SELECT 1 FROM sqlite_master WHERE name='report_original'").fetchone()
     grouped: dict = {}
     for digest, path, size, _, source_json in originals.itertuples(index=False, name=None):
         entries = grouped[digest][2] if digest in grouped else []
@@ -124,18 +176,18 @@ def differences(con: sqlite3.Connection | None,
     for digest, (path, size, candidates) in grouped.items():
         previous = (con.execute("SELECT relative_path, size_bytes, published_date, origins "
                                 "FROM report_original WHERE sha256=?", (digest,)).fetchone()
-                    if exists else None)
-        combined = {(row["source"], row["info_code"]): row
-                    for row in json.loads(previous[3])} if previous else {}
-        # Sorting is stable: successive nonempty fields of the same origin win.
-        for row in sorted(candidates, key=lambda entry: (entry["source"], entry["info_code"])):
+                    if con is not None and exists else None)
+        prior = {(row["source"], row["info_code"]): _source_sets(row)
+                 for row in json.loads(previous[3])} if previous else {}
+        combined = dict(prior)
+        for row in candidates:
             key = row["source"], row["info_code"]
-            combined[key] = {**row, **combined.get(key, {}),
-                             **{field: value for field, value in row.items() if value}}
+            combined[key] = _merge_source(combined.get(key), row, registered=key in prior)
         entries = [combined[key] for key in sorted(combined)]
         day = min((row["date"] for row in entries if row["date"]), default=None)
         values = (path, size, day, json.dumps(entries, ensure_ascii=False))
-        if previous is None or tuple(previous) != values:
+        # Compare JSON values, not property/list ordering or whitespace.
+        if previous is None or tuple(previous[:3]) != values[:3] or prior != combined:
             rows.append((digest, *values))
     return {**frames, "report_original": (
         pd.DataFrame(rows, columns=REPORT_COLUMNS["report_original"]) if rows else originals.iloc[:0]

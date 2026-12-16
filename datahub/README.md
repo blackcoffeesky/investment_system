@@ -151,7 +151,10 @@ if reports:
         pdf = port.read_report_file(digest)
 ```
 
-`list_report_originals()` 查询登记信息。`report_original_status()` 检查实际文件，未登记返回
+`list_report_originals()` 查询登记信息。每个 `origins` 条目可另带作者 `authors`、
+文档类型 `report_type`、直接概念 `concept_ids` 和 `ontology_version`，以及能证明的观察时间
+`observed_at`。旧记录或来源缺失字段时按未知处理；这些字段不会改变下载白名单。
+[查看来源契约](DESIGN.md#统一来源契约)。`report_original_status()` 检查实际文件，未登记返回
 `None`。`read_report_file()` 只返回通过大小与哈希校验的字节。
 
 ### 根据现象定位问题

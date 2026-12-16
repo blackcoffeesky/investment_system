@@ -1,7 +1,7 @@
 """Eastmoney lists, report classification mapping and PDF transport."""
 
 from dataclasses import replace
-from datetime import date as Date, timedelta
+from datetime import date as Date, datetime, timedelta, timezone
 from functools import cache
 import re
 
@@ -322,6 +322,11 @@ def fetch(start: str, end: str, table: str, *, info_code: str | None = None,
         raise ValueError("研报目标表无效")
     policy = load_policy()
     candidates = discover(start, end, info_code=info_code, max_pages=max_pages)
+    if candidates and not dry_run:
+        # Completion of a verified live listing proves an observation, not publication time.
+        observed = datetime.now(timezone.utc).isoformat()
+        candidates = [replace(candidate, origin=replace(candidate.origin, observed_at=observed))
+                      for candidate in candidates]
     return execute(candidates, policy, _download, dry_run=dry_run)
 
 
