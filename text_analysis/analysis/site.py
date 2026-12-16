@@ -111,6 +111,7 @@ def _index_meta(index):
         title=index["title"], org=index["org"], date=index["published_date"], url=index["url"],
         category=index.get("source_category") or {
             "stock": "个股研究", "industry": "行业研究", "strategy": "市场策略",
+            "market": "宏观／策略", "macro": "宏观研究",
         }.get(index.get("report_type")),
     )
 
@@ -119,6 +120,8 @@ def _current(run, index):
     if run.get("report_id") != index["report_id"] or run.get("sha256") != index["sha256"]:
         return False
     metadata = _index_meta(index)
+    # New display-only source categories are not inputs to the legacy reading prompt.
+    metadata["category"] = index.get("source_category")
     fields = ("title", "org", "date", "category")
     if any(run["metadata"].get(k) != metadata.get(k) for k in fields):
         return False

@@ -1,9 +1,12 @@
+from contextlib import closing
 from datetime import datetime, timezone
 import json
+import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from text_analysis.analysis.index import listing, refresh
+from text_analysis.analysis.pipeline import indexed_snapshot
 from text_analysis.document_store import DocumentStore
 
 
@@ -107,3 +110,77 @@ def test_index_reference_manifest_fixture_when_local_archive_available():
         indexed = listing(db)
         assert sum(all(r[k] for k in ("title", "org", "published_date", "url")) for r in indexed) == 564
         assert all(r["parse"] is None and r["available_at"] is None for r in indexed)
+
+def test_standard_source_fields_normalize_sets_and_keep_times_separate():
+    moment = "2026-12-05T11:00:00+08:00"
+    with TemporaryDirectory() as directory:
+        db = Path(directory) / "index.sqlite"
+        first = origin(authors=["乙", "甲", "甲"], report_type="industry",
+                       concept_ids=["semiconductors", "retired_historical_id", "semiconductors"],
+                       ontology_version="1" * 64, stock_code="000001", stock_name="来源证券",
+                       observed_at=moment, category="无关旧字段", industry="不作为概念")
+        other = origin("other", source="another", report_type="market")
+        assert refresh(db, Port(original(first, other)), observed_at=T1)["appended"] == 2
+        found = {r["source"]: r for r in listing(db)}
+        selected = found["provider"]
+        assert selected["authors"] == ["乙", "甲"]
+        assert selected["report_type"] == "industry"
+        assert selected["source_concept_ids"] == ["retired_historical_id", "semiconductors"]
+        assert selected["source_ontology_version"] == "1" * 64
+        assert selected["source_observed_at"] == "2026-12-05T03:00:00.000000Z"
+        assert selected["observed_at"] == "2026-12-14T09:00:00.000000Z"
+        assert selected["published_date"] == "2026-12-01" and selected["available_at"] is None
+        assert selected["stock_code"] == "000001" and selected["stock_name"] == "来源证券"
+        assert "industry" not in selected and "source_category" not in selected
+        assert found["another"]["source_concept_ids"] == []
+        reordered = dict(first, authors=["甲", "乙"], observed_at="2026-12-05T03:00:00Z",
+                         concept_ids=["retired_historical_id", "semiconductors"])
+        assert refresh(db, Port(original(other, reordered)), observed_at=T2)["appended"] == 0
+        corrected = dict(first, authors=["乙"], concept_ids=["semiconductor_equipment"])
+        assert refresh(db, Port(original(corrected, other)), observed_at=T3)["appended"] == 1
+        latest = listing(db, report_id=selected["report_id"])[0]
+        assert latest["source_concept_ids"] == ["semiconductor_equipment"]
+        # Unused source-only metadata is not part of the legacy task input.
+        assert indexed_snapshot(latest)["metadata"] == indexed_snapshot(selected)["metadata"]
+
+
+def test_conflicted_source_assignments_preserve_evidence_and_are_not_combined():
+    with TemporaryDirectory() as directory:
+        db = Path(directory) / "index.sqlite"
+        a = origin(concept_ids=["semiconductors"], ontology_version="1" * 64, report_type="industry")
+        b = origin(concept_ids=["semiconductor_equipment"], ontology_version="2" * 64, report_type="market")
+        assert refresh(db, Port(original(a, b, origin())), observed_at=T1)["appended"] == 1
+        row = listing(db)[0]
+        assert row["report_type"] is None and row["source_concept_ids"] == []
+        assert row["source_ontology_version"] is None
+        assert row["conflicts"] == ["report_type", "source_concept_ids"]
+        assert {tuple(o["concept_ids"]) for o in row["source_snapshot"]} == {
+            ("semiconductor_equipment",), ("semiconductors",)
+        }
+        conflict = origin(report_type="industry", classification_status="conflict")
+        assert refresh(db, Port(original(conflict)), observed_at=T2)["appended"] == 1
+        latest = listing(db)[0]
+        assert not latest["source_concept_ids"] and latest["conflicts"] == ["source_concept_ids"]
+        assert latest["source_snapshot"][0]["classification_status"] == "conflict"
+
+
+def test_build_failure_rolls_back_and_legacy_snapshot_can_still_be_read():
+    with TemporaryDirectory() as directory:
+        db = Path(directory) / "index.sqlite"
+        refresh(db, Port(original(origin())), observed_at=T1)
+        row = listing(db)[0]
+        legacy = dict(row, rules="source-index-1", source_category="行业")
+        with closing(sqlite3.connect(db)) as con, con:
+            con.execute("UPDATE report_index SET record=? WHERE index_id=?",
+                        (json.dumps(legacy), row["index_id"]))
+            con.execute("""CREATE TRIGGER reject_source_index BEFORE INSERT ON report_index
+                           WHEN NEW.info_code='stop'
+                           BEGIN SELECT RAISE(ABORT,'fixture fails'); END;""")
+        assert indexed_snapshot(listing(db)[0])["metadata"]["category"] == "行业"
+        try:
+            refresh(db, Port(original(origin(title="修订"), origin("stop"))), observed_at=T2)
+        except sqlite3.IntegrityError as exc:
+            assert "fixture fails" in str(exc)
+        else:
+            raise AssertionError("expected rollback")
+        assert listing(db, history=True) == [legacy]

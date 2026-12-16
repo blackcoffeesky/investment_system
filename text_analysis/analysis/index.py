@@ -10,7 +10,7 @@ import sqlite3
 import unicodedata
 
 
-INDEX_VERSION = "source-index-1"
+INDEX_VERSION = "source-index-2"
 _TABLE = """CREATE TABLE IF NOT EXISTS report_index (
     index_id INTEGER PRIMARY KEY,
     report_id TEXT NOT NULL,
@@ -27,10 +27,10 @@ _LOOKUP = """CREATE INDEX IF NOT EXISTS report_index_lookup ON report_index
     (report_id, sha256, observed_at, index_id)"""
 _ASOF = """CREATE INDEX IF NOT EXISTS report_index_asof ON report_index
     (report_id, observed_at, index_id)"""
-_FIELDS = ("source", "info_code", "title", "org", "date", "url", "category", "industry", "stock_code", "stock_name")
-_TYPES = {"个股": "stock", "个股研报": "stock", "个股研究": "stock",
-          "行业": "industry", "行业研报": "industry", "行业研究": "industry",
-          "策略": "strategy", "策略报告": "strategy", "市场策略": "strategy"}
+_FIELDS = ("source", "info_code", "title", "org", "date", "url", "authors", "report_type",
+           "concept_ids", "ontology_version", "stock_code", "stock_name", "observed_at",
+           "classification_status")
+_SETS = {"authors", "concept_ids"}
 
 
 def _digest(value):
@@ -70,12 +70,45 @@ def _date_info(text):
         return None, None
 
 
+def _source_value(key, value):
+    if key in _SETS:
+        if not isinstance(value, (tuple, list)):
+            return None
+        entries = {clean for item in value if (clean := _value(item)) is not None}
+        return tuple(sorted(entries)) or None
+    value = _value(value)
+    if key == "report_type" and value == "unknown":
+        return None
+    if key == "observed_at" and value:
+        try:
+            return utc_time(datetime.fromisoformat(value.replace("Z", "+00:00")))
+        except ValueError:
+            return None
+    return value
+
+
 def _origins(original):
     raw = original.get("origins") or []
     if not isinstance(raw, list):
         raise ValueError("public report origins must be a list")
-    return [{key: _value(o.get(key)) for key in _FIELDS}
-            for o in raw if isinstance(o, dict)] or [{k: None for k in _FIELDS}]
+    return [{key: _source_value(key, origin.get(key)) for key in _FIELDS}
+            for origin in raw if isinstance(origin, dict)] or [{key: None for key in _FIELDS}]
+
+
+def _effective_concepts(origins, conflicts):
+    # Treat each direct set and the version used to assign it as one observation.
+    pairs = {(row["concept_ids"], row["ontology_version"]) for row in origins
+             if row["concept_ids"] or row["ontology_version"]}
+    if any(row["classification_status"] == "conflict" for row in origins):
+        conflicts.append("source_concept_ids")
+        return [], None
+    if len(pairs) == 1:
+        concepts, version = next(iter(pairs))
+        if concepts and version:
+            return list(concepts), version
+    if pairs:
+        conflicts.append("source_concept_ids")
+    return [], None
 
 
 def prepare(originals, *, documents=None, parser_version=None):
@@ -104,38 +137,37 @@ def prepare(originals, *, documents=None, parser_version=None):
         values = {}
         conflicts = []
         for field in _FIELDS[2:]:
+            if field in {"concept_ids", "ontology_version", "classification_status"}:
+                continue
             found = {entry[field] for entry in origins if entry[field] is not None}
             values[field] = next(iter(found)) if len(found) == 1 else None
             if len(found) > 1:
-                conflicts.append(field)
+                conflicts.append("source_observed_at" if field == "observed_at" else field)
         day, precision = _date_info(values["date"])
-        label = values["category"]
-        report_type = _TYPES.get(label)
-        stock_code = values["stock_code"]
-        if not stock_code and "stock_code" not in conflicts and values["title"]:
-            codes = {c.upper() for c in re.findall(r"(?<!\w)\d{6}\.(?:SH|SZ|BJ)(?!\w)", values["title"], re.I)}
-            stock_code = next(iter(codes)) if len(codes) == 1 else None
+        concepts, version = _effective_concepts(origins, conflicts)
         if digest not in heads:
             heads[digest] = (
                 documents.head(digest, parser_id="text_analysis.layout", parser_version=parser_version)
                 if documents is not None and parser_version is not None else None
             )
-        head = heads[digest]
-        field_basis = {k: {"kind": "source_field", "field": k} for k, v in values.items() if v is not None}
-        if stock_code is not None and not values["stock_code"]:
-            field_basis["stock_code"] = {"kind": "title_explicit_market_code", "field": "title"}
-        if report_type is not None:
-            field_basis["report_type"] = {"kind": "source_category_mapping", "field": "category"}
+        field_basis = {k: {"kind": "source_field", "field": k} for k, v in values.items()
+                       if v is not None and k != "observed_at"}
+        if values["observed_at"] is not None:
+            field_basis["source_observed_at"] = {"kind": "source_field", "field": "observed_at"}
+        if concepts:
+            field_basis["source_concept_ids"] = {"kind": "source_field", "field": "concept_ids"}
+            field_basis["source_ontology_version"] = {"kind": "source_field", "field": "ontology_version"}
         metadata_sha = _digest(origins)
         row = dict(
             report_id=rid, sha256=digest, source=source, info_code=code, metadata_sha256=metadata_sha,
-            title=values["title"], org=values["org"], url=values["url"], source_category=label,
+            title=values["title"], org=values["org"], url=values["url"],
             published_raw=values["date"], published_date=day, published_precision=precision,
-            # The current public port supplies no provable first-public/first-collected timestamp.
-            available_at=None, availability_basis=None, report_type=report_type,
-            industry=values["industry"], stock_code=stock_code, stock_name=values["stock_name"],
-            parse=head, parse_version_requested=parser_version, rules=INDEX_VERSION, source_snapshot=origins, field_basis=field_basis,
-            conflicts=conflicts,
+            available_at=None, availability_basis=None, report_type=values["report_type"],
+            source_concept_ids=concepts, source_ontology_version=version,
+            authors=list(values["authors"] or ()), stock_code=values["stock_code"],
+            stock_name=values["stock_name"], source_observed_at=values["observed_at"],
+            parse=heads[digest], parse_version_requested=parser_version, rules=INDEX_VERSION,
+            source_snapshot=origins, field_basis=field_basis, conflicts=sorted(conflicts),
         )
         row["snapshot_sha256"] = _digest({k: v for k, v in row.items() if k != "parse_version_requested"})
         result.append(row)

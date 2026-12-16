@@ -80,11 +80,15 @@ def run_task(db: Path, documents, snapshot, task: Task, config, execute, *,
 
 
 def indexed_snapshot(index):
-    """Retain the selected logical origin and use its own metadata, not the PDF aggregate."""
+    """Project only the legacy reading inputs, not source concept/index metadata.
+
+    Historical snapshots can still supply the legacy free-text category. New
+    structured report types are not silently promoted into the old prompt.
+    """
     return dict(
         report_id=index["report_id"], sha256=index["sha256"], index_id=index.get("index_id"),
         metadata=dict(title=index["title"], org=index["org"], date=index["published_date"],
-                      category=index["source_category"], url=index["url"]),
+                      category=index.get("source_category"), url=index["url"]),
     )
 
 
