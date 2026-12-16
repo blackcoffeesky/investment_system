@@ -251,11 +251,14 @@ def write_reports(con: sqlite3.Connection, changes: dict[str, pd.DataFrame], *, 
     """Write original metadata on the caller's transaction."""
     for statement in REPORT_FILE_DDL:
         con.execute(statement)
+    from datahub.sources.reports.originals import prepare_origin_write
+
     counts = {}
     for table, columns in REPORT_COLUMNS.items():
         frame = changes[table]
         if frame.empty:
             continue
+        frame = prepare_origin_write(con, frame)
         placeholders = ", ".join("?" for _ in columns)
         sql = f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({placeholders})"
         sql += """ ON CONFLICT (sha256) DO UPDATE SET relative_path=excluded.relative_path,

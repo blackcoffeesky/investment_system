@@ -157,18 +157,23 @@ def _concept_graph() -> Ontology:
     return graph
 
 
+_FIELD_CONFLICT = "来源行业字段冲突"
+_CODE_CONFLICT = "来源代码与名称的标准概念不一致"
+_SOURCE_CLASSIFICATION_CONFLICTS = {_FIELD_CONFLICT, _CODE_CONFLICT}
+
+
 def _concept_id(candidate: Candidate) -> tuple[str | None, str]:
     if candidate.kind != "industry":
         return None, ""
     if candidate.issue:
-        return None, "来源行业字段冲突"
+        return None, _FIELD_CONFLICT
     known_label = _CODE_NAMES.get(candidate.industry_code, "")
     if known_label and candidate.industry_name:
         # The same policy bucket can contain different concept meanings.
         code_node = _CONCEPT_NAMES.get(normalized(known_label))
         name_node = _CONCEPT_NAMES.get(normalized(candidate.industry_name))
         if code_node != name_node:
-            return None, "来源代码与名称的标准概念不一致"
+            return None, _CODE_CONFLICT
     label = candidate.industry_name or known_label
     node = _CONCEPT_NAMES.get(normalized(label))
     return (node, "") if node else (None, "来源行业暂无可靠标准节点" if label else "来源缺少可识别的行业字段")
@@ -206,7 +211,8 @@ def map_candidate(record: dict, category: int) -> Candidate:
                      stock_code=stock_code,
                      stock_name=(_name(_text(record, "stockName")) or None) if stock_code else None,
                      concept_ids=(concept,) if concept else (),
-                     ontology_version=graph.version if concept else None)
+                     ontology_version=graph.version if concept else None,
+                     classification_status="conflict" if concept_issue in _SOURCE_CLASSIFICATION_CONFLICTS else None)
     return replace(candidate, origin=origin, concept_issue=concept_issue)
 
 

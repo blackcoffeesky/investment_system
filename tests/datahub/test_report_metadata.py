@@ -47,18 +47,22 @@ def test_origins_revisions_observation_time_and_atomic_concept_version():
         assert a["供应商乙"]["concept_ids"] == ["semiconductors"]
         equivalent = replace(source, authors=("甲", "乙", "乙"),
                              concept_ids=tuple(reversed(source.concept_ids)),
-                             observed_at="2026-12-20T00:00:00+00:00", ontology_version=v2)
+                             observed_at="2026-12-20T00:00:00+00:00", ontology_version=v1)
         assert write(equivalent) == 0
         # Do not let presentation order, indentation or unrelated new graph versions trigger updates.
         with closing(sqlite3.connect(db)) as con, con:
+            historic = list(reversed(initial))
+            next(origin for origin in historic if origin["info_code"] == "AP1")["ontology_version"] = v2
             con.execute("UPDATE report_original SET origins=?",
-                        (json.dumps(list(reversed(initial)), sort_keys=True, indent=2),))
+                        (json.dumps(historic, sort_keys=True, indent=2),))
         assert write(equivalent) == 0
+        assert next(x for x in port.list_report_originals(sha)[0]["origins"]
+                    if x["info_code"] == "AP1")["ontology_version"] == v2
         revised = replace(equivalent, title="修订", org="新机构", concept_ids=("semiconductors",))
         assert write(revised) == 1
         after = {origin["source"]: origin for origin in port.list_report_originals(sha)[0]["origins"]}
         assert after["东方财富"] == {**a["东方财富"], "title": "修订", "org": "新机构",
-                              "concept_ids": ["semiconductors"], "ontology_version": v2}
+                              "concept_ids": ["semiconductors"], "ontology_version": v1}
         assert after["供应商乙"] == a["供应商乙"]
         changed_kind = replace(revised, report_type="market", concept_ids=(), ontology_version=None)
         assert write(changed_kind, path="repaired.pdf") == 1
@@ -90,3 +94,61 @@ def test_legacy_origin_remains_without_observed_at_and_manual_read_unchanged():
                              mode="commit", registry=registry).written_rows == 1
         assert port.read_report_file(sha) == body
         assert len(port.list_report_originals(sha)[0]["origins"]) == 2
+
+def test_report_classification_strict_write_and_conflict():
+    from datahub.core.write import write_reports
+    from unittest import TestCase
+
+    sha = "1" * 64
+    graph = load_ontology()
+    source = ReportSource("manual", "test", "Title", "", "2026-12-10", "url",
+                          report_type="industry", concept_ids=("semiconductors",))
+    assigned = source_fields(source)
+    assert assigned["ontology_version"] == graph.version
+    for invalid in (("nonexistent!",), (1,), "semiconductors", (" ",)):
+        with TestCase().assertRaises(ValueError):
+            source_fields(replace(source, concept_ids=invalid))
+    digest = "2" * 64
+    def write_raw(con, *entries):
+        frame = pd.DataFrame([(digest, "file.pdf", 8, source.date, json.dumps(entries))],
+                             columns=REPORT_COLUMNS["report_original"])
+        return write_reports(con, {"report_original": frame}, refresh=False)
+    with closing(sqlite3.connect(":memory:")) as con, con:
+        for extra in ({"ontology_version":"old"}, {"concept_ids":["unknown-node"]},
+                      {"concept_ids":True}, {"concept_ids":[]},
+                      {"classification_status":"conflict"}):
+            if extra == {"concept_ids":[]}:
+                continue  # Empty plus no stamp is an unclassified source, tested below.
+            with TestCase().assertRaises(ValueError):
+                write_raw(con, {**assigned, **extra})
+        assert con.execute("SELECT count(*) FROM report_original").fetchone() == (0,)
+        empty = {k:v for k,v in assigned.items() if k not in {"ontology_version", "concept_ids"}}
+        assert write_raw(con, dict(empty, concept_ids=[]))["report_original"] == 1
+        saved = json.loads(con.execute("SELECT origins FROM report_original").fetchone()[0])[0]
+        assert "concept_ids" not in saved and "ontology_version" not in saved
+        with TestCase().assertRaisesRegex(ValueError, "duplicate report origin"):
+            write_raw(con, empty, empty)
+        duplicate = (digest, "file.pdf", 8, source.date, json.dumps([empty]))
+        with TestCase().assertRaisesRegex(ValueError, "duplicate report SHA"):
+            write_reports(con, {"report_original": pd.DataFrame(
+                [duplicate, duplicate], columns=REPORT_COLUMNS["report_original"]
+            )}, refresh=False)
+        with TestCase().assertRaisesRegex(ValueError, "remove registered report origins"):
+            write_raw(con, dict(empty, info_code="other"))
+    with TemporaryDirectory() as folder:
+        db = Path(folder) / "test.sqlite"
+        def write(value):
+            return execute(ORIGINAL_DATASET, db, _batch(sha, value), mode="daily").written_rows
+        assert write(source) == 1
+        absence = replace(source, concept_ids=())
+        assert write(absence) == 0
+        assert write(replace(absence, classification_status="conflict")) == 1
+        row = DataPort(db).list_report_originals(sha)[0]["origins"][0]
+        assert row["classification_status"] == "conflict"
+        assert "concept_ids" not in row and "ontology_version" not in row
+        assert write(replace(absence, report_type="market")) == 1
+        row = DataPort(db).list_report_originals(sha)[0]["origins"][0]
+        assert "classification_status" not in row and row["report_type"] == "market"
+        assert write(source) == 1
+        row = DataPort(db).list_report_originals(sha)[0]["origins"][0]
+        assert "classification_status" not in row and row["ontology_version"] == graph.version

@@ -3,6 +3,7 @@
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from hashlib import sha256
+from functools import cache
 import json
 import os
 from tempfile import NamedTemporaryFile
@@ -43,6 +44,7 @@ class ReportSource:
     stock_name: str | None = None
     observed_at: str | None = None
     ontology_version: str | None = None
+    classification_status: Literal["conflict"] | None = None
 
 
 def _source_sets(entry: dict) -> dict:
@@ -55,13 +57,65 @@ def _source_sets(entry: dict) -> dict:
     return result
 
 
+@cache
+def _write_graph():
+    from ontology import load_ontology
+
+    return load_ontology()
+
+
+def validate_classification(entry: dict, *, previous: dict | None = None) -> dict:
+    """Normalize a new classification; preserve an unchanged stored historical pair."""
+    result = dict(entry)
+    concepts = result.get("concept_ids")
+    version = result.get("ontology_version")
+    status = result.get("classification_status")
+    if status is not None and (type(status) is not str or status != "conflict"):
+        raise ValueError("invalid report classification_status")
+    missing = object()
+    if previous is not None and all(
+        result.get(key, missing) == previous.get(key, missing)
+        for key in ("concept_ids", "ontology_version", "classification_status")
+    ):
+        return result
+    if "concept_ids" in result and not isinstance(concepts, (tuple, list)):
+        raise ValueError("report concept_ids must be an array")
+    graph = _write_graph() if concepts or "ontology_version" in result else None
+    if "ontology_version" in result and (type(version) is not str or graph is None or version != graph.version):
+        raise ValueError("report ontology_version must match current Ontology")
+    if not concepts:
+        if version is not None:
+            raise ValueError("report ontology_version requires direct concepts")
+        result.pop("concept_ids", None)
+        result.pop("ontology_version", None)
+        return result
+    if status == "conflict":
+        raise ValueError("conflicting source classification cannot assign concepts")
+    if any(type(value) is not str or not value or value != value.strip() for value in concepts):
+        raise ValueError("invalid direct report concept ID")
+    assert graph is not None
+    for value in concepts:
+        try:
+            graph.get(value)
+        except KeyError as exc:
+            raise ValueError(f"unknown direct report concept ID: {value}") from exc
+    result["concept_ids"] = sorted(set(concepts))
+    result["ontology_version"] = graph.version
+    return result
+
+
 def source_fields(source: ReportSource) -> dict:
     """Serialize known source fields; absent extensions are unknown on read."""
-    data = _source_sets(asdict(source))
+    data = asdict(source)
+    if source.ontology_version is None:
+        data.pop("ontology_version")
+    if source.concept_ids or source.ontology_version is not None or source.concept_ids != ():
+        data = validate_classification(data)
+    data = _source_sets(data)
     optional = ("authors", "report_type", "concept_ids", "stock_code", "stock_name",
-                "observed_at", "ontology_version")
-    if bool(source.concept_ids) != bool(source.ontology_version):
-        raise ValueError("研报直接概念和 Ontology 版本必须一起提供")
+                "observed_at", "ontology_version", "classification_status")
+    if source.classification_status is not None and source.classification_status != "conflict":
+        raise ValueError("invalid report classification_status")
     if source.observed_at:
         instant = datetime.fromisoformat(source.observed_at)
         if instant.tzinfo is None:
@@ -130,7 +184,7 @@ def _merge_source(previous: dict | None, incoming: dict, *, registered: bool) ->
     incoming = _source_sets(incoming)
     old = previous or {}
     fields = dict(incoming)
-    for key in ("observed_at", "concept_ids", "ontology_version"):
+    for key in ("observed_at", "concept_ids", "ontology_version", "classification_status"):
         fields.pop(key, None)
     merged = {**fields, **old, **{key: value for key, value in fields.items() if value}}
 
@@ -143,12 +197,20 @@ def _merge_source(previous: dict | None, incoming: dict, *, registered: bool) ->
 
     # An unchanged direct assignment retains the graph that originally stamped it.
     concepts = incoming.get("concept_ids")
+    if incoming.get("classification_status") == "conflict":
+        merged["classification_status"] = "conflict"
+        merged.pop("concept_ids", None)
+        merged.pop("ontology_version", None)
+    elif concepts:
+        merged.pop("classification_status", None)
     if concepts and concepts != old.get("concept_ids"):
         merged["concept_ids"] = concepts
         merged["ontology_version"] = incoming["ontology_version"]
 
     kind = incoming.get("report_type")
     if old.get("report_type") and kind and kind != old["report_type"]:
+        if not incoming.get("classification_status"):
+            merged.pop("classification_status", None)
         if not concepts:
             merged.pop("concept_ids", None)
             merged.pop("ontology_version", None)
@@ -182,7 +244,7 @@ def differences(con: sqlite3.Connection | None,
         combined = dict(prior)
         for row in candidates:
             key = row["source"], row["info_code"]
-            combined[key] = _merge_source(combined.get(key), row, registered=key in prior)
+            combined[key] = _merge_source(combined.get(key), validate_classification(row), registered=key in prior)
         entries = [combined[key] for key in sorted(combined)]
         day = min((row["date"] for row in entries if row["date"]), default=None)
         values = (path, size, day, json.dumps(entries, ensure_ascii=False))
@@ -212,6 +274,40 @@ def original_input(content, db: Path | None = None):
     if db is not None:
         _publish_original(db, name, data)
     return frames
+
+
+def prepare_origin_write(con: sqlite3.Connection, frame: pd.DataFrame) -> pd.DataFrame:
+    """Enforce the security boundary on complete merged origin snapshots."""
+    prepared = frame.copy()
+    if prepared["sha256"].duplicated().any():
+        raise ValueError("duplicate report SHA in write snapshot")
+    output = []
+    for digest, origins in prepared[["sha256", "origins"]].itertuples(index=False, name=None):
+        found = con.execute("SELECT origins FROM report_original WHERE sha256=?", (digest,)).fetchone()
+        previous = {(r["source"], r["info_code"]): _source_sets(r)
+                    for r in json.loads(found[0])} if found else {}
+        payload = json.loads(origins)
+        if not isinstance(payload, list) or not all(isinstance(row, dict) for row in payload):
+            raise ValueError("report origins must be an array of objects")
+        rows = []
+        seen = set()
+        for row in payload:
+            key = (row["source"], row["info_code"])
+            if key in seen:
+                raise ValueError("duplicate report origin identity")
+            seen.add(key)
+            old = previous.get(key)
+            current = validate_classification(row, previous=old)
+            if old and old.get("concept_ids") and not current.get("concept_ids"):
+                corrected = current.get("report_type") and current["report_type"] != old.get("report_type")
+                if not (corrected or current.get("classification_status") == "conflict"):
+                    raise ValueError("cannot clear existing classification without a correction or conflict")
+            rows.append(current)
+        if previous.keys() - seen:
+            raise ValueError("cannot remove registered report origins from a write snapshot")
+        output.append(json.dumps(rows, ensure_ascii=False))
+    prepared["origins"] = output
+    return prepared
 
 
 PARSER = Parser("research_pdf", ("pdf",), DATASET.id, original_input, original_input)
