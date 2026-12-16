@@ -4,11 +4,11 @@ from contextlib import closing
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import re
 import sqlite3
 
+from ._paths import database_path as database_path
 from .parsers.layout import reading_text
 
 _FORMAT_VERSION = 1
@@ -224,22 +224,6 @@ def _prepare(document, config):
         )
     incomplete = sum(row[4] in {"partial", "failed"} for row in rows)
     return identity, rows, errors, incomplete
-
-
-def database_path(db, original_db):
-    path = (
-        db
-        or Path(
-            os.environ.get("TEXT_ANALYSIS_DB")
-            or Path(__file__).with_name("text_analysis.sqlite")
-        )
-    ).resolve()
-    original = Path(original_db).resolve()
-    if path == original or (
-        path.exists() and original.exists() and path.samefile(original)
-    ):
-        raise ValueError("页库和原件库必须独立")
-    return path
 
 
 class DocumentStore:

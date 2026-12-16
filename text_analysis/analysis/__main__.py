@@ -2,20 +2,17 @@
 
 import argparse
 from contextlib import closing
-from datetime import datetime
+from datetime import date, datetime
 import json
 from pathlib import Path
 import sqlite3
 
-from text_analysis.document_store import DocumentStore, database_path
-
-from . import index, store
-from .pipeline import indexed_snapshot, run_legacy
-from .reading import reading_client
-from .site import export, project
+from . import index
 
 
 def copy_and_migrate(source: Path, target: Path):
+    from . import store
+
     if not source.is_file() or source.resolve() == target.resolve():
         raise ValueError("use an existing source and a new isolated target")
     # Claim a new path before SQLite opens it; never overwrite an existing database.
@@ -47,6 +44,16 @@ def main():
     lookup.add_argument("--sha256")
     lookup.add_argument("--as-of", type=datetime.fromisoformat)
     lookup.add_argument("--history", action="store_true")
+    concept = lookup.add_mutually_exclusive_group()
+    concept.add_argument("--concept", metavar="ID")
+    concept.add_argument("--unassigned", action="store_true")
+    concept.add_argument("--concept-conflict", action="store_true")
+    lookup.add_argument("--include-descendants", action="store_true")
+    lookup.add_argument("--ontology-config", type=Path)
+    lookup.add_argument("--report-type")
+    lookup.add_argument("--org")
+    lookup.add_argument("--published-from", type=date.fromisoformat)
+    lookup.add_argument("--published-to", type=date.fromisoformat)
     view = sub.add_parser("list")
     view.add_argument("--phase")
     view.add_argument("--sha256")
@@ -62,22 +69,44 @@ def main():
     def show(value):
         print(json.dumps(value, ensure_ascii=False))
 
-    documents = DocumentStore(args.db)
     if args.action == "migrate-copy":
         show({"migrated": copy_and_migrate(args.from_db, args.db)})
         return 0
     if args.action == "index-list":
-        show(index.listing(args.db, report_id=args.report_id, sha=args.sha256,
-                           as_of=args.as_of, history=args.history))
+        query = dict(report_id=args.report_id, sha=args.sha256, as_of=args.as_of, history=args.history)
+        filters = dict(concept_id=args.concept, include_descendants=args.include_descendants,
+                       report_type=args.report_type, org=args.org, published_from=args.published_from,
+                       published_to=args.published_to, unassigned=args.unassigned,
+                       concept_conflict=args.concept_conflict, ontology_config=args.ontology_config)
+        try:
+            if any(filters.values()):
+                from . import search
+
+                show(search.listing(args.db, **query, **filters))
+            else:
+                show(index.listing(args.db, **query))
+        except (ValueError, OSError) as exc:
+            lookup.error(str(exc))
         return 0
     if args.action in {"index-build", "run"}:
         from datahub.port import DataPort
+        from text_analysis._paths import database_path
 
         originals = DataPort(args.original_db)
         database_path(args.db, originals.db_path)
         if args.action == "index-build":
+            documents = None
+            if args.version is not None:
+                from text_analysis.document_store import DocumentStore
+
+                documents = DocumentStore(args.db)
             show(index.refresh(args.db, originals, documents=documents, parser_version=args.version))
             return 0
+        from text_analysis.document_store import DocumentStore
+        from .pipeline import indexed_snapshot, run_legacy
+        from .reading import reading_client
+
+        documents = DocumentStore(args.db)
         candidates = index.prepare(originals.list_report_originals(args.sha256))
         if args.report_id:
             candidates = [row for row in candidates if row["report_id"] == args.report_id]
@@ -94,6 +123,8 @@ def main():
         )
         show(result)
         return int(result["status"] != "complete")
+    from . import store
+
     rows = store.listing(args.db, phase=args.phase)
     if args.action == "list":
         show([
@@ -103,7 +134,10 @@ def main():
             and (args.task is None or row.get("task", "legacy_full") == args.task)
         ])
     else:
-        export(project(index.listing(args.db), rows), documents, args.output)
+        from text_analysis.document_store import DocumentStore
+        from .site import export, project
+
+        export(project(index.listing(args.db), rows), DocumentStore(args.db), args.output)
     return 0
 
 

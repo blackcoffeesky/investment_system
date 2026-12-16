@@ -43,14 +43,21 @@ python -m text_analysis structured image "<证据 ID>" --output evidence.png
 分析 CLI 需显式指定文本库，与 DataHub 原件库分离。用隔离库开始。构建索引读取公开的来源登记，无模型、无 PDF 请求；可选解析版本只读对应解析头。
 
 ~~~powershell
-python -m text_analysis.analysis --db review.sqlite index-build --original-db originals.sqlite --version 1
+python -m text_analysis.analysis --db review.sqlite index-build --original-db originals.sqlite
 python -m text_analysis.analysis --db review.sqlite index-list --history --as-of "2026-12-14T16:30:00+08:00"
 python -m text_analysis.analysis --db review.sqlite index-list --sha256 "<SHA-256>"
+python -m text_analysis.analysis --db review.sqlite index-list --report-type industry --org "某证券研究所" --published-from 2026-12-01 --published-to 2026-12-15
+python -m text_analysis.analysis --db review.sqlite index-list --concept semiconductors --include-descendants
+python -m text_analysis.analysis --db review.sqlite index-list --unassigned
 python -m text_analysis.analysis --db review.sqlite list --task legacy_full
 python -m text_analysis.analysis --db review.sqlite export reading
 ~~~
 
 用浏览器打开 reading/index.html。索引能先于解析存在，日期过滤表示来源发布日，as-of 是本系统观察时间（含时区）。查看某个来源的修订可加 `--report-id`。历史记录无首次可用时间证据时留空。
+
+来源索引不读 PDF 或图片，不解析、不调用模型。若确实要补已有解析的轻量头信息，可显式给 `index-build --version`。
+默认 `--concept` 只匹配直接标签；加 `--include-descendants` 才按当前图纳入下位概念，结果包含命中的直接节点、来源赋值版本和查询图版本。
+`--unassigned` 查缺来源概念，`--concept-conflict` 查来源赋值冲突。日期范围筛来源发布日；`--as-of` 筛索引观测，不证明历史可得。
 
 `run` 仍执行原有全篇阅读，标记为 legacy_full，首次执行要求已提交的精确解析版本与预算，未命中时使用进程环境中的 DeepSeek_API_KEY；命中不要求密钥。多出处用 index-list 查 report_id 后显式选定。源元数据订正或解析/任务配置变化不会沿用旧键。force 追加记录；未确认、待复核、失败不算严格通过。
 
