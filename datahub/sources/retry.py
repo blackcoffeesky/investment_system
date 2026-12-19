@@ -47,6 +47,11 @@ except Exception:                        # noqa: BLE001  pragma: no cover
     _requests = None                     # type: ignore[assignment]
 
 
+
+class SourceQuotaExhausted(RuntimeError):
+    """A provider has exhausted a predictable request quota; retry after reset."""
+
+
 def _is_fred_remote_data_error(exc: BaseException) -> bool:
     """`pandas_datareader` 的 `RemoteDataError`：FRED 取不到数据时抛的就是它。
 

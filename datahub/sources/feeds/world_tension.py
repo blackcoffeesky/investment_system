@@ -37,9 +37,9 @@ def world_tension(start: str, end: str, index: str = "world_tension", table: str
 
 DECLARATIONS = (
     provider_source('world_tension', ('world_tension',), world_tension,
-                    dataset=series_dataset('world_tension')),
+                    dataset=series_dataset('world_tension'), periodic=True),
 )
 
 PLANS = (
-    SyncPlan('world_tension', 'series', note='World Tension Meter（2026-03 起）', coverage_kind='periods'),
+    SyncPlan('world_tension', 'series', note='World Tension Meter（2026-03 起）'),
 )

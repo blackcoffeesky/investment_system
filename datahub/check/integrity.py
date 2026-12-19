@@ -101,6 +101,9 @@ def run(path: Path | None = None, recent_days: int = 90,
     # **有意冻结的表**（`Source.frozen=True`）不参与 check：它们不是"忘了跑"，
     # 报出来只会和 `freshness` 的结论互相打脸。过滤**必须在**，别删。
     registry = load_registry()
+    declared_lags = {table: source.coverage_calendar[2]
+                     for source, dataset, _ in registry.scheduled_sources()
+                     if source.coverage_calendar is not None for table in dataset.tables}
     frozen = _frozen_tables(registry)
     skipped_frozen: list[str] = []
     rows = report_rows
@@ -184,7 +187,7 @@ def run(path: Path | None = None, recent_days: int = 90,
         recent = [d for d in missing if d >= cutoff]
         old = len(missing) - len(recent)
         actual = _txt(m.get("end_date"))
-        lag = _int(m.get("lag_days"))
+        lag = declared_lags.get(name, _int(m.get("lag_days")))
         # Internal holes are already published; tail gaps observe the source grace period.
         actionable = [d for d in recent if (actual and d < actual) or
                       _today.tz_localize(None) > pd.Timestamp(d) + pd.Timedelta(days=lag)]

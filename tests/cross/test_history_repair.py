@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pandas as pd
 
 from datahub import registration, sync
-from datahub.check import backfill
+from datahub.check import coverage as backfill
 from datahub.port import DataPort
 from service.ops.context import ServiceBag
 from service.ops.manager import Manager
@@ -31,8 +31,9 @@ def test_stock_gap_scope_ignores_fetch_cursor_and_never_confirms_partial_respons
         use_full = False
         requests = []
 
-        def fetch(*, start, end, table, missing_dates, today_snapshot, **kw):
-            requests.append((start, end, missing_dates, today_snapshot))
+        def fetch(*, start, end, table, periods, **kw):
+            missing_dates = tuple(hi for _, _, hi in periods)
+            requests.append((start, end, missing_dates, dates[-1] if dates[-1] in missing_dates else ""))
             received = list(missing_dates) if use_full else [dates[0], dates[-1]]
             return pd.DataFrame({"code": ["sh600000"] * len(received), "date": received,
                                  "close": [12.0] * len(received)})
@@ -62,7 +63,7 @@ def test_stock_gap_scope_ignores_fetch_cursor_and_never_confirms_partial_respons
             plan = port.source_coverage(start=dates[0], end=dates[-1])
             assert db.read_bytes() == before
             scope = plan["stock_daily"]
-            assert "未确认" in scope.partial and not scope.unknown
+            assert bool(scope.partial) and not scope.unknown
             assert scope.missing == tuple(("stock_daily", d, d) for d in (dates[0], dates[3], dates[4]))
             assert execute()["status"] == "warned"
             assert requests[-1] == (dates[0], dates[4], (dates[0], dates[3], dates[4]), dates[4])

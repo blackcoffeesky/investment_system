@@ -54,7 +54,6 @@ class SyncPlan:
     note: str = ""
     backfill: Callable[..., Any] | None = None
     freshness_from_sync: bool = False  # Current snapshot; change rows may be sparse.
-    coverage_kind: str = ""  # Explicit opt-in; ordinary sources keep their existing scheduling.
 
 
 @dataclass(frozen=True)
@@ -63,6 +62,7 @@ class FetchResult:
     warnings: tuple[str, ...]
     listing_preview: list[dict[str, str]] | None = None
     source_stats: dict[str, int | dict[str, int]] | None = None
+    complete: bool = True  # Provider can publish partial rows without confirming the requested scope.
 
 
 @dataclass(frozen=True)
@@ -76,14 +76,23 @@ class Source:
     parser_id: str | None = None
     params: Mapping[str, Any] = field(default_factory=dict)
     accepts_dry_run: bool = False  # Fetch accepts the execution mode as a keyword.
+    periodic: bool = False
+    coverage_note: str = ""
+    coverage_calendar: tuple[str, str, int] | None = None
+    accepts_periods: bool = False
 
 
 def provider_source(source_id: str, tables: tuple[str, ...], fetch: Callable[..., Any], *,
                     params: Mapping[str, Any] | None = None,
-                    dataset: Dataset | None = None, method: str = "api") -> tuple[Dataset, Source]:
+                    dataset: Dataset | None = None, method: str = "api",
+                    periodic: bool = False, coverage_note: str = "",
+                    coverage_calendar: tuple[str, str, int] | None = None,
+                    accepts_periods: bool = False) -> tuple[Dataset, Source]:
     dataset = dataset if dataset is not None else Dataset(source_id, (BUSINESS_TARGET,), tables)
     return dataset, Source(source_id, dataset.id, method, "standard", fetch,
-                           params={} if params is None else params)
+                           params={} if params is None else params, periodic=periodic,
+                           coverage_note=coverage_note, coverage_calendar=coverage_calendar,
+                           accepts_periods=accepts_periods)
 
 
 def source_declarations() -> tuple[tuple[tuple[Dataset, Source], ...], tuple[SyncPlan, ...]]:

@@ -24,9 +24,9 @@ def xaus_gold(start: str, end: str, table: str = "", **_) -> pd.Series:
 
 DECLARATIONS = (
     provider_source('xau_usd', ('xau_usd',), xaus_gold,
-                    dataset=series_dataset('xau_usd')),
+                    dataset=series_dataset('xau_usd'), periodic=True),
 )
 
 PLANS = (
-    SyncPlan('xau_usd', 'series', note='XAUS Gold API；2021-11 之前保留旧值', coverage_kind="periods"),
+    SyncPlan('xau_usd', 'series', note='XAUS Gold API；2021-11 之前保留旧值'),
 )

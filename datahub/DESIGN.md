@@ -393,7 +393,7 @@ DataHub 管理文件身份、出处和可用性。页文本、解析版本和内
 
 ### 自动抓取前的只读查漏
 
-`DataPort.source_coverage` 按同步计划显式声明的 `coverage_kind` requires explicit caller bounds; the Service defaults to three calendar months.
+`DataPort.source_coverage` 按同步计划显式声明的 `Source.periodic` requires explicit caller bounds; the Service defaults to three calendar months.
 窗口起始不受库中第一行或上次成功抓取时间影响。日频以严格交易日历、本地收盘及
 发布滞后为界，周/月/季/年只查窗口内完整、已应发布的整个统计期；日历或数据契约
 不可信时标记未知，不猜有数或无数。当前开通的来源包括 A 股三项指数、沪金与持仓、
@@ -485,3 +485,14 @@ DataHub 管理文件身份、出处和可用性。页文本、解析版本和内
 月、季和年频的新鲜度按所属期比较，保留源日期用于展示。周频完整性只检查已经结束的自然周；美国日频按纽约当地交易日与收盘时间判定。完整性报告保留原始缺口，同时提供 actionable_missing：在已有数据区间内的缺口，或超过来源宽限仍未覆盖的尾部缺口。
 
 黄金 COT 继续仅保存已结束的周（日戳为周日，下一周即可抓取）；原来每周一条的值不变，改为半周发布后每周选最后一条有效观测，不用未结束周替换。美国 CPI 意外指数使用固定的长历史再按请求窗口裁剪输出，消除日更窗口太短导致同比数据不足、无法拟合的问题。
+
+
+### Explicit ETF observations
+The SSE adapter takes the requested date interval or supplied exact periods. The
+same-day per-ETF release cutoff is unverified, so automatic coverage uses a conservative next-calendar-day lag. Manual explicit dates remain available.
+The old eight-week optimization is retired; run-wide window or budget belongs to
+Service. It queries actual SSE sessions, validates the dated exchange response,
+and never interprets Shenzhen tickers as missing SSE holdings. Unknown historical
+provider reach is not silently reported as coverage. FRED history is available by
+dates; the four sequences without verified expectations are not automatically
+classified as periodic repair targets in this change.

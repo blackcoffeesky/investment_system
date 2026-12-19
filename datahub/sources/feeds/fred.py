@@ -108,7 +108,7 @@ USDCNY_DATASET = Dataset(
 
 DECLARATIONS = (
     provider_source('vix', ('vix',), fred,
-                    params={'series_id': 'VIXCLS'}, dataset=VIX_DATASET),
+                    params={'series_id': 'VIXCLS'}, dataset=VIX_DATASET, periodic=True),
     provider_source('usdcny', ('usdcny',), fred,
                     params={'series_id': 'DEXCHUS'}, dataset=USDCNY_DATASET),
     provider_source('usd_index', ('usd_index',), fred,
@@ -120,15 +120,15 @@ DECLARATIONS = (
     provider_source('geopolitic_risk', ('geopolitic_risk',), fred,
                     params={'series_id': 'GPRC'}, dataset=series_dataset('geopolitic_risk')),
     provider_source('gold_cpi_surprise', ('gold_cpi_surprise',), us_cpi_surprise,
-                    dataset=series_dataset('gold_cpi_surprise')),
+                    dataset=series_dataset('gold_cpi_surprise'), periodic=True),
 )
 
 PLANS = (
-    SyncPlan('vix', 'series', note=VIX_NOTE, coverage_kind="periods"),
+    SyncPlan('vix', 'series', note=VIX_NOTE),
     SyncPlan('usdcny', 'series', note='FRED'),
     SyncPlan('usd_index', 'series', note='FRED 广义美元指数'),
     SyncPlan('fed_rate', 'series', note='FRED 联邦基金有效利率'),
     SyncPlan('real_yield_10y', 'series', note='FRED 10 年 TIPS'),
     SyncPlan('geopolitic_risk', 'series', enabled=False, frozen=True, note='FRED 无此序列；旧数据冻结，新数据改用 world_tension'),
-    SyncPlan('gold_cpi_surprise', 'series', note='FRED CPIAUCSL → 同比 − AR(1) 预期', coverage_kind="periods"),
+    SyncPlan('gold_cpi_surprise', 'series', note='FRED CPIAUCSL → 同比 − AR(1) 预期'),
 )

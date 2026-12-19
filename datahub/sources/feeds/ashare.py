@@ -90,7 +90,10 @@ def api_get(path: str, *, gap: float | None = None, **params) -> dict:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
-class QuotaExhausted(RuntimeError):
+from datahub.sources.retry import SourceQuotaExhausted
+
+
+class QuotaExhausted(SourceQuotaExhausted):
     """当日 heavy quota 用完。**确定性失败，重试没有意义**，直接停、明天续跑。"""
 
 

@@ -246,7 +246,7 @@ def historical_batch(thscodes: list[str], start: str, end: str, *,
 
 
 
-def stock_daily_backfill(*, start: str, end: str,
+def stock_daily_backfill(*, start: str = "", end: str = "",
                          max_codes: int = 0, strict: bool = False, **_ignored) -> pd.DataFrame:
     """用 `historical-batch` 补 `stock_daily` 的缺口（每批 10 个代码）。
 
@@ -255,6 +255,8 @@ def stock_daily_backfill(*, start: str, end: str,
     """
     from datahub.sources.feeds.ashare import _all_codes
 
+    if not start or not end:
+        raise ValueError("stock_daily historical fetch requires start/end")
     codes = _all_codes()
     if max_codes:
         codes = codes[:max_codes]
@@ -296,13 +298,14 @@ STOCK_DAILY_DATASET = Dataset(
 )
 
 
-def stock_daily_sync(*, start: str, end: str, missing_dates: tuple[str, ...] | None = None,
-                     today_snapshot: str = "", **_ignored) -> pd.DataFrame:
+def stock_daily_sync(*, start: str, end: str, periods: tuple[tuple[str, str, str], ...] = (), **_ignored) -> pd.DataFrame:
     """Fetch the requested stock window; exact dates are an optional selection."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
     today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    missing_dates = tuple(hi for _, _, hi in periods) or None
+    today_snapshot = today if (missing_dates is None or today in missing_dates) and start <= today <= end else ""
     if missing_dates is None:
         # Today-only follows the source's current snapshot/publication guard.
         today_snapshot = today if start <= today <= end else ""
@@ -554,9 +557,11 @@ FINANCES_DATASET = Dataset(
 )
 
 
+STOCK_COVERAGE_NOTE = "Existing sessions do not establish listing/suspension-adjusted symbol coverage."
+
 DECLARATIONS = (
     provider_source('stock_daily', ('stock_daily',), stock_daily_sync,
-                    dataset=STOCK_DAILY_DATASET),
+                    dataset=STOCK_DAILY_DATASET, periodic=True, accepts_periods=True, coverage_note=STOCK_COVERAGE_NOTE),
     provider_source('adj_factor', ('adj_factor',), adj_factor_delta,
                     dataset=ADJ_FACTOR_DATASET),
     provider_source('finances', ('finances',), finances_delta,
@@ -565,7 +570,7 @@ DECLARATIONS = (
 
 PLANS = (
     SyncPlan('stock_daily', 'long', note='fuyao snapshot + historical-batch 补缺',
-             backfill=stock_daily_backfill, coverage_kind="stock_daily"),
+             backfill=stock_daily_backfill),
     SyncPlan('adj_factor', 'long', enabled=False, min_interval_days=365, note='fuyao corporate-actions/adjustment-factors；手动 backfill', backfill=adj_factor_delta),
     SyncPlan('finances', 'eav', enabled=False, note='fuyao financials/indicators；财报季手动开'),
 )

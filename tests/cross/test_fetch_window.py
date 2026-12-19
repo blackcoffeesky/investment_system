@@ -31,9 +31,9 @@ def test_fetch_replays_a_partially_committed_window():
                 raise ValueError("fixture source failed after VIX commit")
             return pd.Series([7.0], index=pd.to_datetime([end]))
 
-        sources = {name: replace(registry.sources[name], fetch=fetch)
+        sources = {name: replace(registry.sources[name], fetch=fetch, periodic=False)
                    for name, fetch in (("vix", vix), ("usdcny", usdcny))}
-        registry = replace(registry, sources=sources, plans={name: replace(registry.plans[name], coverage_kind="") for name in sources})
+        registry = replace(registry, sources=sources, plans={name: registry.plans[name] for name in sources})
         port = DataPort(db)
         manager = Manager([FetchState()], ServiceBag({"datahub": port}), db_path=root / "ops.sqlite")
 

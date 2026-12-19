@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, TYPE_CHECKING, Sequence, cast
 
 if TYPE_CHECKING:
-    from datahub.check.backfill import SourceCoverage
+    from datahub.check.coverage import SourceCoverage
 
 import pandas as pd
 
@@ -269,7 +269,7 @@ class DataPort:
 
     def source_coverage(self, *, start: str, end: str) -> dict[str, SourceCoverage]:
         """Read explicit coverage facts without choosing a fetch window."""
-        from datahub.check.backfill import coverage
+        from datahub.check.coverage import coverage
         from datahub.registration import BUSINESS_TARGET, load_registry
         from datahub.sync import request_window
 

@@ -17,7 +17,7 @@ from datahub.core.schema import DATA_DDL
 from datahub.core import write
 from datahub.core.metadata_maintenance import ensure_metadata, refresh_metadata, sync_period_metadata
 from datahub.registration import BUSINESS_TARGET, FetchResult, Registry, SyncPlan, Source, load_registry
-from datahub.sources.feeds.ashare import QuotaExhausted
+from datahub.sources.retry import SourceQuotaExhausted
 
 MISSING_DIR = ROOT / "data" / "missing"
 
@@ -297,11 +297,14 @@ def run(start: str | None = None, end: str | None = None,
         committed: dict[str, int] = {}     # 本次**真正 commit 成功**的表 → 行数
         stage = "source"
         notices: dict[str, Any] = {}
+        response_complete = True
         try:
             # transient 失败（网络抖动）**先重试 2 次**（1s/3s）再判失败
             from datahub.sources.retry import call_with_retry
 
             _params = {**source.params, **(param_override or {}), **req_params}
+            if source.accepts_periods and req_periods:
+                _params["periods"] = req_periods
             _params.pop("dry_run", None)
             if source.accepts_dry_run:
                 _params["dry_run"] = dry_run
@@ -312,6 +315,7 @@ def run(start: str | None = None, end: str | None = None,
                         f"  {tables[0]:22s} 第 {n} 次重试（{type(exc).__name__}）"))
 
             if isinstance(obj, FetchResult):
+                response_complete = obj.complete
                 notices = {"warnings": list(obj.warnings)}
                 if obj.source_stats is not None:
                     notices["source_stats"] = obj.source_stats
@@ -329,7 +333,7 @@ def run(start: str | None = None, end: str | None = None,
             #  **明确确认无新增**（`declares_unchanged`）→ `无新增` + 推进 sync_log；
             #  否则 → `跳过` + **不推进**（盘中空、盘后重跑要能真抓）。
             if obj is None or (hasattr(obj, "__len__") and len(obj) == 0):
-                if schedule.declares_unchanged and not dry_run:
+                if schedule.declares_unchanged and response_complete and not dry_run:
                     # **一个同步单元**：全部 `sync_log` 写完后一次提交，
                     # 否则第二张表失败时第一张已经推进（跨表不一致）。
                     stage = "sync"
@@ -382,14 +386,14 @@ def run(start: str | None = None, end: str | None = None,
             stage = "sync"
             unfilled: tuple[tuple[str, str], ...] = ()
             if req_periods:
-                from datahub.check.backfill import remaining
+                from datahub.check.coverage import remaining
 
                 unfilled = remaining(con, req_periods)
                 if unfilled:
                     notices["warnings"] = list(notices.get("warnings", [])) + [
                         f"{table_group} 补抓后仍有 {len(unfilled)} 个表期缺口（{unfilled[0][1]} 起）"]
             for table in tables:
-                if any(name == table for name, _ in unfilled):
+                if not response_complete or any(name == table for name, _ in unfilled):
                     continue
                 if schedule.freshness_from_sync:
                     _mark_synced(con, table, commit=False,
@@ -414,7 +418,7 @@ def run(start: str | None = None, end: str | None = None,
                             "committed": committed, "msg": msg, "tables": tables,
                             "triggered_by": triggered, "partial": partial, "_called": True,
                             **notices,
-                            "window_complete": not partial and not unfilled and execution.parsed_rows > 0})
+                            "window_complete": response_complete and not partial and not unfilled and execution.parsed_rows > 0})
         except Exception as e:  # noqa: BLE001
             from datahub.sources.retry import classify_error
 
@@ -550,7 +554,7 @@ def backfill(table: str, *, chunk_calls: int = 10, registry: Registry | None = N
                 rest = fetch(table=table, on_chunk=flush,
                              chunk_calls=chunk_calls, **source.params, **kw)
             flush(rest)                      # 收尾：最后不足一批的行
-        except QuotaExhausted as exc:
+        except SourceQuotaExhausted as exc:
             # 额度用完是确定性的：不再重试、也不让异常冒出去，
             # 把已经落库的部分留下，重跑时按来源规则选择数据。
             print(f"  {table}：{exc}")
@@ -601,11 +605,11 @@ def main(argv: list[str] | None = None) -> int:
             ap.error(f"--param 需要 KEY=VALUE，收到 {kv!r}")
         params[k.strip()] = v.strip()
     if a.backfill:
-        if a.backfill == "stock_daily" and not (a.start and a.end):
-            ap.error("stock_daily backfill requires --start and --end")
-        print(backfill(a.backfill, chunk_calls=a.chunk_calls, max_calls=a.max_calls,
-                       **({"start": a.start, "end": a.end} if a.backfill == "stock_daily"
-                          and a.start and a.end else {})))
+        bounds = {}
+        if a.start or a.end:
+            first, last = request_window(a.start, a.end)
+            bounds.update(start=first, end=last)
+        print(backfill(a.backfill, chunk_calls=a.chunk_calls, max_calls=a.max_calls, **bounds))
         return 0
     df = run(start=a.start, end=a.end,
              only=[x.strip() for x in a.only.split(",")] if a.only else None,

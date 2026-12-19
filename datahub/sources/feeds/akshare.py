@@ -14,10 +14,9 @@ from datahub.core.write import single_value_differences
 from datahub.core.metadata_maintenance import MONEY_TABLES
 from datahub.core.write import write_dated_series, write_dated_wide, write_long, write_multi
 from datahub.sources.base import series_dataset
-from datahub.registration import BUSINESS_TARGET, Dataset, IntakeOptions, SyncPlan, provider_source
+from datahub.registration import BUSINESS_TARGET, Dataset, FetchResult, IntakeOptions, SyncPlan, provider_source
 
 import random
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -25,7 +24,7 @@ import numpy as np
 
 import pandas as pd
 
-from datahub.sources.base import (long_observations, _clip, dated_values, _existing_keys, _read_cached,
+from datahub.sources.base import (long_observations, _clip, dated_values,
                                       _with_prefix)
 
 
@@ -38,8 +37,6 @@ INDEX_ETFS: dict[str, list[str]] = {
     "STAR": ["589000", "589080", "589300", "589630", "589660"],
 }
 
-
-_lock = threading.Lock()
 
 
 
@@ -197,71 +194,68 @@ def stock_market_cap(start: str, end: str, table: str = "", **_) -> pd.DataFrame
     return out.loc[start:end].dropna(how="all")
 
 
-def _fetch_etf_day(date: str, tries: int = 4) -> list[dict]:
-    import akshare as ak
+# Same-day per-ETF release is not established; wait until the next day for auto repair.
+ETF_COVERAGE_NOTE = "SSE session coverage only; individual ETF membership is not certified."
 
-    for i in range(tries):
+
+def _fetch_etf_day(day: str, tries: int = 4) -> list[dict]:
+    ak = _ak()
+    expected = pd.Timestamp(day)
+    for attempt in range(tries):
         try:
-            df = ak.fund_etf_scale_sse(date=date)
-            sub = df[df["基金代码"].isin(ALL_ETFS)]
-            ts = pd.Timestamp(f"{date[:4]}-{date[4:6]}-{date[6:]}")
-            return [{"date": ts, "code": str(r["基金代码"]).zfill(6),
-                     "shares": float(r["基金份额"])} for _, r in sub.iterrows()]
-        except Exception:  # noqa: BLE001
-            time.sleep(1.5 * (i + 1) + random.random())
-    return []
+            frame = ak.fund_etf_scale_sse(date=expected.strftime("%Y%m%d"))
+        except (OSError, RuntimeError) as exc:
+            if attempt + 1 == tries:
+                raise RuntimeError(f"{day}: {type(exc).__name__}") from exc
+            time.sleep(1.5 * (attempt + 1) + random.random())
+            continue
+        # A provider response may be stale even when the HTTP request succeeds.
+        observed = pd.to_datetime(frame["\u7edf\u8ba1\u65e5\u671f"], errors="coerce")
+        if frame.empty or observed.isna().any() or not observed.eq(expected).all():
+            raise ValueError(f"{day}: mismatched or empty SSE observation date")
+        code = frame["\u57fa\u91d1\u4ee3\u7801"].astype(str).str.zfill(6)
+        selected = frame.loc[code.isin(SSE_ETFS)].copy()
+        shares = pd.to_numeric(selected["\u57fa\u91d1\u4efd\u989d"], errors="coerce")
+        ids = code.loc[selected.index]
+        if selected.empty or ids.duplicated().any() or shares.isna().any() or not np.isfinite(shares).all() or shares.lt(0).any():
+            raise ValueError(f"{day}: no valid or unique tracked SSE ETF shares")
+        return [{"date": expected, "code": _with_prefix(c), "shares": float(v)}
+                for c, v in zip(ids, shares)]
+    raise RuntimeError(f"{day}: no completed SSE request")
 
 
-ETF_DEFAULT_WEEKS = 8
+def etf_shares(start: str, end: str, workers: int = 6, table: str = "etf_shares",
+               periods: tuple[tuple[str, str, str], ...] = (), on_chunk=None, **_) -> FetchResult | pd.DataFrame:
+    """SSE single-day observations; date/batch policy is supplied by the caller."""
+    from shared.utils.trading_calendar import trading_days
 
+    days = [d.date().isoformat() for d in trading_days(start, end, market="CN", strict=True)]
+    if periods:
+        requested = {hi for _, _, hi in periods}
+        days = [day for day in days if day in requested]
 
-def etf_shares(start: str, end: str, weeks: int | None = ETF_DEFAULT_WEEKS,
-               workers: int = 6, table: str = "etf_shares", **_) -> pd.DataFrame:
-    """ETF 份额（**long**：一行一个 `code / date / shares`，code 带市场前缀）。
+    def work(day: str) -> tuple[list[dict], str]:
+        try:
+            return _fetch_etf_day(day), ""
+        except Exception as exc:
+            return [], f"{day}: {exc}"
 
-    **以库里已有的日期为缓存**：只补缺的交易日，不依赖本地 CSV。
-    默认只看最近 `weeks` 周（接口每次约 8 秒，全历史要几小时）。
-
-    注意：akshare 的 `基金代码` 是裸 6 位（`510050`），`ALL_ETFS` 也按裸码比对，
-    只在**入库前**统一加前缀（`_with_prefix`）。
-    """
-    start = min(start, str((pd.Timestamp(end) - pd.Timedelta(weeks=weeks)).date())) if weeks else start
-    begin = max(pd.Timestamp(start),
-                pd.Timestamp(end) - pd.Timedelta(weeks=weeks) if weeks else pd.Timestamp(start))
-    days = pd.bdate_range(start=begin, end=end)
-    have = _existing_keys(table, lambda d: str(pd.Timestamp(d).date()))
-    todo = [d for d in days if str(d.date()) not in have]
-
-    rows: list[dict] = []
-
-    def work(d):
-        got = _fetch_etf_day(d.strftime("%Y%m%d"))
-        with _lock:
-            rows.extend(got)
-
-    if todo:
-        with ThreadPoolExecutor(max_workers=workers) as ex:
-            list(ex.map(work, todo))
-
-    frames: list[pd.DataFrame] = []
-    old = _read_cached(table)               # 带上库里已有的，保证 upsert 后仍是完整表
-    if len(old):
-        frames.append(old)
-    if rows:
-        frames.append(pd.DataFrame(rows))
-    if not frames:
-        raise RuntimeError("ETF 份额没有取到任何数据")
-
-    out = pd.concat(frames, ignore_index=True)
-    out["code"] = out["code"].map(_with_prefix)
-    out["date"] = pd.to_datetime(out["date"])
-    out = (out.drop_duplicates(subset=["code", "date"], keep="last")
-              .sort_values(["code", "date"]))
-    out = out[(out["date"] >= pd.Timestamp(start)) & (out["date"] <= pd.Timestamp(end))]
-    return out[["code", "date", "shares"]].reset_index(drop=True)
+    rows = []
+    warnings = []
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for data, warning in ex.map(work, days):
+            rows.extend(data)
+            if warning:
+                warnings.append(warning)
+    if warnings and (not rows or on_chunk is not None):
+        # A standalone backfill must not report partial retrieval as complete.
+        raise RuntimeError("SSE ETF: " + "; ".join(warnings))
+    result = pd.DataFrame(rows, columns=["code", "date", "shares"])
+    return result if on_chunk is not None else FetchResult(result, tuple(warnings), complete=not warnings)
 
 
 ALL_ETFS = sorted({c for cs in INDEX_ETFS.values() for c in cs})
+SSE_ETFS = frozenset(code for code in ALL_ETFS if code.startswith("5"))
 
 #: 不是真实股本变动的"原因"（季报/半年报/年报的例行快照，约占 58%）
 NOT_EVENT: frozenset[str] = frozenset({"定期报告"})
@@ -509,55 +503,55 @@ DECLARATIONS = (
     provider_source('shares_history', ('shares_history',), share_change,
                     dataset=SHARES_HISTORY_DATASET),
     provider_source('csi_all', ('csi_all',), index_tx,
-                    params={'symbol': 'sh000985'}, dataset=CSI_ALL_DATASET),
+                    params={'symbol': 'sh000985'}, dataset=CSI_ALL_DATASET, periodic=True),
     provider_source('csi300', ('csi300',), index_sina,
-                    params={'symbol': 'sh000300'}, dataset=series_dataset('csi300')),
+                    params={'symbol': 'sh000300'}, dataset=series_dataset('csi300'), periodic=True),
     provider_source('csi1000', ('csi1000',), index_sina,
-                    params={'symbol': 'sh000852'}, dataset=series_dataset('csi1000')),
+                    params={'symbol': 'sh000852'}, dataset=series_dataset('csi1000'), periodic=True),
     provider_source('gold_cny', ('gold_cny',), fut_daily,
-                    params={'symbol': 'AU0'}, dataset=GOLD_CNY_DATASET),
+                    params={'symbol': 'AU0'}, dataset=GOLD_CNY_DATASET, periodic=True),
     provider_source('gold_open_interest', ('gold_open_interest',), fut_hold,
-                    params={'symbol': 'AU0'}, dataset=series_dataset('gold_open_interest')),
+                    params={'symbol': 'AU0'}, dataset=series_dataset('gold_open_interest'), periodic=True),
     provider_source('margin_balance', ('margin_balance',), margin_total,
-                    dataset=series_dataset('margin_balance')),
+                    dataset=series_dataset('margin_balance'), periodic=True),
     provider_source('cpi_yoy', ('cpi_yoy',), cn_cpi,
-                    dataset=series_dataset('cpi_yoy')),
+                    dataset=series_dataset('cpi_yoy'), periodic=True),
     provider_source('ppi_yoy', ('ppi_yoy',), cn_ppi,
-                    dataset=series_dataset('ppi_yoy')),
+                    dataset=series_dataset('ppi_yoy'), periodic=True),
     provider_source('pmi', ('pmi',), cn_pmi,
-                    dataset=series_dataset('pmi')),
+                    dataset=series_dataset('pmi'), periodic=True),
     provider_source('cn_money', MONEY_TABLES, cn_money,
-                    dataset=MONEY_DATASET),
+                    dataset=MONEY_DATASET, periodic=True),
     provider_source('retail_sales', ('retail_sales',), cn_retail,
-                    dataset=series_dataset('retail_sales')),
+                    dataset=series_dataset('retail_sales'), periodic=True),
     provider_source('retail_sales_mom', ('retail_sales_mom',), cn_retail_mom,
-                    dataset=series_dataset('retail_sales_mom')),
+                    dataset=series_dataset('retail_sales_mom'), periodic=True),
     provider_source('industrial_yoy', ('industrial_yoy',), cn_industrial,
                     dataset=series_dataset('industrial_yoy')),
     provider_source('exports_yoy', ('exports_yoy',), cn_exports,
                     dataset=series_dataset('exports_yoy')),
     provider_source('stock_market_cap', MARKET_CAP_TABLES, stock_market_cap,
-                    dataset=STOCK_MARKET_CAP_DATASET),
+                    dataset=STOCK_MARKET_CAP_DATASET, periodic=True),
     provider_source('etf_shares', ('etf_shares',), etf_shares,
-                    dataset=ETF_SHARES_DATASET, params={'weeks': ETF_DEFAULT_WEEKS}),
+                    dataset=ETF_SHARES_DATASET, periodic=True, accepts_periods=True, coverage_note=ETF_COVERAGE_NOTE, coverage_calendar=("D", "CN", 1)),
 )
 
 PLANS = (
     SyncPlan('shares_history', 'long', enabled=False, min_interval_days=90, note='股本变动事件（巨潮）；季度或手动跑，约 5-7 分钟', backfill=share_change),
-    SyncPlan('csi_all', 'wide', note='腾讯指数 OHLCV', coverage_kind="periods"),
-    SyncPlan('csi300', 'series', note='新浪指数收盘', coverage_kind="periods"),
-    SyncPlan('csi1000', 'series', note='新浪指数收盘', coverage_kind="periods"),
-    SyncPlan('gold_cny', 'wide', note='上期所主力连续', coverage_kind="periods"),
-    SyncPlan('gold_open_interest', 'series', note='上期所持仓量', coverage_kind="periods"),
-    SyncPlan('margin_balance', 'series', note='沪深两融合计', coverage_kind="periods"),
-    SyncPlan('cpi_yoy', 'series', note='统计局月度', coverage_kind="periods"),
-    SyncPlan('ppi_yoy', 'series', note='统计局月度', coverage_kind="periods"),
-    SyncPlan('pmi', 'series', note='统计局月度', coverage_kind="periods"),
-    SyncPlan('cn_money', 'split', note=MONEY_NOTE, coverage_kind="periods"),
-    SyncPlan('retail_sales', 'series', note='社零累计同比（旧口径）', coverage_kind='periods'),
-    SyncPlan('retail_sales_mom', 'series', note='社零当月同比', coverage_kind='periods'),
+    SyncPlan('csi_all', 'wide', note='腾讯指数 OHLCV'),
+    SyncPlan('csi300', 'series', note='新浪指数收盘'),
+    SyncPlan('csi1000', 'series', note='新浪指数收盘'),
+    SyncPlan('gold_cny', 'wide', note='上期所主力连续'),
+    SyncPlan('gold_open_interest', 'series', note='上期所持仓量'),
+    SyncPlan('margin_balance', 'series', note='沪深两融合计'),
+    SyncPlan('cpi_yoy', 'series', note='统计局月度'),
+    SyncPlan('ppi_yoy', 'series', note='统计局月度'),
+    SyncPlan('pmi', 'series', note='统计局月度'),
+    SyncPlan('cn_money', 'split', note=MONEY_NOTE),
+    SyncPlan('retail_sales', 'series', note='社零累计同比（旧口径）'),
+    SyncPlan('retail_sales_mom', 'series', note='社零当月同比'),
     SyncPlan('industrial_yoy', 'series', enabled=False, frozen=True, note='仅财经日历接口，已停更（2025-08）'),
     SyncPlan('exports_yoy', 'series', enabled=False, frozen=True, note='同上'),
-    SyncPlan('stock_market_cap', 'split', note='交易所月度统计', coverage_kind="periods"),
-    SyncPlan('etf_shares', 'long', note='上交所份额；只补最近 8 周', backfill=etf_shares),
+    SyncPlan('stock_market_cap', 'split', note='交易所月度统计'),
+    SyncPlan('etf_shares', 'long', note='SSE dated ETF shares', backfill=etf_shares),
 )

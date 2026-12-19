@@ -56,11 +56,7 @@ class FetchState(BaseState):
             last = max(hi for _, _, hi in fact.missing)
             plan_notes.append(Message(MessageLevel.INFO,
                 f"{name}: {first} - {last}, {len(fact.missing)} missing periods", self.name, key="preflight_gaps"))
-            params = {}
-            if fact.kind == "stock_daily":
-                days = tuple(sorted({hi for _, _, hi in fact.missing}))
-                params = {"missing_dates": days, "today_snapshot": end if end in days else ""}
-            requests[name] = (first, last, params, fact.missing)
+            requests[name] = (first, last, {}, fact.missing)
         options = ({"exclude_sources": tuple(facts), "respect_schedule": True,
                     "source_requests": requests} if coverage_reader else {})
         report = ctx.data.run_update(start=request["start"], end=end, **options)

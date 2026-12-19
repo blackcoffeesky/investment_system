@@ -351,3 +351,5 @@ Ops Store 使用 `ops_state.payload` 保存实际请求的 `run_id`、`mode`、`
 旧状态若没有窗口字段，从首次请求初始化。运行结束时间和状态机的告警、静音或完成状态不决定窗口推进。
 DataHub 来源全部完成才确认窗口，计划跳过及明确无新增可完成，已调用但未确认的空响应、失败和覆盖不足留待重扫。
 直接调用 DataHub 的 CLI、定向补抓、预演和历史回补不写此状态。
+
+Source-owned period capability and notices are consumed without source-specific Service branches.
