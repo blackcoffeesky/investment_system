@@ -79,7 +79,7 @@ def _weekly_gold(net: pd.Series, end: str, *, today: str | None = None) -> pd.Se
 
 DECLARATIONS = (
     provider_source('gold_cot_net_long', ('gold_cot_net_long',), cot_gold_net,
-                    dataset=series_dataset('gold_cot_net_long'), periodic=True),
+                    dataset=series_dataset('gold_cot_net_long')),
 )
 
 PLANS = (

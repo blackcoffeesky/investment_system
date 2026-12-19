@@ -30,7 +30,8 @@ EAV_TABLES: dict[str, dict[str, object]] = {
 # 老库补列（新库由 DATA_DDL 直接建好）。
 # `source` / `depends` 不在 metadata 里（派生量不落表、不进 metadata），只在 `METADATA_DROPS`；
 # 见 `METADATA_DROPS`。这里不再新增列。
-METADATA_MIGRATIONS: dict[str, str] = {}
+METADATA_MIGRATIONS: dict[str, str] = {
+    "observation_calendar": "ALTER TABLE metadata ADD COLUMN observation_calendar TEXT DEFAULT NULL",}
 
 #: 要从老库里**删掉**的 metadata 列（幂等：列不在就跳过）。
 #: SQLite 3.35+ 支持 `ALTER TABLE ... DROP COLUMN`（本机 3.53）。
@@ -60,6 +61,7 @@ CREATE TABLE IF NOT EXISTS metadata (
     kind        TEXT DEFAULT 'single',
     columns     TEXT,
     market      TEXT DEFAULT 'CN',    -- CN / US / NONE：判断"哪些日子本该有数据"
+    observation_calendar TEXT DEFAULT NULL, -- optional observed-day calendar override
     lag_days    INTEGER DEFAULT 0     -- 公布滞后天数：数据期结束后多少天才可见
     -- 派生量**不进** metadata（不落表、没有 sync_log）；依赖写在 `fin/derive.DERIVED` 的
     -- depends / depends_note 里。

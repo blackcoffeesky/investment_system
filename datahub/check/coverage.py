@@ -12,7 +12,7 @@ import pandas as pd
 
 from datahub.core.schema import REPORT_TABLES
 from datahub.core.conn import connect, connection
-from datahub.core.metadata_maintenance import FREQ_HINT
+from datahub.core.metadata_maintenance import FREQ_HINT, OBSERVATION_CALENDARS
 from datahub.registration import Registry, load_registry
 from shared.utils.trading_calendar import last_closed_trading_day, trading_days
 
@@ -478,13 +478,14 @@ class SourceCoverage:
     missing: tuple[tuple[str, str, str], ...] = ()
     unknown: str = ""
     partial: str = ""
+    expected_end: str | None = None
 
 
 def _exists(con: sqlite3.Connection, name: str) -> bool:
     return con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
 
 
-def _periods(freq: str, market: str, lag: int, low: str, now: pd.Timestamp) -> list[tuple[str, str]]:
+def _periods(freq: str, market: str, lag: int, low: str, now: pd.Timestamp, *, end: str | None = None) -> list[tuple[str, str]]:
     # Lag is in calendar days at the market, not a number of sessions.
     us = market in {"US", "NYSE", "NASDAQ"}
     local = now.tz_convert("America/New_York") if us else now
@@ -494,20 +495,22 @@ def _periods(freq: str, market: str, lag: int, low: str, now: pd.Timestamp) -> l
         if market != "NONE" and released.time() < (time(16) if us else time(15, 30)):
             day -= timedelta(days=1)
         hi = min(now.date(), day).isoformat()
+        hi = min(hi, end) if end else hi
         days = (pd.date_range(low, hi, freq="D") if market == "NONE" else
                 trading_days(low, hi, market=market, strict=True)) if low <= hi else []
         return [(d.date().isoformat(), d.date().isoformat()) for d in days]
     if freq not in {"W", "M", "Q", "Y"}:
         raise ValueError(f"未声明 {freq} 的可靠可用期")
     edge = released.tz_localize(None).to_period(freq) - 1
+    if end:
+        limit = pd.Timestamp(end).to_period(freq)
+        if limit.end_time.date().isoformat() > end:
+            limit -= 1
+        edge = min(edge, limit)
     periods = pd.period_range(pd.Timestamp(low).to_period(freq), edge, freq=freq)
     # Do not fetch a partly included first period: monthly data may be stamped at its start.
     return [(p.start_time.date().isoformat(), p.end_time.date().isoformat())
             for p in periods if p.start_time.date().isoformat() >= low]
-
-
-def remaining(con: sqlite3.Connection, periods: tuple[tuple[str, str, str], ...]) -> tuple[tuple[str, str], ...]:
-    return tuple(item for table, lo, hi in periods for item in _missing(con, table, [(lo, hi)]))
 
 
 def _missing(con: sqlite3.Connection, table: str,
@@ -523,11 +526,10 @@ def _missing(con: sqlite3.Connection, table: str,
 def coverage(path: Path, registry: Registry, *, start: str, end: str) -> dict[str, SourceCoverage]:
     """Report observed gaps inside the caller's explicit interval, without execution policy."""
     now = _as_now().tz_convert("Asia/Shanghai")
-    now = min(now, pd.Timestamp(end, tz="Asia/Shanghai") + pd.Timedelta(days=1, nanoseconds=-1))
     low = start
     results: dict[str, SourceCoverage] = {}
     configured = [(src, dataset, schedule) for src, dataset, schedule in registry.scheduled_sources()
-                  if schedule.enabled and not schedule.frozen and src.periodic]
+                  if schedule.enabled and not schedule.frozen and not schedule.freshness_from_sync]
     if not configured:
         return results
     if not path.is_file():
@@ -535,21 +537,37 @@ def coverage(path: Path, registry: Registry, *, start: str, end: str) -> dict[st
                                    for src, _, _ in configured}
     try:
         with connection(path, timeout=5.0, readonly=True) as con:
-            meta = ({str(r[0]): (str(r[1] or "D"), str(r[2] or "CN"), int(r[3] or 0))
-                     for r in con.execute("SELECT name,freq,market,lag_days FROM metadata")}
-                    if _exists(con, "metadata") else {})
+            meta = {}
+            if _exists(con, "metadata"):
+                columns = {row[1] for row in con.execute("PRAGMA table_info(metadata)")}
+                obs_column = "observation_calendar" if "observation_calendar" in columns else "NULL"
+                meta = {r[0]: tuple(r[1:]) for r in con.execute(
+                    f"SELECT name, freq, market, lag_days, kind, {obs_column} FROM metadata")}
             for source, dataset, schedule in configured:
                 try:
                     missing: list[tuple[str, str, str]] = []
+                    expected_end = None
                     for table in dataset.tables:
-                        contract = source.coverage_calendar or FREQ_HINT.get(table) or meta.get(table)
-                        if contract is None:
-                            raise ValueError(f"{table}: no frequency/release metadata")
-                        periods = _periods(*contract, low, now)
+                        stored = meta.get(table)
+                        if schedule.result in ("static", "eav", "original") or (
+                                stored and stored[3] in ("static", "eav", "original")):
+                            raise ValueError(f"{table}: not a periodic observation table")
+                        calendar = OBSERVATION_CALENDARS.get(table) or (stored[4] if stored else None)
+                        if calendar == "unknown":
+                            raise ValueError(f"{table}: observation calendar unknown")
+                        contract = FREQ_HINT.get(table) or (stored[:3] if stored else None)
+                        if not contract or contract[0] not in {"D", "W", "M", "Q", "Y"}:
+                            raise ValueError(f"{table}: no reliable periodic metadata")
+                        freq, market, lag = contract
+                        if market not in {"CN", "US", "NONE", "NYSE", "NASDAQ"}:
+                            raise ValueError(f"{table}: market calendar unknown")
+                        periods = _periods(freq, calendar or market, int(lag or 0), low, now, end=end)
+                        if periods:
+                            expected_end = max(expected_end or periods[-1][1], periods[-1][1])
                         absent = set(_missing(con, table, periods))
                         missing.extend((table, lo, hi) for lo, hi in periods if (table, hi) in absent)
                     result = SourceCoverage(tuple(sorted(missing, key=lambda p: (p[1], p[0]))),
-                                            partial=source.coverage_note)
+                                            expected_end=expected_end)
                     results[source.id] = result
                 except Exception as exc:  # Calendar failures make coverage unknown, not complete.
                     results[source.id] = SourceCoverage(unknown=f"{type(exc).__name__}: {exc}")

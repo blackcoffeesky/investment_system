@@ -353,3 +353,7 @@ DataHub 来源全部完成才确认窗口，计划跳过及明确无新增可完
 直接调用 DataHub 的 CLI、定向补抓、预演和历史回补不写此状态。
 
 Source-owned period capability and notices are consumed without source-specific Service branches.
+
+### Fetch 前的查漏状态
+
+网页状态表先显示「查漏」，再显示 Fetch，最后仍由原 Validate 校验。查漏只读业务数据、不等待确认；Service 默认看最近三个自然月。确认有缺口时，抓取范围从最早缺期开始，到当次已发布的最后应到期为止，不超过运行日。确认无缺的周期源跳过；不确定的周期、快照及事件源维持原更新规则。抓取端只接收起止日期，不接收精确缺期。查漏中断在下次运行重建，不自动确认已有的 Fetch 或 Validate 告警。

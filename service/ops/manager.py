@@ -47,6 +47,7 @@ class Manager:
         self.run_id: str = ""
         self._snap: dict[str, dict] = {}
         
+        self._gap_facts = None
         self._refresh()      # 构造只读快照，不写库
 
     # ---------------- 快照
@@ -68,6 +69,10 @@ class Manager:
         """
         for name, row in self.store.load_all().items():
             if row["status"] != StateStatus.RUNNING.value:
+                continue
+            st = self.states.get(name)
+            if st is not None and st.replayable:
+                self.store.set_status(name, StateStatus.PENDING.value)
                 continue
             msg = Message(
                 MessageLevel.ERROR,
@@ -122,6 +127,7 @@ class Manager:
         return len(gone)
 
     def run(self, only: list[str] | None = None, *, resume_after: str | None = None) -> dict:
+        self._gap_facts = None
         self.recover()
         self.purge_orphan_messages()       # 上次崩溃遗留的 running 先折算成 blocked
         self.run_id = f"r-{uuid.uuid4().hex[:10]}"
@@ -149,7 +155,7 @@ class Manager:
                 # 网页确认后的这一次续跑不再执行刚跳过的状态；独立的下一轮照常检查。
                 results[name] = {"status": "skipped"}
                 continue
-            if cur == StateStatus.DONE.value:
+            if cur == StateStatus.DONE.value and not st.replayable:
                 results[name] = {"status": "already_done"}
                 continue
             if cur in (StateStatus.BLOCKED.value, StateStatus.WAITING_ACK.value):
@@ -182,10 +188,11 @@ class Manager:
         self._set(name, StateStatus.RUNNING.value)
 
         ctx = Context(services=self.services, logger=self.log, state_name=name,
-                      store=self.store, run_id=self.run_id, regular_fetch=regular_fetch)
+                      store=self.store, run_id=self.run_id, regular_fetch=regular_fetch, gap_facts=self._gap_facts)
         try:
             st.start(ctx)
             result = st.run(ctx)
+            self._gap_facts = ctx.gap_facts
         except Exception as e:  # noqa: BLE001
             self.log.exception("状态 %s 抛异常", name)
             result = StateResult.error(f"{type(e).__name__}: {e}", name)
@@ -382,9 +389,15 @@ class Manager:
     def all_settled(self) -> bool:
         """所有状态都 done / snoozed —— 界面此时显示"重跑"。"""
         self._refresh()
-        return all(self._snap.get(n, {}).get("status")
-                   in (StateStatus.DONE.value, StateStatus.SNOOZED.value)
+        return all((n not in self._snap and self.states[n].replayable)
+                   or self._snap.get(n, {}).get("status")
+                      in (StateStatus.DONE.value, StateStatus.SNOOZED.value)
                    for n in self.order)
+
+    def has_interrupted_write(self) -> bool:
+        self._refresh()
+        return any(row["state"] == "running" and not self.states[name].replayable
+                   for name, row in self.status().items())
 
     def has_unacked(self) -> bool:
         self._refresh()

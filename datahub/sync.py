@@ -213,7 +213,7 @@ def run(start: str | None = None, end: str | None = None,
         param_override: dict[str, Any] | None = None,
         today: str | None = None, *, registry: Registry | None = None,
         exclude_sources: tuple[str, ...] = (), respect_schedule: bool = True,
-        source_requests: dict[str, tuple[str, str, dict[str, Any], tuple[tuple[str, str, str], ...]]] | None = None) -> pd.DataFrame:
+        source_requests: dict[str, tuple[str, str, dict[str, Any]]] | None = None) -> pd.DataFrame:
     """跑一轮更新。
 
     `today`：可指定"今天是哪天"（默认现在）。**测试必须传**，否则结论随真实日期漂。
@@ -253,12 +253,8 @@ def run(start: str | None = None, end: str | None = None,
     by_source = {s.id: d.tables for s, d, _ in picked}
     if requested.keys() - by_source.keys():
         raise ValueError(f"Unknown or inactive sources: {sorted(requested.keys() - by_source.keys())}")
-    for key, (lo, hi, _, periods) in requested.items():
+    for lo, hi, _ in requested.values():
         request_window(lo, hi)
-        for table, first, last in periods:
-            request_window(first, last)
-            if table not in by_source[key] or not lo <= first <= last <= hi:
-                raise ValueError("Required periods must belong to the requested source and date range")
     path = active_registry.targets[BUSINESS_TARGET]
     with bind_database(path):
         con = None if dry_run else (connect() if registry is None else connect(path))
@@ -283,7 +279,7 @@ def run(start: str | None = None, end: str | None = None,
         triggered: list[str] = list(tables)
         why = ""
         request = requested.get(source.id)
-        req_start, req_end, req_params, req_periods = request or (start, end, {}, ())
+        req_start, req_end, req_params = request or (start, end, {})
         if con is not None and not request and respect_schedule and not force:
             due, triggered, why = _source_due(con, schedule, tables, today)
             if not due:
@@ -303,8 +299,6 @@ def run(start: str | None = None, end: str | None = None,
             from datahub.sources.retry import call_with_retry
 
             _params = {**source.params, **(param_override or {}), **req_params}
-            if source.accepts_periods and req_periods:
-                _params["periods"] = req_periods
             _params.pop("dry_run", None)
             if source.accepts_dry_run:
                 _params["dry_run"] = dry_run
@@ -357,9 +351,6 @@ def run(start: str | None = None, end: str | None = None,
                                     "_called": True, **notices})
                 else:
                     msg = "本次返回空，原因未确认（下次仍会尝试）"
-                    if req_periods:
-                        notices["warnings"] = list(notices.get("warnings", [])) + [
-                            f"{table_group} {msg}，未补齐 {len(req_periods)} 个表期"]
                     print(f"  {tables[0]:22s} 跳过  {msg}  {source.fetch.__name__}")
                     results.append({"table": table_group, "status": "跳过", "rows": 0, "msg": msg,
                                     "tables": tables, "triggered_by": triggered,
@@ -384,16 +375,8 @@ def run(start: str | None = None, end: str | None = None,
                 raise exc.__cause__ or exc
             committed.update(execution.committed)
             stage = "sync"
-            unfilled: tuple[tuple[str, str], ...] = ()
-            if req_periods:
-                from datahub.check.coverage import remaining
-
-                unfilled = remaining(con, req_periods)
-                if unfilled:
-                    notices["warnings"] = list(notices.get("warnings", [])) + [
-                        f"{table_group} 补抓后仍有 {len(unfilled)} 个表期缺口（{unfilled[0][1]} 起）"]
             for table in tables:
-                if not response_complete or any(name == table for name, _ in unfilled):
+                if not response_complete:
                     continue
                 if schedule.freshness_from_sync:
                     _mark_synced(con, table, commit=False,
@@ -418,7 +401,7 @@ def run(start: str | None = None, end: str | None = None,
                             "committed": committed, "msg": msg, "tables": tables,
                             "triggered_by": triggered, "partial": partial, "_called": True,
                             **notices,
-                            "window_complete": response_complete and not partial and not unfilled and execution.parsed_rows > 0})
+                            "window_complete": response_complete and not partial and execution.parsed_rows > 0})
         except Exception as e:  # noqa: BLE001
             from datahub.sources.retry import classify_error
 

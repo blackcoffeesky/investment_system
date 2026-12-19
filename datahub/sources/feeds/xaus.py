@@ -24,7 +24,7 @@ def xaus_gold(start: str, end: str, table: str = "", **_) -> pd.Series:
 
 DECLARATIONS = (
     provider_source('xau_usd', ('xau_usd',), xaus_gold,
-                    dataset=series_dataset('xau_usd'), periodic=True),
+                    dataset=series_dataset('xau_usd')),
 )
 
 PLANS = (

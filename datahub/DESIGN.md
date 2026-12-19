@@ -173,7 +173,7 @@ pipeline 接受路径或空闲连接，拒绝接管调用方尚未结束的事�
 2. Date-aware providers honor supplied bounds. Only source contracts such as a fixed
    CPI training warmup, ETF batch reach, or a current-only snapshot differ; fixed
    warmup input does not enlarge returned statistical rows. Service selects requested
-   periods before fetch. A new uninitialized database should be bootstrapped explicitly.
+   ranges before fetch. A new uninitialized database should be bootstrapped explicitly.
 3. **入库范围**取决于来源实际交付并通过校验的行。`start`、`end` 仍传给来源，由来源决定如何使用；
    日更执行器不截掉请求窗之前或之后的有效记录。请求窗口不是历史可见性保证：回测与历史研究应按
    决策时点和信息实际可用时间约束输入，不能只看观测日期或本地库中是否有记录。
@@ -393,7 +393,7 @@ DataHub 管理文件身份、出处和可用性。页文本、解析版本和内
 
 ### 自动抓取前的只读查漏
 
-`DataPort.source_coverage` 按同步计划显式声明的 `Source.periodic` requires explicit caller bounds; the Service defaults to three calendar months.
+`DataPort.source_coverage` 在调用方区间内按权威 metadata 和可确认的观测日历返回缺期及最后应到期。可选 `observation_calendar` 仅补充实际观测日历；未知不等于完整。抓取只接收起止日期，不接收缺期明细。
 窗口起始不受库中第一行或上次成功抓取时间影响。日频以严格交易日历、本地收盘及
 发布滞后为界，周/月/季/年只查窗口内完整、已应发布的整个统计期；日历或数据契约
 不可信时标记未知，不猜有数或无数。当前开通的来源包括 A 股三项指数、沪金与持仓、
@@ -488,7 +488,7 @@ DataHub 管理文件身份、出处和可用性。页文本、解析版本和内
 
 
 ### Explicit ETF observations
-The SSE adapter takes the requested date interval or supplied exact periods. The
+The SSE adapter takes the requested date interval. The
 same-day per-ETF release cutoff is unverified, so automatic coverage uses a conservative next-calendar-day lag. Manual explicit dates remain available.
 The old eight-week optimization is retired; run-wide window or budget belongs to
 Service. It queries actual SSE sessions, validates the dated exchange response,

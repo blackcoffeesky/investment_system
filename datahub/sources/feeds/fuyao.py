@@ -298,30 +298,20 @@ STOCK_DAILY_DATASET = Dataset(
 )
 
 
-def stock_daily_sync(*, start: str, end: str, periods: tuple[tuple[str, str, str], ...] = (), **_ignored) -> pd.DataFrame:
-    """Fetch the requested stock window; exact dates are an optional selection."""
+def stock_daily_sync(*, start: str, end: str, **_ignored) -> pd.DataFrame:
+    """Fetch the requested stock window."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
     today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
-    missing_dates = tuple(hi for _, _, hi in periods) or None
-    today_snapshot = today if (missing_dates is None or today in missing_dates) and start <= today <= end else ""
-    if missing_dates is None:
-        # Today-only follows the source's current snapshot/publication guard.
-        today_snapshot = today if start <= today <= end else ""
-        hi = min(end, str((pd.Timestamp(today) - pd.Timedelta(days=1)).date()))
-        bounds = (start, hi) if start <= hi else None
-    else:
-        history = [d for d in missing_dates if start <= d <= end and d != today_snapshot]
-        bounds = (min(history), max(history)) if history else None
+    today_snapshot = today if start <= today <= end else ""
+    hi = min(end, str((pd.Timestamp(today) - pd.Timedelta(days=1)).date()))
+    bounds = (start, hi) if start <= hi else None
     frames = []
     if bounds:
         frame = stock_daily_backfill(start=bounds[0], end=bounds[1], strict=True)
         if not frame.empty:
-            keep = frame["date"].between(*bounds)
-            if missing_dates is not None:
-                keep &= frame["date"].isin(history)
-            frames.append(frame[keep])
+            frames.append(frame[frame["date"].between(*bounds)])
     if start <= today_snapshot <= end and today_snapshot == today:
         frame = stock_daily_delta()
         if not frame.empty:
@@ -557,11 +547,10 @@ FINANCES_DATASET = Dataset(
 )
 
 
-STOCK_COVERAGE_NOTE = "Existing sessions do not establish listing/suspension-adjusted symbol coverage."
 
 DECLARATIONS = (
     provider_source('stock_daily', ('stock_daily',), stock_daily_sync,
-                    dataset=STOCK_DAILY_DATASET, periodic=True, accepts_periods=True, coverage_note=STOCK_COVERAGE_NOTE),
+                    dataset=STOCK_DAILY_DATASET),
     provider_source('adj_factor', ('adj_factor',), adj_factor_delta,
                     dataset=ADJ_FACTOR_DATASET),
     provider_source('finances', ('finances',), finances_delta,

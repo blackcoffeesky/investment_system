@@ -201,7 +201,7 @@ def _start_run(mode: str) -> bool:
         if mode == "scheduled":
             # Screen while holding the same lock as manual run, confirm, and resume.
             mgr = _manager()
-            if mgr.has_unacked() or any(row["state"] == "running" for row in mgr.status().values()):
+            if mgr.has_unacked() or mgr.has_interrupted_write():
                 return False
         threading.Thread(target=_run_job, args=(mode,), daemon=True).start()
         handed_off = True

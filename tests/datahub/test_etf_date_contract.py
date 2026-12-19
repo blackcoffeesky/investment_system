@@ -16,8 +16,7 @@ def test_etf_fetch_uses_exact_sse_sessions_and_scope():
     api = Mock()
     api.fund_etf_scale_sse.side_effect = lambda date: _frame(pd.Timestamp(date))
     with patch.object(akshare, "_ak", return_value=api):
-        result = akshare.etf_shares("2024-05-01", "2024-05-08",
-                                   periods=(("etf_shares", "2024-05-06", "2024-05-06"),))
+        result = akshare.etf_shares("2024-05-01", "2024-05-06")
     assert isinstance(result, FetchResult)
     api.fund_etf_scale_sse.assert_called_once_with(date="20240506")
     assert result.data["code"].tolist() == ["sh510050"]
@@ -89,4 +88,16 @@ def test_etf_automatic_coverage_excludes_current_day_at_21():
         reg = replace(base, plans={"etf_shares": base.plans["etf_shares"]})
         with patch.object(coverage, "_as_now", return_value=pd.Timestamp("2024-05-07 21:00", tz="Asia/Shanghai")):
             fact = coverage.coverage(db, reg, start="2024-05-06", end="2024-05-07")["etf_shares"]
+        from service.ops.states.data import FetchState
+        from service.ops.context import Context, ServiceBag
+        from types import SimpleNamespace
+
+        port = Mock()
+        port.run_update.return_value = SimpleNamespace(success=True, details=[], summary=lambda: "ok")
+        ctx = Context(services=ServiceBag({"datahub": port}),
+                      gap_facts=("2024-05-07", {"etf_shares": fact}))
+        FetchState().run(ctx)
+        assert port.run_update.call_args.kwargs["source_requests"] == {
+            "etf_shares": ("2024-05-06", "2024-05-06", {})}
+        assert fact.expected_end == "2024-05-06"
         assert fact.missing == (("etf_shares", "2024-05-06", "2024-05-06"),)

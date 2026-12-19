@@ -65,6 +65,7 @@ class Context:
     store: Any = None
     run_id: str = ""
     regular_fetch: bool = True
+    gap_facts: tuple[str, dict[str, Any]] | None = None
 
     def __post_init__(self) -> None:
         if self.logger is None:

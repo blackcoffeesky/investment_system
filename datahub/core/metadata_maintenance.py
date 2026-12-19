@@ -11,6 +11,7 @@ INFRA_TABLES = ("metadata", "missing", "sync_log", "sqlite_sequence")
 
 # 自动建表时的元信息提示（不写的话会按日频猜测，过期判断会误报）
 FREQ_HINT = {
+    "etf_shares": ("D", "CN", 1),  # SSE: conservative next-day automated publication grace.
     "stock_daily": ("D", "CN", 0),
     "stock_consensus": ("SPARSE", "NONE", 1),  # Health uses complete-fetch sync time.
     "retail_sales_mom": ("M", "NONE", 15),
@@ -38,13 +39,17 @@ FREQ_HINT = {
 }
 
 
+# Publication series whose observation calendar cannot be inferred from market/lag.
+OBSERVATION_CALENDARS = dict.fromkeys(("usdcny", "usd_index", "fed_rate", "real_yield_10y"), "unknown")
+
+
 MONEY_TABLES = ("m1_yoy", "m2_yoy", "m1_level", "m2_level")
 
 
 def sync_period_metadata(con: sqlite3.Connection) -> None:
     """把已有表的频率、市场和发布宽限对齐到 FREQ_HINT，不扫描业务行。"""
     columns = {row[1] for row in con.execute("PRAGMA table_info(metadata)")}
-    if not {"market", "lag_days"}.issubset(columns):
+    if not {"market", "lag_days", "observation_calendar"}.issubset(columns):
         migrate_metadata(con, commit=False)
     current = {row[0]: tuple(row[1:]) for row in con.execute(
         "SELECT name, freq, market, lag_days FROM metadata")}
@@ -53,6 +58,12 @@ def sync_period_metadata(con: sqlite3.Connection) -> None:
                if name in current and current[name] != (freq, market, lag)]
     if changes:
         con.executemany("UPDATE metadata SET freq=?, market=?, lag_days=? WHERE name=?", changes)
+
+    calendars = dict(con.execute("SELECT name, observation_calendar FROM metadata"))
+    changes = [(calendar, name) for name, calendar in OBSERVATION_CALENDARS.items()
+               if name in calendars and calendars[name] != calendar]
+    if changes:
+        con.executemany("UPDATE metadata SET observation_calendar=? WHERE name=?", changes)
 
 
 def ensure_metadata(con: sqlite3.Connection, *, commit: bool = True) -> int:
@@ -75,8 +86,6 @@ def ensure_metadata(con: sqlite3.Connection, *, commit: bool = True) -> int:
     # 登记为 EAV 的表：老库可能已被猜成 multi → 就地纠正（幂等）
     for name in EAV_TABLES:
         con.execute("UPDATE metadata SET kind='eav' WHERE name=? AND kind!='eav'", (name,))
-
-    sync_period_metadata(con)
 
     n = 0
     for name in names:
@@ -105,6 +114,7 @@ def ensure_metadata(con: sqlite3.Connection, *, commit: bool = True) -> int:
             (name, name, freq, "", "", "", 0, "自动创建", kind,
              ",".join(c for c in cols if c != "date"), market, lag))
         n += 1
+    sync_period_metadata(con)
     update_report_metadata(con)
     if commit:
         con.commit()

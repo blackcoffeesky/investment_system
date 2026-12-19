@@ -283,7 +283,7 @@ class DataPort:
                    param_override: dict[str, Any] | None = None,
                    exclude_sources: tuple[str, ...] = (),
                    respect_schedule: bool = False,
-                   source_requests: dict[str, tuple[str, str, dict[str, Any], tuple[tuple[str, str, str], ...]]] | None = None) -> UpdateReport:
+                   source_requests: dict[str, tuple[str, str, dict[str, Any]]] | None = None) -> UpdateReport:
         from datahub import DB_PATH
         from datahub.registration import BUSINESS_TARGET, load_registry
         from datahub.sync import run

@@ -26,6 +26,32 @@ def _business_date() -> str:
 
 
 # ---------------------------------------------------------------- 状态
+class GapCheckState(BaseState):
+    name = "gap_check"
+    label = "查漏"
+    replayable = True
+
+    def start(self, ctx) -> None:
+        pass
+
+    def end(self, ctx) -> None:
+        pass
+
+    def run(self, ctx) -> StateResult:
+        end = _business_date()
+        ctx.gap_facts = (end, {})
+        reader = getattr(ctx.data, "source_coverage", None)
+        if not ctx.regular_fetch or reader is None:
+            return StateResult.ok("未执行周期查漏", self.name)
+        try:
+            start = history_start(date.fromisoformat(end)).isoformat()
+            ctx.gap_facts = (end, reader(start=start, end=end))
+        except Exception:
+            ctx.logger.exception("[gap_check] coverage unavailable")
+            return StateResult.ok("历史覆盖暂不可确认，继续抓取", self.name)
+        return StateResult.ok("查漏完成", self.name)
+
+
 class FetchState(BaseState):
     name = "fetch"
     prefix: tuple[str, ...] = ()
@@ -36,38 +62,32 @@ class FetchState(BaseState):
         ctx.logger.info("[fetch] 开始拉取全部启用源")
 
     def run(self, ctx) -> StateResult:
-        end = _business_date()
+        end, facts = ctx.gap_facts or (_business_date(), {})
         request = {"run_id": ctx.run_id, "mode": "regular" if ctx.regular_fetch else "directed",
                    "start": end, "end": end}
         if ctx.store is not None:
             request = ctx.store.record_fetch(request, None)
-        plan_notes = []
-        coverage_reader = getattr(ctx.data, "source_coverage", None)
-        start = history_start(date.fromisoformat(end)).isoformat()
-        facts = coverage_reader(start=start, end=end) if ctx.regular_fetch and coverage_reader else {}
         requests = {}
+        known = {name for name, fact in facts.items() if not fact.unknown}
         for name, fact in facts.items():
             if fact.unknown or fact.partial:
-                plan_notes.append(Message(MessageLevel.INFO,
-                    f"{name}: {fact.unknown or fact.partial}", self.name, key="preflight_gaps"))
+                ctx.logger.info("[gap_check] %s: %s", name, fact.unknown or fact.partial)
             if fact.unknown or not fact.missing:
                 continue
             first = min(lo for _, lo, _ in fact.missing)
-            last = max(hi for _, _, hi in fact.missing)
-            plan_notes.append(Message(MessageLevel.INFO,
-                f"{name}: {first} - {last}, {len(fact.missing)} missing periods", self.name, key="preflight_gaps"))
-            requests[name] = (first, last, {}, fact.missing)
-        options = ({"exclude_sources": tuple(facts), "respect_schedule": True,
-                    "source_requests": requests} if coverage_reader else {})
+            last = min(end, fact.expected_end or max(hi for _, _, hi in fact.missing))
+            ctx.logger.info("[gap_check] %s: %s - %s, %s missing periods",
+                            name, first, last, len(fact.missing))
+            requests[name] = (first, last, {})
+        options = ({"exclude_sources": tuple(known), "respect_schedule": True,
+                    "source_requests": requests} if callable(getattr(ctx.data, "source_coverage", None)) else {})
         report = ctx.data.run_update(start=request["start"], end=end, **options)
         if ctx.store is not None:
-            legacy = [row for row in report.details if row.get("source_id") not in facts]
+            legacy = [row for row in report.details if row.get("source_id") not in known]
             complete = (bool(legacy) and all(row.get("window_complete") is True for row in legacy)
-                        if facts else report.window_complete)
+                        if known else report.window_complete)
             ctx.store.record_fetch(request, complete)
-        result = self._report(ctx, report)
-        result.messages[:0] = plan_notes
-        return result
+        return self._report(ctx, report)
 
     def _report(self, ctx, report) -> StateResult:
         warnings = [message for detail in report.details

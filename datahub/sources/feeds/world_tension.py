@@ -37,7 +37,7 @@ def world_tension(start: str, end: str, index: str = "world_tension", table: str
 
 DECLARATIONS = (
     provider_source('world_tension', ('world_tension',), world_tension,
-                    dataset=series_dataset('world_tension'), periodic=True),
+                    dataset=series_dataset('world_tension')),
 )
 
 PLANS = (

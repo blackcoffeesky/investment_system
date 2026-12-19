@@ -13,7 +13,7 @@ from datahub.check import coverage as backfill
 from datahub.port import DataPort
 from service.ops.context import ServiceBag
 from service.ops.manager import Manager
-from service.ops.states.data import FetchState
+from service.ops.states.data import FetchState, GapCheckState
 
 
 def test_stock_gap_scope_ignores_fetch_cursor_and_never_confirms_partial_response():
@@ -31,17 +31,17 @@ def test_stock_gap_scope_ignores_fetch_cursor_and_never_confirms_partial_respons
         use_full = False
         requests = []
 
-        def fetch(*, start, end, table, periods, **kw):
-            missing_dates = tuple(hi for _, _, hi in periods)
-            requests.append((start, end, missing_dates, dates[-1] if dates[-1] in missing_dates else ""))
-            received = list(missing_dates) if use_full else [dates[0], dates[-1]]
+        def fetch(*, start, end, table, **kw):
+            assert "periods" not in kw
+            requests.append((start, end))
+            received = [d for d in dates if start <= d <= end] if use_full else [dates[0], dates[-1]]
             return pd.DataFrame({"code": ["sh600000"] * len(received), "date": received,
                                  "close": [12.0] * len(received)})
 
         fixture = replace(registry, sources={expected.id: replace(expected, fetch=fetch)},
                           plans={expected.id: registry.plans[expected.id]})
         port = DataPort(db)
-        manager = Manager([FetchState()], ServiceBag({"datahub": port}), db_path=root / "ops.sqlite")
+        manager = Manager([GapCheckState(), FetchState()], ServiceBag({"datahub": port}), db_path=root / "ops.sqlite")
         old = manager.store.record_fetch({"run_id": "old", "mode": "regular",
                                           "start": "2026-12-29", "end": "2026-12-29"}, None)
         manager.store.record_fetch(old, True)
@@ -63,15 +63,13 @@ def test_stock_gap_scope_ignores_fetch_cursor_and_never_confirms_partial_respons
             plan = port.source_coverage(start=dates[0], end=dates[-1])
             assert db.read_bytes() == before
             scope = plan["stock_daily"]
-            assert bool(scope.partial) and not scope.unknown
+            assert not scope.unknown
             assert scope.missing == tuple(("stock_daily", d, d) for d in (dates[0], dates[3], dates[4]))
-            assert execute()["status"] == "warned"
-            assert requests[-1] == (dates[0], dates[4], (dates[0], dates[3], dates[4]), dates[4])
-            with closing(sqlite3.connect(db)) as con:
-                assert con.execute("SELECT 1 FROM sync_log WHERE name='stock_daily'").fetchone() is None
+            assert execute()["status"] == "done"
+            assert requests[-1] == (dates[0], dates[4])
             use_full = True
             assert execute()["status"] == "done"
-            assert requests[-1] == (dates[3], dates[3], (dates[3],), "")
+            assert requests[-1] == (dates[3], dates[4])
             assert execute()["status"] == "done"
             assert len(requests) == 2  # Completeness is rechecked from SQLite, not the last cursor.
 
@@ -126,9 +124,8 @@ def test_invalid_explicit_requests_do_not_create_sqlite():
         db = Path(directory) / "never.sqlite"
         port = DataPort(db)
         for requests in (
-            {"bad_source": ("2026-10-01", "2026-10-31", {}, ())},
-            {"retail_sales_mom": ("2026-10-01", "2026-10-31", {},
-                                  (("retail_sales_mom", "2026-09-01", "2026-09-30"),))},
+            {"bad_source": ("2026-10-01", "2026-10-31", {})},
+            {"retail_sales_mom": ("2026-10-31", "2026-10-01", {})},
         ):
             try:
                 with patch("datahub.sources.retry.call_with_retry", side_effect=AssertionError("unexpected network")):

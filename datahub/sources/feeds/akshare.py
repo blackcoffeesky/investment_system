@@ -195,7 +195,6 @@ def stock_market_cap(start: str, end: str, table: str = "", **_) -> pd.DataFrame
 
 
 # Same-day per-ETF release is not established; wait until the next day for auto repair.
-ETF_COVERAGE_NOTE = "SSE session coverage only; individual ETF membership is not certified."
 
 
 def _fetch_etf_day(day: str, tries: int = 4) -> list[dict]:
@@ -225,14 +224,11 @@ def _fetch_etf_day(day: str, tries: int = 4) -> list[dict]:
 
 
 def etf_shares(start: str, end: str, workers: int = 6, table: str = "etf_shares",
-               periods: tuple[tuple[str, str, str], ...] = (), on_chunk=None, **_) -> FetchResult | pd.DataFrame:
+               on_chunk=None, **_) -> FetchResult | pd.DataFrame:
     """SSE single-day observations; date/batch policy is supplied by the caller."""
     from shared.utils.trading_calendar import trading_days
 
     days = [d.date().isoformat() for d in trading_days(start, end, market="CN", strict=True)]
-    if periods:
-        requested = {hi for _, _, hi in periods}
-        days = [day for day in days if day in requested]
 
     def work(day: str) -> tuple[list[dict], str]:
         try:
@@ -503,37 +499,37 @@ DECLARATIONS = (
     provider_source('shares_history', ('shares_history',), share_change,
                     dataset=SHARES_HISTORY_DATASET),
     provider_source('csi_all', ('csi_all',), index_tx,
-                    params={'symbol': 'sh000985'}, dataset=CSI_ALL_DATASET, periodic=True),
+                    params={'symbol': 'sh000985'}, dataset=CSI_ALL_DATASET),
     provider_source('csi300', ('csi300',), index_sina,
-                    params={'symbol': 'sh000300'}, dataset=series_dataset('csi300'), periodic=True),
+                    params={'symbol': 'sh000300'}, dataset=series_dataset('csi300')),
     provider_source('csi1000', ('csi1000',), index_sina,
-                    params={'symbol': 'sh000852'}, dataset=series_dataset('csi1000'), periodic=True),
+                    params={'symbol': 'sh000852'}, dataset=series_dataset('csi1000')),
     provider_source('gold_cny', ('gold_cny',), fut_daily,
-                    params={'symbol': 'AU0'}, dataset=GOLD_CNY_DATASET, periodic=True),
+                    params={'symbol': 'AU0'}, dataset=GOLD_CNY_DATASET),
     provider_source('gold_open_interest', ('gold_open_interest',), fut_hold,
-                    params={'symbol': 'AU0'}, dataset=series_dataset('gold_open_interest'), periodic=True),
+                    params={'symbol': 'AU0'}, dataset=series_dataset('gold_open_interest')),
     provider_source('margin_balance', ('margin_balance',), margin_total,
-                    dataset=series_dataset('margin_balance'), periodic=True),
+                    dataset=series_dataset('margin_balance')),
     provider_source('cpi_yoy', ('cpi_yoy',), cn_cpi,
-                    dataset=series_dataset('cpi_yoy'), periodic=True),
+                    dataset=series_dataset('cpi_yoy')),
     provider_source('ppi_yoy', ('ppi_yoy',), cn_ppi,
-                    dataset=series_dataset('ppi_yoy'), periodic=True),
+                    dataset=series_dataset('ppi_yoy')),
     provider_source('pmi', ('pmi',), cn_pmi,
-                    dataset=series_dataset('pmi'), periodic=True),
+                    dataset=series_dataset('pmi')),
     provider_source('cn_money', MONEY_TABLES, cn_money,
-                    dataset=MONEY_DATASET, periodic=True),
+                    dataset=MONEY_DATASET),
     provider_source('retail_sales', ('retail_sales',), cn_retail,
-                    dataset=series_dataset('retail_sales'), periodic=True),
+                    dataset=series_dataset('retail_sales')),
     provider_source('retail_sales_mom', ('retail_sales_mom',), cn_retail_mom,
-                    dataset=series_dataset('retail_sales_mom'), periodic=True),
+                    dataset=series_dataset('retail_sales_mom')),
     provider_source('industrial_yoy', ('industrial_yoy',), cn_industrial,
                     dataset=series_dataset('industrial_yoy')),
     provider_source('exports_yoy', ('exports_yoy',), cn_exports,
                     dataset=series_dataset('exports_yoy')),
     provider_source('stock_market_cap', MARKET_CAP_TABLES, stock_market_cap,
-                    dataset=STOCK_MARKET_CAP_DATASET, periodic=True),
+                    dataset=STOCK_MARKET_CAP_DATASET),
     provider_source('etf_shares', ('etf_shares',), etf_shares,
-                    dataset=ETF_SHARES_DATASET, periodic=True, accepts_periods=True, coverage_note=ETF_COVERAGE_NOTE, coverage_calendar=("D", "CN", 1)),
+                    dataset=ETF_SHARES_DATASET),
 )
 
 PLANS = (

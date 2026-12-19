@@ -20,6 +20,7 @@ class BaseState(ABC):
     label: str = ""                     # 展示名
     # 用户点"跳过"时的默认静音方式：once / days:N / period_change
     # 按状态声明，不设全局默认——不同状态的"再提醒一次"含义不同
+    replayable: bool = False  # Read-only state whose in-memory output can be rebuilt.
     default_snooze: str = "days:7"
 
     @abstractmethod

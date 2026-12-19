@@ -108,7 +108,7 @@ USDCNY_DATASET = Dataset(
 
 DECLARATIONS = (
     provider_source('vix', ('vix',), fred,
-                    params={'series_id': 'VIXCLS'}, dataset=VIX_DATASET, periodic=True),
+                    params={'series_id': 'VIXCLS'}, dataset=VIX_DATASET),
     provider_source('usdcny', ('usdcny',), fred,
                     params={'series_id': 'DEXCHUS'}, dataset=USDCNY_DATASET),
     provider_source('usd_index', ('usd_index',), fred,
@@ -120,7 +120,7 @@ DECLARATIONS = (
     provider_source('geopolitic_risk', ('geopolitic_risk',), fred,
                     params={'series_id': 'GPRC'}, dataset=series_dataset('geopolitic_risk')),
     provider_source('gold_cpi_surprise', ('gold_cpi_surprise',), us_cpi_surprise,
-                    dataset=series_dataset('gold_cpi_surprise'), periodic=True),
+                    dataset=series_dataset('gold_cpi_surprise')),
 )
 
 PLANS = (

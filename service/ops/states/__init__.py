@@ -9,10 +9,11 @@ from __future__ import annotations
 
 from service.ops.states.base_state import BaseState
 from service.ops.states.causal import GenerateCardsState, GenerateMacroState
-from service.ops.states.data import FetchState, ValidateState
+from service.ops.states.data import FetchState, GapCheckState, ValidateState
 
 
 STATES: list[BaseState] = [
+    GapCheckState(),
     FetchState(),
     ValidateState(),
     GenerateCardsState(),

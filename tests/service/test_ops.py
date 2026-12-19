@@ -429,6 +429,9 @@ def test_ops_page_renders_with_grouped_messages():
             blocking_msg_id="m-grp0")
         r = TestClient(app_mod.app).get("/ops")
         assert r.status_code == 200, r.status_code
+        assert r.text.index("<code>gap_check</code>") < r.text.index("<code>fetch</code>")
+        assert r.text.index("<code>fetch</code>") < r.text.index("<code>validate</code>")
+        assert "查漏" in r.text
         assert r.text.count("仅确认此条") == 3
         assert r.text.count("跳过此状态全部警告") == 1
         assert 'name="scope" value="state"' in r.text
@@ -639,3 +642,59 @@ def test_validate_only_blocks_actionable_recent_dates_and_keys_each_table():
     assert len(warnings) == 1
     assert warnings[0]["key"] == "gap:due" and warnings[0]["period"] == "2026-12-13"
     assert "2026-12-20" not in warnings[0]["text"]
+
+
+def test_legacy_settled_and_interrupted_read_only_state():
+    from service.ops.states import STATES
+
+    m = Manager(STATES, services=ServiceBag(), db_path=_tmp())
+    for state in STATES[1:]:
+        m.store.set_status(state.name, "done")
+    assert m.all_settled() and not m.has_unacked()
+    m.store.set_status("gap_check", "running")
+    assert not m.has_interrupted_write()
+    m.recover()
+    assert m.status()["gap_check"]["state"] == "pending"
+    assert not m.has_unacked()
+    m.store.set_status("fetch", "running")
+    assert m.has_interrupted_write()
+
+
+def test_web_run_runs_gap_check_before_fetch_and_does_not_wait_for_ack():
+    from unittest.mock import Mock, patch
+    from fastapi.testclient import TestClient
+    from service.ops.states import STATES
+    from types import SimpleNamespace
+    import service.app as web
+
+    calls = []
+    port = Mock()
+    def fail_read(**_):
+        calls.append("coverage")
+        raise RuntimeError("fixture")
+    def fetch(**_):
+        calls.append("fetch")
+        return SimpleNamespace(success=True, details=[], window_complete=True, summary=lambda: "ok")
+    port.source_coverage.side_effect = fail_read
+    port.run_update.side_effect = fetch
+    port.data_health.return_value = []
+    port.check.return_value = None
+    manager = Manager(STATES, services=ServiceBag({"datahub": port}), db_path=_tmp())
+    # Fixture isolates the state-machine entry from unrelated portfolio computation.
+    for state in STATES[3:]:
+        manager.store.set_status(state.name, "done")
+    class InlineThread:
+        def __init__(self, target, args, daemon):
+            self.target, self.args = target, args
+        def start(self):
+            self.target(*self.args)
+    with (patch.object(web, "_manager", return_value=manager),
+          patch.object(web, "threading", type("Inline", (), {"Thread": InlineThread})),
+          TestClient(web.app, follow_redirects=False) as client):
+        assert client.post("/task/run", data={"mode": "run"}).status_code == 303
+        page = client.get("/ops")
+        assert page.status_code == 200
+        assert page.text.index("<code>gap_check</code>") < page.text.index("<code>fetch</code>")
+    assert calls == ["coverage", "fetch"]
+    assert [row["state"] for row in manager.status().values()] == ["done"] * 5
+    assert not manager.has_unacked()

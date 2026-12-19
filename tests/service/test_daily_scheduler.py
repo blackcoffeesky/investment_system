@@ -24,7 +24,7 @@ def test_watchdog_uses_elapsed_24h_and_clamped_calendar_months():
 def test_scheduled_admission_never_runs_when_web_lock_or_ack_pending():
     app = importlib.import_module("service.app")
     mgr = Mock()
-    mgr.status.return_value = {"fetch": {"state": "done"}}
+    mgr.has_interrupted_write.return_value = False
     thread = Mock()
     with (patch.object(app, "_manager", return_value=mgr),
           patch.object(app.threading, "Thread", return_value=thread)):
