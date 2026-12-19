@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from datahub.sources.base import _clip, history_start
+from datahub.sources.base import _clip
 from datahub.sources.base import series_dataset
 from datahub.registration import SyncPlan, provider_source
 
@@ -15,8 +15,6 @@ def world_tension(start: str, end: str, index: str = "world_tension", table: str
 
     该站 2026-03-23 才建账本；单次最多 366 天，所以按年切段拉取。
     """
-    if table:
-        start = history_start(start, end, (table,), days=14, cold_start="2026-03-23")
     import requests
 
     frames = []
@@ -43,5 +41,5 @@ DECLARATIONS = (
 )
 
 PLANS = (
-    SyncPlan('world_tension', 'series', note='World Tension Meter（2026-03 起）'),
+    SyncPlan('world_tension', 'series', note='World Tension Meter（2026-03 起）', coverage_kind='periods'),
 )

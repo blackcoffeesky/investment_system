@@ -54,7 +54,7 @@ class SyncPlan:
     note: str = ""
     backfill: Callable[..., Any] | None = None
     freshness_from_sync: bool = False  # Current snapshot; change rows may be sparse.
-    gap_policy: str = ""  # Explicit opt-in; ordinary sources keep their existing scheduling.
+    coverage_kind: str = ""  # Explicit opt-in; ordinary sources keep their existing scheduling.
 
 
 @dataclass(frozen=True)

@@ -440,12 +440,9 @@ def test_cpi_daily_predicts_with_full_history_without_lookahead():
         months = (dates.year - 1990) * 12 + dates.month
         return pd.Series(100 + months * .22 + np.sin(months / 9), index=dates)
 
-    def fake_history(start, end, _tables, *, days):
-        return min(start, str((pd.Timestamp(end) - pd.Timedelta(days=days)).date()))
-
-    with patch.object(fred, "fred", fake_fred), patch.object(fred, "history_start", fake_history):
-        daily = fred.us_cpi_surprise("2026-12-07", "2026-12-15", table="gold_cpi_surprise")
-        later = fred.us_cpi_surprise("2026-12-20", "2027-01-15", table="gold_cpi_surprise")
+    with patch.object(fred, "fred", fake_fred):
+        daily = fred.us_cpi_surprise("2026-11-30", "2026-12-15", table="gold_cpi_surprise")
+        later = fred.us_cpi_surprise("2026-11-30", "2027-01-15", table="gold_cpi_surprise")
         assert pd.Timestamp("2026-11-30") in daily.index
         overlap = daily.index.intersection(later.index)
         assert len(overlap) and daily.loc[overlap].equals(later.loc[overlap])

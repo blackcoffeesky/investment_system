@@ -7,10 +7,7 @@ from datetime import date
 import json
 import re
 import sqlite3
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from datahub.check.backfill import GapPlan
+from typing import Any
 
 import pandas as pd
 
@@ -213,9 +210,10 @@ def request_window(start: str | None, end: str | None, *, today: str | None = No
 def run(start: str | None = None, end: str | None = None,
         only: list[str] | None = None, dry_run: bool = False,
         force: bool = False,
-        param_override: dict[str, str] | None = None,
+        param_override: dict[str, Any] | None = None,
         today: str | None = None, *, registry: Registry | None = None,
-        gap_plan: GapPlan | None = None) -> pd.DataFrame:
+        exclude_sources: tuple[str, ...] = (), respect_schedule: bool = True,
+        source_requests: dict[str, tuple[str, str, dict[str, Any], tuple[tuple[str, str, str], ...]]] | None = None) -> pd.DataFrame:
     """跑一轮更新。
 
     `today`：可指定"今天是哪天"（默认现在）。**测试必须传**，否则结论随真实日期漂。
@@ -250,6 +248,17 @@ def run(start: str | None = None, end: str | None = None,
             if schedule.frozen:
                 print(f"  [warn] {'|'.join(dataset.tables)} 标记为「有意停更」（frozen=True），仍按你的点名执行")
 
+    requested = source_requests or {}
+    picked = [(s, d, p) for s, d, p in picked if s.id not in exclude_sources or s.id in requested]
+    by_source = {s.id: d.tables for s, d, _ in picked}
+    if requested.keys() - by_source.keys():
+        raise ValueError(f"Unknown or inactive sources: {sorted(requested.keys() - by_source.keys())}")
+    for key, (lo, hi, _, periods) in requested.items():
+        request_window(lo, hi)
+        for table, first, last in periods:
+            request_window(first, last)
+            if table not in by_source[key] or not lo <= first <= last <= hi:
+                raise ValueError("Required periods must belong to the requested source and date range")
     path = active_registry.targets[BUSINESS_TARGET]
     with bind_database(path):
         con = None if dry_run else (connect() if registry is None else connect(path))
@@ -265,7 +274,6 @@ def run(start: str | None = None, end: str | None = None,
             raise
 
     results = []
-    gap_groups: set[str] = set()
     today = (pd.Timestamp(today).normalize() if today
              else pd.Timestamp.now(tz="Asia/Shanghai").tz_localize(None).normalize())
     for source, dataset, schedule in picked:
@@ -274,20 +282,9 @@ def run(start: str | None = None, end: str | None = None,
         # **按该源全部表判断**：任一张"应到而未到"就调一次；全覆盖才跳过
         triggered: list[str] = list(tables)
         why = ""
-        scope = gap_plan.sources.get(source.id) if gap_plan is not None else None
-        source_start, source_end = start, end
-        if scope is not None:
-            gap_groups.add(table_group)
-            window = scope.window
-            if window is None:
-                why = f"查漏未确认：{scope.unknown}" if scope.unknown else "本次查漏无已知缺口"
-                results.append({"table": table_group, "status": "跳过", "rows": 0, "msg": why,
-                                "tables": tables, "triggered_by": [], "partial": [],
-                                "_called": False, "window_complete": not scope.unknown})
-                continue
-            source_start, source_end = window
-            triggered = [t for t in tables if any(k == t for k, _ in scope.missing)]
-        elif con is not None and not force:
+        request = requested.get(source.id)
+        req_start, req_end, req_params, req_periods = request or (start, end, {}, ())
+        if con is not None and not request and respect_schedule and not force:
             due, triggered, why = _source_due(con, schedule, tables, today)
             if not due:
                 print(f"  {tables[0]:22s} 跳过  {why}")
@@ -304,16 +301,13 @@ def run(start: str | None = None, end: str | None = None,
             # transient 失败（网络抖动）**先重试 2 次**（1s/3s）再判失败
             from datahub.sources.retry import call_with_retry
 
-            _params = {**source.params, **(param_override or {})}
+            _params = {**source.params, **(param_override or {}), **req_params}
             _params.pop("dry_run", None)
             if source.accepts_dry_run:
                 _params["dry_run"] = dry_run
-            if scope is not None and schedule.gap_policy == "stock_daily":
-                _params["missing_dates"] = tuple(day for _, day in scope.missing)
-                _params["today_snapshot"] = scope.today_snapshot
             with bind_database(path):
                 obj = call_with_retry(
-                    lambda: source.fetch(start=source_start, end=source_end, table=tables[0], **_params),
+                    lambda: source.fetch(start=req_start, end=req_end, table=tables[0], **_params),
                     on_retry=lambda n, exc: print(
                         f"  {tables[0]:22s} 第 {n} 次重试（{type(exc).__name__}）"))
 
@@ -359,9 +353,9 @@ def run(start: str | None = None, end: str | None = None,
                                     "_called": True, **notices})
                 else:
                     msg = "本次返回空，原因未确认（下次仍会尝试）"
-                    if scope is not None:
+                    if req_periods:
                         notices["warnings"] = list(notices.get("warnings", [])) + [
-                            f"{table_group} {msg}，未补齐 {len(scope.missing)} 个表期"]
+                            f"{table_group} {msg}，未补齐 {len(req_periods)} 个表期"]
                     print(f"  {tables[0]:22s} 跳过  {msg}  {source.fetch.__name__}")
                     results.append({"table": table_group, "status": "跳过", "rows": 0, "msg": msg,
                                     "tables": tables, "triggered_by": triggered,
@@ -387,10 +381,10 @@ def run(start: str | None = None, end: str | None = None,
             committed.update(execution.committed)
             stage = "sync"
             unfilled: tuple[tuple[str, str], ...] = ()
-            if scope is not None:
+            if req_periods:
                 from datahub.check.backfill import remaining
 
-                unfilled = remaining(con, scope)
+                unfilled = remaining(con, req_periods)
                 if unfilled:
                     notices["warnings"] = list(notices.get("warnings", [])) + [
                         f"{table_group} 补抓后仍有 {len(unfilled)} 个表期缺口（{unfilled[0][1]} 起）"]
@@ -404,7 +398,8 @@ def run(start: str | None = None, end: str | None = None,
                     _mark_synced(con, table, commit=False)
             _apply_note(con, source, schedule, tables)
             con.commit()
-            partial = _still_behind(con, tables, today)
+            partial = ([] if not respect_schedule or request
+                       else _still_behind(con, tables, today))
             confirmed_no_changes = (
                 execution.parsed_rows > 0 and pipeline.compares(dataset, "daily")
                 and all(frame.empty for frame in execution.changes.values())
@@ -473,8 +468,9 @@ def run(start: str | None = None, end: str | None = None,
         finally:
             con.close()
 
+    group_sources = {"|".join(d.tables): s.id for s, d, _ in picked}
     for row in results:
-        row["gap_planned"] = row["table"] in gap_groups
+        row["source_id"] = group_sources.get(row["table"])
         if "source_stats" in row:
             stats = row["source_stats"]
             if not dry_run:
@@ -605,12 +601,16 @@ def main(argv: list[str] | None = None) -> int:
             ap.error(f"--param 需要 KEY=VALUE，收到 {kv!r}")
         params[k.strip()] = v.strip()
     if a.backfill:
-        print(backfill(a.backfill, chunk_calls=a.chunk_calls, max_calls=a.max_calls))
+        if a.backfill == "stock_daily" and not (a.start and a.end):
+            ap.error("stock_daily backfill requires --start and --end")
+        print(backfill(a.backfill, chunk_calls=a.chunk_calls, max_calls=a.max_calls,
+                       **({"start": a.start, "end": a.end} if a.backfill == "stock_daily"
+                          and a.start and a.end else {})))
         return 0
     df = run(start=a.start, end=a.end,
              only=[x.strip() for x in a.only.split(",")] if a.only else None,
              dry_run=a.dry_run, force=a.force,
-             param_override=params or None)
+             param_override=params or None, respect_schedule=not (a.start or a.end))
     if a.dry_run and "listing_preview" in df:
         for preview in df["listing_preview"]:
             if not isinstance(preview, list):

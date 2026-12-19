@@ -170,10 +170,10 @@ pipeline 接受路径或空闲连接，拒绝接管调用方尚未结束的事�
    两端都给则取闭区间。非法或反向日期在调用来源前拒绝。
    [Service Fetch](../service/ops/states/data.py) 在常规运行时通过 [Store](../service/ops/store.py)
    取得上次确认的终点，从该日重扫到本次业务日。没有确认记录时取当天。直接运行同步 CLI 不读写这份进度。
-2. **实际获取范围**由来源按数据含义扩展。宏观数据今天发布，观测日期可能在上个月。
-   [history_start()](sources/base.py) 对已有数据取请求起点和回看起点中较早的日期，目标表缺失或为空时使用冷启动起点。
-   例如部分行情回看 14 天，CFTC 回看 28 天，月频宏观数据回看 120 天。CPI surprise 还需额外的模型历史。
-   股票快照、股本事件、ETF 份额各有补缺规则。
+2. Date-aware providers honor supplied bounds. Only source contracts such as a fixed
+   CPI training warmup, ETF batch reach, or a current-only snapshot differ; fixed
+   warmup input does not enlarge returned statistical rows. Service selects requested
+   periods before fetch. A new uninitialized database should be bootstrapped explicitly.
 3. **入库范围**取决于来源实际交付并通过校验的行。`start`、`end` 仍传给来源，由来源决定如何使用；
    日更执行器不截掉请求窗之前或之后的有效记录。请求窗口不是历史可见性保证：回测与历史研究应按
    决策时点和信息实际可用时间约束输入，不能只看观测日期或本地库中是否有记录。
@@ -393,7 +393,7 @@ DataHub 管理文件身份、出处和可用性。页文本、解析版本和内
 
 ### 自动抓取前的只读查漏
 
-`DataPort.plan_fetch_gaps` 按同步计划显式声明的 `gap_policy` 检查最近三个自然月；
+`DataPort.source_coverage` 按同步计划显式声明的 `coverage_kind` requires explicit caller bounds; the Service defaults to three calendar months.
 窗口起始不受库中第一行或上次成功抓取时间影响。日频以严格交易日历、本地收盘及
 发布滞后为界，周/月/季/年只查窗口内完整、已应发布的整个统计期；日历或数据契约
 不可信时标记未知，不猜有数或无数。当前开通的来源包括 A 股三项指数、沪金与持仓、

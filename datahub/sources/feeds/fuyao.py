@@ -247,7 +247,7 @@ def historical_batch(thscodes: list[str], start: str, end: str, *,
 
 
 def stock_daily_backfill(*, start: str, end: str,
-                         max_codes: int = 0, strict: bool = False) -> pd.DataFrame:
+                         max_codes: int = 0, strict: bool = False, **_ignored) -> pd.DataFrame:
     """用 `historical-batch` 补 `stock_daily` 的缺口（每批 10 个代码）。
 
     为什么放在这里：**日更缺口不能靠 snapshot 补**——快照只有"当前"，
@@ -277,6 +277,7 @@ def stock_daily_backfill(*, start: str, end: str,
     if not out:
         return pd.DataFrame()
     res = pd.concat(out, ignore_index=True)
+    res = res[res["date"].between(start, end)]
     print(f"  stock_daily 补数（{start} ~ {end}）：{len(res)} 行 / "
           f"{res['code'].nunique()} 只")
     return res
@@ -295,55 +296,35 @@ STOCK_DAILY_DATASET = Dataset(
 )
 
 
-def stock_daily_sync(*, missing_dates: tuple[str, ...] | None = None,
+def stock_daily_sync(*, start: str, end: str, missing_dates: tuple[str, ...] | None = None,
                      today_snapshot: str = "", **_ignored) -> pd.DataFrame:
-    """`stock_daily` 的日更入口：**先补历史，再取最新**。
+    """Fetch the requested stock window; exact dates are an optional selection."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
 
-    1. 量缺口：`今天 - MAX(date)` ≥ 1 个交易日 → 用 `historical-batch` 补齐；
-    2. 再取当天：`prices/snapshot` + 公共守卫（收盘后 / 交易日==今天 / 已存在则跳过）；
-    3. **绝不把旧数据当新数据写**：守卫不通过就打印原因、返回空表。
-    """
-    if missing_dates is not None:
-        # Scheduled stock repair never derives its range from the previous sync.
-        history = [day for day in missing_dates if day != today_snapshot]
-        parts = []
-        if history:
-            frame = stock_daily_backfill(start=min(history), end=max(history), strict=True)
-            if not frame.empty:
-                parts.append(frame[frame["date"].isin(history)])
-        if today_snapshot:
-            frame = stock_daily_delta()
-            if not frame.empty:
-                parts.append(frame[frame["date"] == today_snapshot])
-        return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    if missing_dates is None:
+        # Today-only follows the source's current snapshot/publication guard.
+        today_snapshot = today if start <= today <= end else ""
+        hi = min(end, str((pd.Timestamp(today) - pd.Timedelta(days=1)).date()))
+        bounds = (start, hi) if start <= hi else None
+    else:
+        history = [d for d in missing_dates if start <= d <= end and d != today_snapshot]
+        bounds = (min(history), max(history)) if history else None
+    frames = []
+    if bounds:
+        frame = stock_daily_backfill(start=bounds[0], end=bounds[1], strict=True)
+        if not frame.empty:
+            keep = frame["date"].between(*bounds)
+            if missing_dates is not None:
+                keep &= frame["date"].isin(history)
+            frames.append(frame[keep])
+    if start <= today_snapshot <= end and today_snapshot == today:
+        frame = stock_daily_delta()
+        if not frame.empty:
+            frames.append(frame[frame["date"] == today_snapshot])
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
-    now = pd.Timestamp.now(tz="Asia/Shanghai")
-    today = now.strftime("%Y-%m-%d")
-    # 收盘前，"该有的最新一天"是昨天
-    target = today if now.hour * 60 + now.minute >= 15 * 60 + 30 else str(
-        (pd.Timestamp(today) - pd.Timedelta(days=1)).date())
-
-    # ---- 缺哪些交易日：**尾巴缺口 + 中间的洞**都要找 ----
-    # 只看 MAX(date) 会漏掉"中间缺一天"（有 11-18、11-20 却缺 11-19 时 MAX 完全正常）。
-    # 判定逻辑在 `fin.check.find_gaps`。
-    from datahub.check import find_gaps
-
-    missing = [d for d in find_gaps("stock_daily", lookback=20)["missing"] if d <= target]
-    frames: list[pd.DataFrame] = []
-    if missing:
-        print(f"  stock_daily 缺 {len(missing)} 个交易日（{', '.join(missing)}）"
-              f"→ 用 historical-batch 补")
-        gaps = stock_daily_backfill(start=missing[0], end=missing[-1])
-        if not gaps.empty:
-            frames.append(gaps[gaps["date"].isin(missing)])
-
-    live = stock_daily_delta()
-    if not live.empty:
-        frames.append(live)
-    if not frames:
-        return pd.DataFrame()
-    return pd.concat(frames, ignore_index=True).drop_duplicates(
-        subset=["code", "date"], keep="last")
 
 def stock_daily_delta(**_ignored) -> pd.DataFrame:
     """`stock_daily` 日更源：**全市场行情快照分页**（`prices/snapshot`）。
@@ -584,7 +565,7 @@ DECLARATIONS = (
 
 PLANS = (
     SyncPlan('stock_daily', 'long', note='fuyao snapshot + historical-batch 补缺',
-             backfill=stock_daily_sync, gap_policy="stock_daily"),
+             backfill=stock_daily_backfill, coverage_kind="stock_daily"),
     SyncPlan('adj_factor', 'long', enabled=False, min_interval_days=365, note='fuyao corporate-actions/adjustment-factors；手动 backfill', backfill=adj_factor_delta),
     SyncPlan('finances', 'eav', enabled=False, note='fuyao financials/indicators；财报季手动开'),
 )

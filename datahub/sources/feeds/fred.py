@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from datahub.sources.base import _clip, dated_series, history_start
+from datahub.sources.base import _clip, dated_series
 
 from functools import partial
 import sqlite3
@@ -26,8 +26,6 @@ def fred(series_id: str, start: str, end: str, table: str = "", **_) -> pd.Serie
 
     os.environ.setdefault("HTTP_PROXY", "http://127.0.0.1:7890")
     os.environ.setdefault("HTTPS_PROXY", "http://127.0.0.1:7890")
-    if table:
-        start = history_start(start, end, (table,), days=14)
     df = web.DataReader(series_id, "fred", start=start, end=end)
     return _clip(df[series_id].astype(float), start, end)
 
@@ -46,8 +44,6 @@ def us_cpi_surprise(start: str, end: str, table: str = "", **_) -> pd.Series:
     """
     import numpy as np
 
-    if table:
-        start = history_start(start, end, (table,), days=120)
     # Use a stable expanding training history, independent of the daily request window.
     # The 12 months needed for YoY plus 24 regressors exceed the old 800-day window.
     hist_start = min("1990-01-01", str((pd.Timestamp(start) - pd.DateOffset(years=4)).date()))
@@ -128,11 +124,11 @@ DECLARATIONS = (
 )
 
 PLANS = (
-    SyncPlan('vix', 'series', note=VIX_NOTE, gap_policy="periods"),
+    SyncPlan('vix', 'series', note=VIX_NOTE, coverage_kind="periods"),
     SyncPlan('usdcny', 'series', note='FRED'),
     SyncPlan('usd_index', 'series', note='FRED 广义美元指数'),
     SyncPlan('fed_rate', 'series', note='FRED 联邦基金有效利率'),
     SyncPlan('real_yield_10y', 'series', note='FRED 10 年 TIPS'),
     SyncPlan('geopolitic_risk', 'series', enabled=False, frozen=True, note='FRED 无此序列；旧数据冻结，新数据改用 world_tension'),
-    SyncPlan('gold_cpi_surprise', 'series', note='FRED CPIAUCSL → 同比 − AR(1) 预期', gap_policy="periods"),
+    SyncPlan('gold_cpi_surprise', 'series', note='FRED CPIAUCSL → 同比 − AR(1) 预期', coverage_kind="periods"),
 )

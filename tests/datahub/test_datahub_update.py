@@ -73,10 +73,10 @@ def test_real_registry_selects_stock_and_adjustment_backfill_callbacks():
         }
         stock = registry.plans["stock_daily"]
         adj = registry.plans["adj_factor"]
-        assert stock.backfill is fuyao.stock_daily_sync
+        assert stock.backfill is fuyao.stock_daily_backfill
         assert adj.backfill is fuyao.adj_factor_delta
 
-        # stock_daily_sync returns the combined result, so the runner commits its final batch.
+        # stock backfill returns the combined result, so the runner commits its final batch.
         stock_fetch = Mock(return_value=pd.DataFrame({
             "code": ["sh600000"], "date": ["2024-06-03"], "close": [10.0],
         }))

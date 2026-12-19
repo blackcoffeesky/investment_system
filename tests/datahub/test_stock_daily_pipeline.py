@@ -27,39 +27,22 @@ def _seed(db):
         con.execute("INSERT INTO stock_daily VALUES ('sh600000','2024-06-03',10)")
 
 
-def test_stock_daily_uses_pipeline_for_gap_and_live_rows_beyond_request_end():
+def test_stock_daily_uses_caller_window_and_filters_extra_source_rows():
     with TemporaryDirectory() as directory:
         root = Path(directory)
         db = root / "stock.sqlite"
         _seed(db)
         registry = load_registry(targets={"business": db})
-        assert "stock_daily" not in registry.intake_datasets()
-        gap = pd.DataFrame({"code": ["sz000001"], "date": ["2024-06-03"], "close": [11.5]})
-        live = pd.DataFrame({"code": ["sh600000", "bj920001"], "date": [DAY, "2024-06-05"],
-                             "close": [12.5, 20], "volume": [600, 800]})
-        real_connect = conn.connect
-        with (patch.object(conn, "connect", side_effect=lambda: real_connect(db)),
-              patch.object(check, "find_gaps", return_value={"missing": ["2024-06-03"]}),
-              patch.object(fuyao, "stock_daily_backfill", return_value=gap) as backfill,
-              patch.object(fuyao, "stock_daily_delta", return_value=live) as delta,
-              patch.object(update, "MISSING_DIR", root / "logs"),
-              patch.object(pipeline, "execute", wraps=pipeline.execute) as execute):
+        gap = pd.DataFrame({"code": ["sz000001", "sz000001"], "date": [DAY, "2024-06-05"],
+                            "close": [11.5, 12.0]})
+        with (patch.object(fuyao, "stock_daily_backfill", return_value=gap) as backfill,
+              patch.object(fuyao, "stock_daily_delta") as delta):
             report = _run(registry)
-        backfill.assert_called_once_with(start="2024-06-03", end="2024-06-03")
-        delta.assert_called_once_with()
-        execute.assert_called_once()
-        assert execute.call_args.kwargs == {"mode": "daily"}
-        assert report["status"] == "ok" and report["rows"] == 3
-        assert report["committed"] == {"stock_daily": 3}
-        assert report["triggered_by"] == ["stock_daily"] and report["partial"] == []
+        backfill.assert_called_once_with(start=DAY, end=DAY, strict=True)
+        delta.assert_not_called()
+        assert report["status"] == "ok" and report["rows"] == 1
         with closing(sqlite3.connect(db)) as con:
-            assert con.execute("SELECT code,date,close,volume FROM stock_daily ORDER BY code,date").fetchall() == [
-                ("bj920001", "2024-06-05", 20, 800),
-                ("sh600000", "2024-06-03", 10, None), ("sh600000", DAY, 12.5, 600),
-                ("sz000001", "2024-06-03", 11.5, None),
-            ]
-            assert con.execute("SELECT end_date,n_rows FROM metadata WHERE name='stock_daily'").fetchone() == ("2024-06-05", 4)
-            assert con.execute("SELECT last_at FROM sync_log WHERE name='stock_daily'").fetchone()[0]
+            assert con.execute("SELECT date FROM stock_daily WHERE code='sz000001'").fetchall() == [(DAY,)]
 
 
 def test_stock_daily_rejection_and_commit_failure_preserve_business_rows_and_sync():

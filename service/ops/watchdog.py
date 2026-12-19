@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from calendar import monthrange
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 
@@ -17,7 +17,12 @@ def run_age(last: dict | None, *, now: datetime) -> tuple[float | None, bool, bo
     start = datetime.fromisoformat(last["started_at"]).astimezone(TIMEZONE)
     local = now.astimezone(TIMEZONE)
     hours = (local - start).total_seconds() / 3600
-    yi, mi = divmod(local.year * 12 + local.month - 1 - BACKFILL_MONTHS, 12)
-    month = mi + 1
-    cutoff = local.replace(year=yi, month=month, day=min(local.day, monthrange(yi, month)[1]))
+    cutoff_day = history_start(local.date())
+    cutoff = local.replace(year=cutoff_day.year, month=cutoff_day.month, day=cutoff_day.day)
     return round(hours, 1), hours > 24, start < cutoff
+
+
+def history_start(day: date) -> date:
+    yi, mi = divmod(day.year * 12 + day.month - 1 - BACKFILL_MONTHS, 12)
+    month = mi + 1
+    return day.replace(year=yi, month=month, day=min(day.day, monthrange(yi, month)[1]))

@@ -7,13 +7,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from service.ops.states.base_state import BaseState
 from service.ops.messages import Message, MessageLevel, StateResult
 
-from service.ops.watchdog import BACKFILL_MONTHS
+from service.ops.watchdog import history_start
 
 
 # ---------------------------------------------------------------- 常量
@@ -41,18 +41,34 @@ class FetchState(BaseState):
                    "start": end, "end": end}
         if ctx.store is not None:
             request = ctx.store.record_fetch(request, None)
-        # An explicit preflight phase; retry recomputes it against today's business DB.
         plan_notes = []
-        planner = getattr(ctx.data, "plan_fetch_gaps", None)
-        gap_plan = planner(end=end, months=BACKFILL_MONTHS) if ctx.regular_fetch and planner else None
-        if gap_plan is not None and gap_plan.sources:
-            note = f"抓取前查漏 {gap_plan.summary()}"
-            ctx.logger.info("[fetch] %s", note)
-            plan_notes.append(Message(MessageLevel.INFO, note, self.name, key="preflight_gaps"))
-        options = {"gap_plan": gap_plan} if gap_plan is not None and gap_plan.sources else {}
+        coverage_reader = getattr(ctx.data, "source_coverage", None)
+        start = history_start(date.fromisoformat(end)).isoformat()
+        facts = coverage_reader(start=start, end=end) if ctx.regular_fetch and coverage_reader else {}
+        requests = {}
+        for name, fact in facts.items():
+            if fact.unknown or fact.partial:
+                plan_notes.append(Message(MessageLevel.INFO,
+                    f"{name}: {fact.unknown or fact.partial}", self.name, key="preflight_gaps"))
+            if fact.unknown or not fact.missing:
+                continue
+            first = min(lo for _, lo, _ in fact.missing)
+            last = max(hi for _, _, hi in fact.missing)
+            plan_notes.append(Message(MessageLevel.INFO,
+                f"{name}: {first} - {last}, {len(fact.missing)} missing periods", self.name, key="preflight_gaps"))
+            params = {}
+            if fact.kind == "stock_daily":
+                days = tuple(sorted({hi for _, _, hi in fact.missing}))
+                params = {"missing_dates": days, "today_snapshot": end if end in days else ""}
+            requests[name] = (first, last, params, fact.missing)
+        options = ({"exclude_sources": tuple(facts), "respect_schedule": True,
+                    "source_requests": requests} if coverage_reader else {})
         report = ctx.data.run_update(start=request["start"], end=end, **options)
         if ctx.store is not None:
-            ctx.store.record_fetch(request, report.legacy_window_complete if options else report.window_complete)
+            legacy = [row for row in report.details if row.get("source_id") not in facts]
+            complete = (bool(legacy) and all(row.get("window_complete") is True for row in legacy)
+                        if facts else report.window_complete)
+            ctx.store.record_fetch(request, complete)
         result = self._report(ctx, report)
         result.messages[:0] = plan_notes
         return result

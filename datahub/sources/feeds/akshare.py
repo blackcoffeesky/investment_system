@@ -25,7 +25,7 @@ import numpy as np
 
 import pandas as pd
 
-from datahub.sources.base import (long_observations, history_start, _clip, dated_values, _existing_keys, _read_cached,
+from datahub.sources.base import (long_observations, _clip, dated_values, _existing_keys, _read_cached,
                                       _with_prefix)
 
 
@@ -72,15 +72,11 @@ def _ohlcv(d: pd.DataFrame, date_col: str, start: str, end: str,
 
 def index_tx(symbol: str, start: str, end: str, table: str = "", **_) -> pd.DataFrame:
     """腾讯指数日线 → OHLCV。"""
-    if table:
-        start = history_start(start, end, (table,), days=14)
     return _ohlcv(_ak().stock_zh_index_daily_tx(symbol=symbol), "date", start, end,
                   volume_cols=("amount", "volume"))
 
 
 def index_sina(symbol: str, start: str, end: str, table: str = "", **_) -> pd.Series:
-    if table:
-        start = history_start(start, end, (table,), days=14)
     d = _ak().stock_zh_index_daily(symbol=symbol)
     d["date"] = pd.to_datetime(d["date"])
     return _clip(d.set_index("date")["close"].astype(float), start, end)
@@ -88,15 +84,11 @@ def index_sina(symbol: str, start: str, end: str, table: str = "", **_) -> pd.Se
 
 def fut_daily(symbol: str, start: str, end: str, table: str = "", **_) -> pd.DataFrame:
     """上期所主力连续（沪金 OHLCV）。"""
-    if table:
-        start = history_start(start, end, (table,), days=14)
     return _ohlcv(_ak().futures_main_sina(symbol=symbol), "日期", start, end,
                   volume_cols=("成交量", "volume"))
 
 
 def fut_hold(symbol: str, start: str, end: str, table: str = "", **_) -> pd.Series:
-    if table:
-        start = history_start(start, end, (table,), days=14)
     d = _ak().futures_main_sina(symbol=symbol)
     d["日期"] = pd.to_datetime(d["日期"])
     return _clip(pd.to_numeric(d.set_index("日期")["持仓量"], errors="coerce"), start, end)
@@ -104,8 +96,6 @@ def fut_hold(symbol: str, start: str, end: str, table: str = "", **_) -> pd.Seri
 
 def margin_total(start: str, end: str, table: str = "", **_) -> pd.Series:
     """沪深两融余额合计（亿元）。接口按年取，所以逐年循环。"""
-    if table:
-        start = history_start(start, end, (table,), days=14)
     ak = _ak()
     out = []
     for y in range(pd.Timestamp(start).year, pd.Timestamp(end).year + 1):
@@ -140,40 +130,28 @@ def _cn_month(d: pd.DataFrame, col: str) -> pd.Series:
 
 
 def cn_cpi(start: str, end: str, table: str = "", **_) -> pd.Series:
-    if table:
-        start = history_start(start, end, (table,), days=120)
     return _clip(_cn_month(_ak().macro_china_cpi(), "全国-同比增长"), start, end)
 
 
 def cn_ppi(start: str, end: str, table: str = "", **_) -> pd.Series:
-    if table:
-        start = history_start(start, end, (table,), days=120)
     return _clip(_cn_month(_ak().macro_china_ppi(), "当月同比增长"), start, end)
 
 
 def cn_pmi(start: str, end: str, table: str = "", **_) -> pd.Series:
-    if table:
-        start = history_start(start, end, (table,), days=120)
     return _clip(_cn_month(_ak().macro_china_pmi(), "制造业-指数"), start, end)
 
 
 def cn_retail(start: str, end: str, table: str = "", **_) -> pd.Series:
     """社零累计同比（旧口径，保留对照）。"""
-    if table:
-        start = history_start(start, end, (table,), days=120)
     return _clip(_cn_month(_ak().macro_china_consumer_goods_retail(), "累计-同比增长"), start, end)
 
 
 def cn_retail_mom(start: str, end: str, table: str = "", **_) -> pd.Series:
     """社零**当月同比**。位置/边际都用它——累计同比带季节性。"""
-    if table:
-        start = history_start(start, end, (table,), days=120)
     return _clip(_cn_month(_ak().macro_china_consumer_goods_retail(), "同比增长"), start, end)
 
 
 def cn_money(start: str, end: str, table: str = "", **_) -> pd.DataFrame:
-    if table:
-        start = history_start(start, end, MONEY_TABLES, days=120)
     d = _ak().macro_china_money_supply()
     idx = _month_index(d["月份"])          # 保持月初（库里 m1/m2 的历史约定）
 
@@ -195,20 +173,14 @@ def _econ_calendar(d: pd.DataFrame, start: str, end: str) -> pd.Series:
 
 
 def cn_industrial(start: str, end: str, table: str = "", **_) -> pd.Series:
-    if table:
-        start = history_start(start, end, (table,), days=120)
     return _econ_calendar(_ak().macro_china_industrial_production_yoy(), start, end)
 
 
 def cn_exports(start: str, end: str, table: str = "", **_) -> pd.Series:
-    if table:
-        start = history_start(start, end, (table,), days=120)
     return _econ_calendar(_ak().macro_china_exports_yoy(), start, end)
 
 
 def stock_market_cap(start: str, end: str, table: str = "", **_) -> pd.DataFrame:
-    if table:
-        start = history_start(start, end, MARKET_CAP_TABLES, days=120)
     d = _ak().macro_china_stock_market_cap()
     raw = (d[d.columns[0]].astype(str).str.replace("年", "-", regex=False)
            .str.replace("月份", "", regex=False).str.replace("月", "", regex=False))
@@ -572,20 +544,20 @@ DECLARATIONS = (
 
 PLANS = (
     SyncPlan('shares_history', 'long', enabled=False, min_interval_days=90, note='股本变动事件（巨潮）；季度或手动跑，约 5-7 分钟', backfill=share_change),
-    SyncPlan('csi_all', 'wide', note='腾讯指数 OHLCV', gap_policy="periods"),
-    SyncPlan('csi300', 'series', note='新浪指数收盘', gap_policy="periods"),
-    SyncPlan('csi1000', 'series', note='新浪指数收盘', gap_policy="periods"),
-    SyncPlan('gold_cny', 'wide', note='上期所主力连续', gap_policy="periods"),
-    SyncPlan('gold_open_interest', 'series', note='上期所持仓量', gap_policy="periods"),
-    SyncPlan('margin_balance', 'series', note='沪深两融合计', gap_policy="periods"),
-    SyncPlan('cpi_yoy', 'series', note='统计局月度', gap_policy="periods"),
-    SyncPlan('ppi_yoy', 'series', note='统计局月度', gap_policy="periods"),
-    SyncPlan('pmi', 'series', note='统计局月度', gap_policy="periods"),
-    SyncPlan('cn_money', 'split', note=MONEY_NOTE, gap_policy="periods"),
-    SyncPlan('retail_sales', 'series', note='社零累计同比（旧口径）'),
-    SyncPlan('retail_sales_mom', 'series', note='社零当月同比'),
+    SyncPlan('csi_all', 'wide', note='腾讯指数 OHLCV', coverage_kind="periods"),
+    SyncPlan('csi300', 'series', note='新浪指数收盘', coverage_kind="periods"),
+    SyncPlan('csi1000', 'series', note='新浪指数收盘', coverage_kind="periods"),
+    SyncPlan('gold_cny', 'wide', note='上期所主力连续', coverage_kind="periods"),
+    SyncPlan('gold_open_interest', 'series', note='上期所持仓量', coverage_kind="periods"),
+    SyncPlan('margin_balance', 'series', note='沪深两融合计', coverage_kind="periods"),
+    SyncPlan('cpi_yoy', 'series', note='统计局月度', coverage_kind="periods"),
+    SyncPlan('ppi_yoy', 'series', note='统计局月度', coverage_kind="periods"),
+    SyncPlan('pmi', 'series', note='统计局月度', coverage_kind="periods"),
+    SyncPlan('cn_money', 'split', note=MONEY_NOTE, coverage_kind="periods"),
+    SyncPlan('retail_sales', 'series', note='社零累计同比（旧口径）', coverage_kind='periods'),
+    SyncPlan('retail_sales_mom', 'series', note='社零当月同比', coverage_kind='periods'),
     SyncPlan('industrial_yoy', 'series', enabled=False, frozen=True, note='仅财经日历接口，已停更（2025-08）'),
     SyncPlan('exports_yoy', 'series', enabled=False, frozen=True, note='同上'),
-    SyncPlan('stock_market_cap', 'split', note='交易所月度统计', gap_policy="periods"),
+    SyncPlan('stock_market_cap', 'split', note='交易所月度统计', coverage_kind="periods"),
     SyncPlan('etf_shares', 'long', note='上交所份额；只补最近 8 周', backfill=etf_shares),
 )

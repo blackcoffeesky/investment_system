@@ -59,11 +59,11 @@ def test_stock_gap_scope_ignores_fetch_cursor_and_never_confirms_partial_respons
               patch.object(backfill, "trading_days", side_effect=calendar),
               patch.object(sync, "MISSING_DIR", root / "logs")):
             before = db.read_bytes()
-            plan = port.plan_fetch_gaps(end=dates[-1])
+            plan = port.source_coverage(start=dates[0], end=dates[-1])
             assert db.read_bytes() == before
-            scope = plan.sources["stock_daily"]
+            scope = plan["stock_daily"]
             assert "未确认" in scope.partial and not scope.unknown
-            assert scope.missing == tuple(("stock_daily", d) for d in (dates[0], dates[3], dates[4]))
+            assert scope.missing == tuple(("stock_daily", d, d) for d in (dates[0], dates[3], dates[4]))
             assert execute()["status"] == "warned"
             assert requests[-1] == (dates[0], dates[4], (dates[0], dates[3], dates[4]), dates[4])
             with closing(sqlite3.connect(db)) as con:
@@ -83,9 +83,9 @@ def test_calendar_failure_is_unknown_and_skips_old_cursor_fallback():
         registry = registration.load_registry(targets={"business": db})
         fixture = replace(registry, plans={"stock_daily": registry.plans["stock_daily"]})
         with patch.object(backfill, "trading_days", side_effect=RuntimeError("fixture unavailable")):
-            result = backfill.plan(db, fixture, end="2026-12-15")
-        assert not result.sources["stock_daily"].window
-        assert "fixture unavailable" in result.sources["stock_daily"].unknown
+            result = backfill.coverage(db, fixture, start="2026-09-15", end="2026-12-15")
+        assert not result["stock_daily"].missing
+        assert "fixture unavailable" in result["stock_daily"].unknown
 
 
 def test_unreleased_periods_and_pre_close_are_excluded():
@@ -95,3 +95,45 @@ def test_unreleased_periods_and_pre_close_are_excluded():
     assert backfill._periods("M", "NONE", 8, "2026-10-01", cn)[-1][1] == "2026-11-30"
     jan = pd.Timestamp("2027-01-07 21:00", tz="Asia/Shanghai")
     assert backfill._periods("M", "NONE", 8, "2026-10-01", jan)[-1][1] == "2026-11-30"
+
+
+def test_explicit_monthly_port_repair_ignores_latest_existing_row():
+    with TemporaryDirectory() as directory:
+        db = Path(directory) / "data.sqlite"
+        with closing(sqlite3.connect(db)) as con, con:
+            con.execute("CREATE TABLE retail_sales_mom(date TEXT PRIMARY KEY,value REAL)")
+            con.execute("INSERT INTO retail_sales_mom VALUES ('2026-11-01', 1)")
+        base = registration.load_registry(targets={"business": db})
+        source = base.sources["retail_sales_mom"]
+        seen = []
+        def fetch(*, start, end, **kw):
+            seen.append((start, end))
+            return pd.Series([2.0], index=pd.to_datetime([start]))
+        reg = replace(base, sources={source.id: replace(source, fetch=fetch)},
+                      plans={source.id: base.plans[source.id]})
+        with patch("datahub.registration.load_registry", return_value=reg):
+            res = DataPort(db).run_update(start="2026-10-01", end="2026-10-31",
+                                          only=["retail_sales_mom"])
+        assert seen == [("2026-10-01", "2026-10-31")] and res.success
+        with closing(sqlite3.connect(db)) as con:
+            assert con.execute("SELECT date FROM retail_sales_mom ORDER BY date").fetchall() == [
+                ("2026-10-01",), ("2026-11-01",)]
+
+
+def test_invalid_explicit_requests_do_not_create_sqlite():
+    with TemporaryDirectory() as directory:
+        db = Path(directory) / "never.sqlite"
+        port = DataPort(db)
+        for requests in (
+            {"bad_source": ("2026-10-01", "2026-10-31", {}, ())},
+            {"retail_sales_mom": ("2026-10-01", "2026-10-31", {},
+                                  (("retail_sales_mom", "2026-09-01", "2026-09-30"),))},
+        ):
+            try:
+                with patch("datahub.sources.retry.call_with_retry", side_effect=AssertionError("unexpected network")):
+                    port.run_update(source_requests=requests)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("accepted invalid request")
+            assert not db.exists()

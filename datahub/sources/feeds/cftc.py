@@ -6,7 +6,7 @@ import time
 
 import pandas as pd
 
-from datahub.sources.base import _clip, history_start
+from datahub.sources.base import _clip
 from datahub.sources.base import series_dataset
 from datahub.registration import SyncPlan, provider_source
 
@@ -17,8 +17,6 @@ def cot_gold_net(start: str, end: str, timeout: int = 60, table: str = "", **_) 
     失败会抛异常交给 update 记录）。源日期是**周二**（报告截止），
     这里对齐到当周周日，与旧口径一致。
     """
-    if table:
-        start = history_start(start, end, (table,), days=28, cold_start="2000-01-01")
     import os
 
     import requests
@@ -85,5 +83,5 @@ DECLARATIONS = (
 )
 
 PLANS = (
-    SyncPlan('gold_cot_net_long', 'series', note='CFTC Legacy：非商业净多头/未平仓量（%）', gap_policy="periods"),
+    SyncPlan('gold_cot_net_long', 'series', note='CFTC Legacy：非商业净多头/未平仓量（%）', coverage_kind="periods"),
 )

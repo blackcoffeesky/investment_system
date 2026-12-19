@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Sequence, cast
+from typing import Any, TYPE_CHECKING, Sequence, cast
 
 if TYPE_CHECKING:
-    from datahub.check.backfill import GapPlan
+    from datahub.check.backfill import SourceCoverage
 
 import pandas as pd
 
@@ -46,12 +46,6 @@ class UpdateReport:
     @property
     def window_complete(self) -> bool:
         return bool(self.details) and all(row.get("window_complete") is True for row in self.details)
-
-    @property
-    def legacy_window_complete(self) -> bool:
-        # The old cursor remains only for sources whose range is not known from stored periods.
-        old = [row for row in self.details if row.get("gap_planned") is not True]
-        return bool(old) and all(row.get("window_complete") is True for row in old)
 
     @property
     def all_transient(self) -> bool:
@@ -273,23 +267,23 @@ class DataPort:
 
         return load_registry().scheduled_tables(enabled_only=True)
 
-    def plan_fetch_gaps(self, *, end: str, months: int = 3) -> GapPlan:
-        """Plan read-only automatic gap repair for explicitly registered sources."""
-        from datahub.check.backfill import plan, plan_unresolved
+    def source_coverage(self, *, start: str, end: str) -> dict[str, SourceCoverage]:
+        """Read explicit coverage facts without choosing a fetch window."""
+        from datahub.check.backfill import coverage
         from datahub.registration import BUSINESS_TARGET, load_registry
+        from datahub.sync import request_window
 
+        start, end = request_window(start, end)
         path = Path(self.db_path)
-        registry = load_registry(targets={BUSINESS_TARGET: path})
-        try:
-            return plan(path, registry, end=end, months=months)
-        except Exception as exc:  # Preflight is advisory; other sources can still run.
-            return plan_unresolved(registry, f"{type(exc).__name__}: {exc}", end=end)
+        return coverage(path, load_registry(targets={BUSINESS_TARGET: path}), start=start, end=end)
 
     # ---------------- 受控动作
     def run_update(self, start: str | None = None, end: str | None = None,
                    only: list[str] | None = None, *, dry_run: bool = False,
-                   param_override: dict[str, str] | None = None,
-                   gap_plan: GapPlan | None = None) -> UpdateReport:
+                   param_override: dict[str, Any] | None = None,
+                   exclude_sources: tuple[str, ...] = (),
+                   respect_schedule: bool = False,
+                   source_requests: dict[str, tuple[str, str, dict[str, Any], tuple[tuple[str, str, str], ...]]] | None = None) -> UpdateReport:
         from datahub import DB_PATH
         from datahub.registration import BUSINESS_TARGET, load_registry
         from datahub.sync import run
@@ -303,7 +297,9 @@ class DataPort:
             options["dry_run"] = True
         if param_override is not None:
             options["param_override"] = param_override
-        df = run(start=start, end=end, only=only, registry=registry, gap_plan=gap_plan, **options)
+        df = run(start=start, end=end, only=only, registry=registry, exclude_sources=exclude_sources,
+                 respect_schedule=respect_schedule or (start is None and end is None),
+                 source_requests=source_requests, **options)
         # 空报告（没有任何源被选中 / 全部被过滤掉）不能炸：`df["status"]` 会 KeyError，
         # 而那个报错读起来像"源挂了"，实际是"这张表不归 update 管"。
         if df is None or len(df) == 0 or "status" not in df.columns:

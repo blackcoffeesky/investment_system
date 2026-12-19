@@ -192,3 +192,12 @@ port.stock_consensus_asof("2026-12-14", codes=["000001"])  # 上海日终已保�
 
 没有业务变化不重复写行。覆盖检查和成功采集看 `sync_log`，数据表日期仍显示最近一次真实变化。
 年度需结合 A/E 标记；平台评级分布是聚合数据，不能当作逐家机构评级或评级定义。
+
+
+### Windows and source coverage
+Explicit `python -m datahub.sync --only stock_daily --start YYYY-MM-DD --end YYYY-MM-DD`
+fetches only the supplied historical interval; `--backfill stock_daily` also requires
+both bounds. DataHub's coverage API reports facts inside the caller's interval.
+The Service owns the default three-month window, whether to skip a source, and the
+selected per-source request bounds. Explicitly declared source-specific calendar
+and warmup rules remain data contracts (for example, a fixed CPI model history).
