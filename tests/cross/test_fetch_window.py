@@ -33,7 +33,7 @@ def test_fetch_replays_a_partially_committed_window():
 
         sources = {name: replace(registry.sources[name], fetch=fetch)
                    for name, fetch in (("vix", vix), ("usdcny", usdcny))}
-        registry = replace(registry, sources=sources, plans={name: registry.plans[name] for name in sources})
+        registry = replace(registry, sources=sources, plans={name: replace(registry.plans[name], gap_policy="") for name in sources})
         port = DataPort(db)
         manager = Manager([FetchState()], ServiceBag({"datahub": port}), db_path=root / "ops.sqlite")
 

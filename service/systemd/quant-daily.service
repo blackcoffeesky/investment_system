@@ -1,0 +1,10 @@
+[Unit]
+Description=Trigger the Quant Web operations state machine
+After=quant.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/workspace/quant
+EnvironmentFile=-%h/.config/quant/scheduled.env
+ExecStart=%h/workspace/quant/.venv/bin/python -m service.ops.scheduled
+TimeoutStartSec=20s

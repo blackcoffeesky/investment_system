@@ -39,7 +39,7 @@ def test_stock_daily_uses_pipeline_for_gap_and_live_rows_beyond_request_end():
                              "close": [12.5, 20], "volume": [600, 800]})
         real_connect = conn.connect
         with (patch.object(conn, "connect", side_effect=lambda: real_connect(db)),
-              patch.object(check, "find_gaps", return_value=["2024-06-03"]),
+              patch.object(check, "find_gaps", return_value={"missing": ["2024-06-03"]}),
               patch.object(fuyao, "stock_daily_backfill", return_value=gap) as backfill,
               patch.object(fuyao, "stock_daily_delta", return_value=live) as delta,
               patch.object(update, "MISSING_DIR", root / "logs"),

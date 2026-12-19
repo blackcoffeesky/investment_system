@@ -5,7 +5,11 @@
 <div style="border:1px solid var(--err);border-left:4px solid var(--err);border-radius:8px;
             padding:10px 12px;margin-bottom:14px;background:#1c1212">
   <strong style="color:var(--err)">⚠ 状态机可能没在跑</strong>
-  <div class="muted">上次运行是 {{ hours_since }} 小时前（阈值 26 小时）。</div>
+  <div class="muted">上次运行是 {{ hours_since }} 小时前（阈值 24 小时）。</div>
+  {% if manual_history %}
+  <div>已经超过 {{ backfill_months }} 个自然月。自动查漏只覆盖最近 {{ backfill_months }} 个月，
+       更早的数据请先核对并手动补充。</div>
+  {% endif %}
 </div>
 {% endif %}
 

@@ -38,7 +38,7 @@ def test_daily_comparison_zero_advances_service_but_empty_and_error_do_not():
         dataset = replace(base.datasets["vix"], differences=diff, difference_modes=("daily",))
         fetch = Mock(__name__="fixture", side_effect=lambda **kwargs: state["series"])
         source = replace(base.sources["vix"], fetch=fetch)
-        reg = load_registry(targets={"business": db}, datasets=(dataset,), sources=(source,), plans=(base.plans["vix"],))
+        reg = load_registry(targets={"business": db}, datasets=(dataset,), sources=(source,), plans=(replace(base.plans["vix"], gap_policy=""),))
         port = DataPort(db)
         manager = Manager([FetchState()], ServiceBag({"datahub": port}), db_path=root/"ops.sqlite")
 

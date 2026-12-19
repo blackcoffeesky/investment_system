@@ -247,7 +247,7 @@ def historical_batch(thscodes: list[str], start: str, end: str, *,
 
 
 def stock_daily_backfill(*, start: str, end: str,
-                         max_codes: int = 0) -> pd.DataFrame:
+                         max_codes: int = 0, strict: bool = False) -> pd.DataFrame:
     """用 `historical-batch` 补 `stock_daily` 的缺口（每批 10 个代码）。
 
     为什么放在这里：**日更缺口不能靠 snapshot 补**——快照只有"当前"，
@@ -258,12 +258,16 @@ def stock_daily_backfill(*, start: str, end: str,
     codes = _all_codes()
     if max_codes:
         codes = codes[:max_codes]
+    if strict and not codes:
+        raise RuntimeError("stock_daily 补数没有可用的公司清单")
     out: list[pd.DataFrame] = []
     for i in range(0, len(codes), 10):
         batch = [to_thscode(c) for c in codes[i:i + 10]]
         try:
             df = historical_batch(batch, start, end)
         except Exception as exc:  # noqa: BLE001
+            if strict:
+                raise
             print(f"  stock_daily 补数：批次 {i} 失败（{type(exc).__name__}），继续")
             continue
         if not df.empty:
@@ -291,14 +295,27 @@ STOCK_DAILY_DATASET = Dataset(
 )
 
 
-def stock_daily_sync(**_ignored) -> pd.DataFrame:
+def stock_daily_sync(*, missing_dates: tuple[str, ...] | None = None,
+                     today_snapshot: str = "", **_ignored) -> pd.DataFrame:
     """`stock_daily` 的日更入口：**先补历史，再取最新**。
 
     1. 量缺口：`今天 - MAX(date)` ≥ 1 个交易日 → 用 `historical-batch` 补齐；
     2. 再取当天：`prices/snapshot` + 公共守卫（收盘后 / 交易日==今天 / 已存在则跳过）；
     3. **绝不把旧数据当新数据写**：守卫不通过就打印原因、返回空表。
     """
-    from datahub.core.conn import connect
+    if missing_dates is not None:
+        # Scheduled stock repair never derives its range from the previous sync.
+        history = [day for day in missing_dates if day != today_snapshot]
+        parts = []
+        if history:
+            frame = stock_daily_backfill(start=min(history), end=max(history), strict=True)
+            if not frame.empty:
+                parts.append(frame[frame["date"].isin(history)])
+        if today_snapshot:
+            frame = stock_daily_delta()
+            if not frame.empty:
+                parts.append(frame[frame["date"] == today_snapshot])
+        return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
 
     now = pd.Timestamp.now(tz="Asia/Shanghai")
     today = now.strftime("%Y-%m-%d")
@@ -306,19 +323,12 @@ def stock_daily_sync(**_ignored) -> pd.DataFrame:
     target = today if now.hour * 60 + now.minute >= 15 * 60 + 30 else str(
         (pd.Timestamp(today) - pd.Timedelta(days=1)).date())
 
-    con = connect()
-    try:
-        latest = con.execute("SELECT MAX(date) FROM stock_daily").fetchone()[0]
-    finally:
-        con.close()
-    latest = str(latest)[:10] if latest else ""
-
     # ---- 缺哪些交易日：**尾巴缺口 + 中间的洞**都要找 ----
     # 只看 MAX(date) 会漏掉"中间缺一天"（有 11-18、11-20 却缺 11-19 时 MAX 完全正常）。
     # 判定逻辑在 `fin.check.find_gaps`。
     from datahub.check import find_gaps
 
-    missing = [d for d in find_gaps("stock_daily", lookback=20) if d <= target]
+    missing = [d for d in find_gaps("stock_daily", lookback=20)["missing"] if d <= target]
     frames: list[pd.DataFrame] = []
     if missing:
         print(f"  stock_daily 缺 {len(missing)} 个交易日（{', '.join(missing)}）"
@@ -573,7 +583,8 @@ DECLARATIONS = (
 )
 
 PLANS = (
-    SyncPlan('stock_daily', 'long', note='fuyao snapshot + historical-batch 补缺', backfill=stock_daily_sync),
+    SyncPlan('stock_daily', 'long', note='fuyao snapshot + historical-batch 补缺',
+             backfill=stock_daily_sync, gap_policy="stock_daily"),
     SyncPlan('adj_factor', 'long', enabled=False, min_interval_days=365, note='fuyao corporate-actions/adjustment-factors；手动 backfill', backfill=adj_factor_delta),
     SyncPlan('finances', 'eav', enabled=False, note='fuyao financials/indicators；财报季手动开'),
 )

@@ -20,6 +20,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from service.ops.store import OPS_DB_PATH
+from service.ops.watchdog import BACKFILL_MONTHS, run_age
 from service.assembly import build_services
 from service.registry import all_modules, nav_items, template_dirs
 
@@ -134,16 +135,14 @@ def ops_page(request: Request):
     has_unacked = mgr.has_unacked()
 
     last = mgr.store.last_run()
-    hours = None
-    if last and last.get("started_at"):
-        delta = datetime.now() - datetime.fromisoformat(last["started_at"])
-        hours = round(delta.total_seconds() / 3600, 1)
+    hours, stale_watchdog, manual_history = run_age(last, now=datetime.now().astimezone())
     return templates.TemplateResponse(
         request, "ops.html",
         {"status": status, "messages": msgs, "msg_groups": msg_groups,
          "recent": recent, "stale": stale,
          "last_run": last, "hours_since": hours,
-         "stale_watchdog": bool(hours is not None and hours > 26),
+         "stale_watchdog": stale_watchdog, "manual_history": manual_history,
+         "backfill_months": BACKFILL_MONTHS,
          "all_settled": all_settled, "has_unacked": has_unacked,
          "just_ran": request.query_params.get("ran"),
          "running": bool(last and not last.get("finished_at")),
@@ -182,7 +181,7 @@ def _run_job(mode: str, resume_after: str | None = None) -> None:
     log = logging.getLogger("service.web")
     try:
         mgr = _manager()
-        if mode == "rerun":
+        if mode in ("rerun", "scheduled"):
             r = mgr.reset_all()
             if not r.get("ok"):
                 log.warning("重跑被拒：%s", r.get("reason"))
@@ -197,18 +196,29 @@ def _run_job(mode: str, resume_after: str | None = None) -> None:
 def _start_run(mode: str) -> bool:
     if not RUN_LOCK.acquire(blocking=False):
         return False
+    handed_off = False
     try:
+        if mode == "scheduled":
+            # Screen while holding the same lock as manual run, confirm, and resume.
+            mgr = _manager()
+            if mgr.has_unacked() or any(row["state"] == "running" for row in mgr.status().values()):
+                return False
         threading.Thread(target=_run_job, args=(mode,), daemon=True).start()
-    except Exception:
-        RUN_LOCK.release()
-        raise
-    return True
+        handed_off = True
+        return True
+    finally:
+        if not handed_off:
+            RUN_LOCK.release()
 
 
 @app.post("/task/run")
-async def task_run(mode: str = Form("run")):
+async def task_run(request: Request, mode: str = Form("run")):
+    if mode == "scheduled" and (request.client is None or request.client.host not in {"127.0.0.1", "::1"}):
+        raise HTTPException(403, "自动调度只接受本机请求")
+    if mode not in {"run", "rerun", "scheduled"}:
+        raise HTTPException(400, "未知运行方式")
     if not _start_run(mode):
-        raise HTTPException(409, "已经在运行了，稍等一下")
+        raise HTTPException(409, "已有运行或待确认事项")
     return RedirectResponse("/ops?started=1", status_code=303)
 
 

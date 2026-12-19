@@ -30,5 +30,5 @@ DECLARATIONS = (
 )
 
 PLANS = (
-    SyncPlan('xau_usd', 'series', note='XAUS Gold API；2021-11 之前保留旧值'),
+    SyncPlan('xau_usd', 'series', note='XAUS Gold API；2021-11 之前保留旧值', gap_policy="periods"),
 )

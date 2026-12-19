@@ -62,7 +62,7 @@ Jinja2 searchpath 的最前面——模块模板可以 `{% extends "base.html" %
 ## 运维状态机
 
 ```
-fetch → validate → generate_cards → generate_macro
+fetch（只读查漏 → 按源抓取） → validate → generate_cards → generate_macro
 ```
 
 - `python -m service.ops.manager --run` 跑一遍
@@ -93,6 +93,27 @@ fetch → validate → generate_cards → generate_macro
 运维页把同状态消息汇总显示，但“仅确认此条”只处理当前警告，不会重跑该状态。
 “跳过此状态全部警告”一次处理该状态本轮所有待确认警告；默认只跳过本轮，也可选静音期限。
 最后一条处理完成后自动续跑下游，不会就地重新生成同一批告警。静音按消息记，ERROR 只能重跑，不能跳过。
+
+### 每天自动运行
+
+生产使用 `service/systemd/quant-daily.{service,timer}`。定时器按北京时间每天
+21:00 调用本机已鉴权的 Web 启动入口，共用手动运行的并发锁。已有运行或待确认事项
+时只跳过，不替用户确认。部署 timer 不会补触发过往日期。
+
+```bash
+install -m 0644 service/systemd/quant-daily.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now quant-daily.timer
+systemctl --user list-timers quant-daily.timer --all
+journalctl --user -u quant-daily.service
+```
+
+启用了 `SERVICE_TOKEN` 时，让启动客户端通过 `~/.config/quant/scheduled.env`
+读取同一令牌（文件仅用户可读，不提交 Git）。停用自动运行：
+`systemctl --user disable --now quant-daily.timer`，不影响网页手动运行。
+
+抓取默认检查最近三个月已应发布的历史缺口。运维页沿用最后一轮起始时间：
+超过 24 小时提示未运行；超过三个自然月再提示手动核对并补充窗口之前的数据。
 
 ## 加一个模块 / 加一个状态
 

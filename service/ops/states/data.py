@@ -13,6 +13,9 @@ from zoneinfo import ZoneInfo
 from service.ops.states.base_state import BaseState
 from service.ops.messages import Message, MessageLevel, StateResult
 
+from service.ops.watchdog import BACKFILL_MONTHS
+
+
 # ---------------------------------------------------------------- 常量
 def _business_date() -> str:
     return datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
@@ -38,9 +41,23 @@ class FetchState(BaseState):
                    "start": end, "end": end}
         if ctx.store is not None:
             request = ctx.store.record_fetch(request, None)
-        report = ctx.data.run_update(start=request["start"], end=end)
+        # An explicit preflight phase; retry recomputes it against today's business DB.
+        plan_notes = []
+        planner = getattr(ctx.data, "plan_fetch_gaps", None)
+        gap_plan = planner(end=end, months=BACKFILL_MONTHS) if ctx.regular_fetch and planner else None
+        if gap_plan is not None and gap_plan.sources:
+            note = f"抓取前查漏 {gap_plan.summary()}"
+            ctx.logger.info("[fetch] %s", note)
+            plan_notes.append(Message(MessageLevel.INFO, note, self.name, key="preflight_gaps"))
+        options = {"gap_plan": gap_plan} if gap_plan is not None and gap_plan.sources else {}
+        report = ctx.data.run_update(start=request["start"], end=end, **options)
         if ctx.store is not None:
-            ctx.store.record_fetch(request, report.window_complete)
+            ctx.store.record_fetch(request, report.legacy_window_complete if options else report.window_complete)
+        result = self._report(ctx, report)
+        result.messages[:0] = plan_notes
+        return result
+
+    def _report(self, ctx, report) -> StateResult:
         warnings = [message for detail in report.details
                     if isinstance(detail.get("warnings"), list)
                     for message in detail["warnings"]]

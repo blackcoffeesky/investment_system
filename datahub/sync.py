@@ -7,7 +7,10 @@ from datetime import date
 import json
 import re
 import sqlite3
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from datahub.check.backfill import GapPlan
 
 import pandas as pd
 
@@ -211,7 +214,8 @@ def run(start: str | None = None, end: str | None = None,
         only: list[str] | None = None, dry_run: bool = False,
         force: bool = False,
         param_override: dict[str, str] | None = None,
-        today: str | None = None, *, registry: Registry | None = None) -> pd.DataFrame:
+        today: str | None = None, *, registry: Registry | None = None,
+        gap_plan: GapPlan | None = None) -> pd.DataFrame:
     """跑一轮更新。
 
     `today`：可指定"今天是哪天"（默认现在）。**测试必须传**，否则结论随真实日期漂。
@@ -261,6 +265,7 @@ def run(start: str | None = None, end: str | None = None,
             raise
 
     results = []
+    gap_groups: set[str] = set()
     today = (pd.Timestamp(today).normalize() if today
              else pd.Timestamp.now(tz="Asia/Shanghai").tz_localize(None).normalize())
     for source, dataset, schedule in picked:
@@ -269,7 +274,20 @@ def run(start: str | None = None, end: str | None = None,
         # **按该源全部表判断**：任一张"应到而未到"就调一次；全覆盖才跳过
         triggered: list[str] = list(tables)
         why = ""
-        if con is not None and not force:
+        scope = gap_plan.sources.get(source.id) if gap_plan is not None else None
+        source_start, source_end = start, end
+        if scope is not None:
+            gap_groups.add(table_group)
+            window = scope.window
+            if window is None:
+                why = f"查漏未确认：{scope.unknown}" if scope.unknown else "本次查漏无已知缺口"
+                results.append({"table": table_group, "status": "跳过", "rows": 0, "msg": why,
+                                "tables": tables, "triggered_by": [], "partial": [],
+                                "_called": False, "window_complete": not scope.unknown})
+                continue
+            source_start, source_end = window
+            triggered = [t for t in tables if any(k == t for k, _ in scope.missing)]
+        elif con is not None and not force:
             due, triggered, why = _source_due(con, schedule, tables, today)
             if not due:
                 print(f"  {tables[0]:22s} 跳过  {why}")
@@ -290,9 +308,12 @@ def run(start: str | None = None, end: str | None = None,
             _params.pop("dry_run", None)
             if source.accepts_dry_run:
                 _params["dry_run"] = dry_run
+            if scope is not None and schedule.gap_policy == "stock_daily":
+                _params["missing_dates"] = tuple(day for _, day in scope.missing)
+                _params["today_snapshot"] = scope.today_snapshot
             with bind_database(path):
                 obj = call_with_retry(
-                    lambda: source.fetch(start=start, end=end, table=tables[0], **_params),
+                    lambda: source.fetch(start=source_start, end=source_end, table=tables[0], **_params),
                     on_retry=lambda n, exc: print(
                         f"  {tables[0]:22s} 第 {n} 次重试（{type(exc).__name__}）"))
 
@@ -338,6 +359,9 @@ def run(start: str | None = None, end: str | None = None,
                                     "_called": True, **notices})
                 else:
                     msg = "本次返回空，原因未确认（下次仍会尝试）"
+                    if scope is not None:
+                        notices["warnings"] = list(notices.get("warnings", [])) + [
+                            f"{table_group} {msg}，未补齐 {len(scope.missing)} 个表期"]
                     print(f"  {tables[0]:22s} 跳过  {msg}  {source.fetch.__name__}")
                     results.append({"table": table_group, "status": "跳过", "rows": 0, "msg": msg,
                                     "tables": tables, "triggered_by": triggered,
@@ -362,7 +386,17 @@ def run(start: str | None = None, end: str | None = None,
                 raise exc.__cause__ or exc
             committed.update(execution.committed)
             stage = "sync"
+            unfilled: tuple[tuple[str, str], ...] = ()
+            if scope is not None:
+                from datahub.check.backfill import remaining
+
+                unfilled = remaining(con, scope)
+                if unfilled:
+                    notices["warnings"] = list(notices.get("warnings", [])) + [
+                        f"{table_group} 补抓后仍有 {len(unfilled)} 个表期缺口（{unfilled[0][1]} 起）"]
             for table in tables:
+                if any(name == table for name, _ in unfilled):
+                    continue
                 if schedule.freshness_from_sync:
                     _mark_synced(con, table, commit=False,
                                  at=pd.Timestamp.now(tz="Asia/Shanghai").isoformat(timespec="seconds"))
@@ -385,7 +419,7 @@ def run(start: str | None = None, end: str | None = None,
                             "committed": committed, "msg": msg, "tables": tables,
                             "triggered_by": triggered, "partial": partial, "_called": True,
                             **notices,
-                            "window_complete": not partial and execution.parsed_rows > 0})
+                            "window_complete": not partial and not unfilled and execution.parsed_rows > 0})
         except Exception as e:  # noqa: BLE001
             from datahub.sources.retry import classify_error
 
@@ -440,6 +474,7 @@ def run(start: str | None = None, end: str | None = None,
             con.close()
 
     for row in results:
+        row["gap_planned"] = row["table"] in gap_groups
         if "source_stats" in row:
             stats = row["source_stats"]
             if not dry_run:

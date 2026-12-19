@@ -128,11 +128,11 @@ DECLARATIONS = (
 )
 
 PLANS = (
-    SyncPlan('vix', 'series', note=VIX_NOTE),
+    SyncPlan('vix', 'series', note=VIX_NOTE, gap_policy="periods"),
     SyncPlan('usdcny', 'series', note='FRED'),
     SyncPlan('usd_index', 'series', note='FRED 广义美元指数'),
     SyncPlan('fed_rate', 'series', note='FRED 联邦基金有效利率'),
     SyncPlan('real_yield_10y', 'series', note='FRED 10 年 TIPS'),
     SyncPlan('geopolitic_risk', 'series', enabled=False, frozen=True, note='FRED 无此序列；旧数据冻结，新数据改用 world_tension'),
-    SyncPlan('gold_cpi_surprise', 'series', note='FRED CPIAUCSL → 同比 − AR(1) 预期'),
+    SyncPlan('gold_cpi_surprise', 'series', note='FRED CPIAUCSL → 同比 − AR(1) 预期', gap_policy="periods"),
 )

@@ -36,7 +36,7 @@ _MARKET_ALIAS = {"CN": "SSE", "US": "NYSE"}
 _PERIOD_RULE = {"W": "W", "M": "ME", "Q": "QE", "Y": "YE"}
 
 
-def trading_days(start: str, end: str, market: str = "CN") -> pd.DatetimeIndex:
+def trading_days(start: str, end: str, market: str = "CN", *, strict: bool = False) -> pd.DatetimeIndex:
     """某市场的交易日（不含周末与节假日）。
 
     ⚠️ **全库只有这一个 `trading_days`**：别在别处再定义第二个
@@ -45,7 +45,8 @@ def trading_days(start: str, end: str, market: str = "CN") -> pd.DatetimeIndex:
     → `check.run()` 里 17 张日频表全报"日历失败"，逐日缺口检查整体失效。
     **加函数前先 `grep "def <名字>"`。**
 
-    拿不到日历 → 退回工作日（`bdate_range`，只保证不含周末）。
+    拿不到日历 → 默认退回工作日（`bdate_range`，只保证不含周末）。
+    需要确认缺口时传 `strict=True`，日历错误由调用方记录为未知。
     """
     try:
         import pandas_market_calendars as mcal
@@ -55,6 +56,8 @@ def trading_days(start: str, end: str, market: str = "CN") -> pd.DatetimeIndex:
         sched = cal.schedule(start_date=pd.Timestamp(start), end_date=pd.Timestamp(end))
         return pd.DatetimeIndex(sched.index).normalize()
     except Exception:  # noqa: BLE001
+        if strict:
+            raise
         return pd.bdate_range(start, end)
 
 
